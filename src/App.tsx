@@ -1,0 +1,3020 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import React, { useState, useEffect, useRef, Component } from 'react';
+import { 
+  collection, 
+  onSnapshot, 
+  addDoc, 
+  updateDoc, 
+  deleteDoc, 
+  getDocs,
+  doc, 
+  query, 
+  orderBy,
+  where,
+  runTransaction,
+  serverTimestamp,
+  getDocFromServer,
+  writeBatch
+} from 'firebase/firestore';
+import { 
+  signInWithPopup, 
+  GoogleAuthProvider, 
+  onAuthStateChanged, 
+  signOut,
+  User
+} from 'firebase/auth';
+import { db, auth } from './firebase';
+import { MANDATORY_NUTRIENTS, OPTIONAL_NUTRIENTS, ALL_NUTRIENTS, translateNutrientId } from './constants/nutrients';
+import { CATEGORIES } from './constants/categories';
+import { 
+  Plus, 
+  Search, 
+  Edit2, 
+  Trash2, 
+  LogOut, 
+  LogIn, 
+  ChefHat,
+  Filter,
+  X,
+  Save,
+  Loader2,
+  Database,
+  Languages,
+  AlertCircle,
+  CheckCircle2,
+  Upload,
+  FileUp,
+  FileText,
+  ChevronDown,
+  ChevronLeft,
+  AlertTriangle,
+  RefreshCw,
+  BookOpen,
+  Calculator,
+  Info
+} from 'lucide-react';
+import { motion, AnimatePresence } from 'motion/react';
+import { GoogleGenAI, Type, ThinkingLevel } from "@google/genai";
+import { UsdaImportService } from './services/usda/usda-import-service';
+import { FoodRepository } from './services/usda/food-repository';
+import { UsdaFood } from './services/usda/usda-types';
+import { smartSearch, SearchResult, translateDescription } from './utils/food-search';
+import { Food, FoodNutrient, FoodServing, Recipe, RecipeIngredient } from './types';
+import { RecipeBuilder } from './components/RecipeBuilder';
+
+// --- Error Handling ---
+enum OperationType {
+  CREATE = 'create',
+  UPDATE = 'update',
+  DELETE = 'delete',
+  LIST = 'list',
+  GET = 'get',
+  WRITE = 'write',
+}
+
+interface FirestoreErrorInfo {
+  error: string;
+  operationType: OperationType;
+  path: string | null;
+  authInfo: {
+    userId: string | undefined;
+    email: string | null | undefined;
+    emailVerified: boolean | undefined;
+    isAnonymous: boolean | undefined;
+    tenantId: string | null | undefined;
+    providerInfo: {
+      providerId: string;
+      displayName: string | null;
+      email: string | null;
+      photoUrl: string | null;
+    }[];
+  }
+}
+
+function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null) {
+  const errorMessage = error instanceof Error ? error.message : String(error);
+  
+  // Check for quota exceeded error
+  const isQuotaExceeded = errorMessage.includes('resource-exhausted') || 
+                          errorMessage.includes('Quota exceeded') ||
+                          errorMessage.includes('quota metric');
+
+  const errInfo: FirestoreErrorInfo = {
+    error: isQuotaExceeded ? 'מכסת הכתיבה היומית של Firestore הסתיימה. הפעולה הופסקה. תוכל להמשיך מחר או לשדרג את התוכנית.' : errorMessage,
+    authInfo: {
+      userId: auth.currentUser?.uid,
+      email: auth.currentUser?.email,
+      emailVerified: auth.currentUser?.emailVerified,
+      isAnonymous: auth.currentUser?.isAnonymous,
+      tenantId: auth.currentUser?.tenantId,
+      providerInfo: auth.currentUser?.providerData.map(provider => ({
+        providerId: provider.providerId,
+        displayName: provider.displayName,
+        email: provider.email,
+        photoUrl: provider.photoURL
+      })) || []
+    },
+    operationType,
+    path
+  }
+  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  throw new Error(JSON.stringify(errInfo));
+}
+
+// --- Types moved to src/types.ts ---
+
+const ALL_NUTRIENTS_LIST = [...MANDATORY_NUTRIENTS, ...OPTIONAL_NUTRIENTS];
+
+// --- Error Boundary ---
+interface ErrorBoundaryProps {
+  children: React.ReactNode;
+}
+
+interface ErrorBoundaryState {
+  hasError: boolean;
+  error: any;
+}
+
+class ErrorBoundary extends (React.Component as any) {
+  constructor(props: any) {
+    super(props);
+    this.state = { hasError: false, error: null };
+  }
+
+  static getDerivedStateFromError(error: any) {
+    return { hasError: true, error };
+  }
+
+  componentDidCatch(error: any, errorInfo: any) {
+    console.error("ErrorBoundary caught an error:", error, errorInfo);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      let errorMessage = "משהו השתבש. אנא נסה לרענן את הדף.";
+      let isQuotaError = false;
+
+      try {
+        const errorData = JSON.parse(this.state.error.message);
+        errorMessage = errorData.error;
+        if (errorMessage.includes('מכסת הכתיבה היומית')) {
+          isQuotaError = true;
+        }
+      } catch (e) {
+        errorMessage = this.state.error?.message || errorMessage;
+      }
+
+      return (
+        <div className="min-h-screen flex items-center justify-center bg-gray-50 p-4 font-sans" dir="rtl">
+          <div className="max-w-md w-full bg-white rounded-2xl shadow-xl p-8 text-center border border-red-100">
+            <div className="w-16 h-16 bg-red-50 rounded-full flex items-center justify-center mx-auto mb-6">
+              <AlertTriangle className="w-8 h-8 text-red-500" />
+            </div>
+            <h1 className="text-2xl font-bold text-gray-900 mb-4">אופס! משהו השתבש</h1>
+            <p className="text-gray-600 mb-8 leading-relaxed">
+              {errorMessage}
+            </p>
+            <button
+              onClick={() => window.location.reload()}
+              className="w-full py-3 px-6 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-xl transition-all shadow-lg shadow-blue-200 flex items-center justify-center gap-2"
+            >
+              <RefreshCw className="w-5 h-5" />
+              רענן את הדף
+            </button>
+            {isQuotaError && (
+              <p className="mt-6 text-sm text-gray-400">
+                המכסה תתאפס בחצות (זמן ארה"ב).
+              </p>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    return this.props.children;
+  }
+}
+
+export default function AppWithErrorBoundary() {
+  return (
+    <ErrorBoundary>
+      <App />
+    </ErrorBoundary>
+  );
+}
+
+function App() {
+  const [user, setUser] = useState<User | null>(null);
+  const [isAuthReady, setIsAuthReady] = useState(false);
+  const [foods, setFoods] = useState<Food[]>([]);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [debouncedSearchTerm, setDebouncedSearchTerm] = useState('');
+  const [translatedSearchTerm, setTranslatedSearchTerm] = useState('');
+  const [translationError, setTranslationError] = useState<string | null>(null);
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  const [isTranslating, setIsTranslating] = useState(false);
+  const translationCache = useRef<Record<string, string>>({});
+  const [selectedCategory, setSelectedCategory] = useState('הכל');
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isBulkImportOpen, setIsBulkImportOpen] = useState(false);
+  const [bulkText, setBulkText] = useState('');
+  const [isProcessingBulk, setIsProcessingBulk] = useState(false);
+  const [bulkProgress, setBulkProgress] = useState({ current: 0, total: 0 });
+  const [bulkError, setBulkError] = useState<string | null>(null);
+  const [bulkSuccess, setBulkSuccess] = useState<number | null>(null);
+  const [showJsonTemplate, setShowJsonTemplate] = useState(false);
+  const [editingFood, setEditingFood] = useState<Food | null>(null);
+  const [isEditMode, setIsEditMode] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
+  const [foodToDelete, setFoodToDelete] = useState<Food | null>(null);
+  const [activeTab, setActiveTab] = useState<'foods' | 'recipes'>('foods');
+  const [recipes, setRecipes] = useState<Recipe[]>([]);
+  const [isRecipeModalOpen, setIsRecipeModalOpen] = useState(false);
+  const [editingRecipe, setEditingRecipe] = useState<Recipe | null>(null);
+  const [recipeToDelete, setRecipeToDelete] = useState<Recipe | null>(null);
+
+  // USDA Import States
+  const [isUsdaImportOpen, setIsUsdaImportOpen] = useState(false);
+  const [isUsdaImportMinimized, setIsUsdaImportMinimized] = useState(false);
+  const [usdaFile, setUsdaFile] = useState<File | null>(null);
+  const [isProcessingUsda, setIsProcessingUsda] = useState(false);
+  const [isFixingUsda, setIsFixingUsda] = useState(false);
+  const [usdaProgress, setUsdaProgress] = useState({ current: 0, total: 0 });
+  const [usdaSuccess, setUsdaSuccess] = useState(0);
+  const [usdaErrors, setUsdaErrors] = useState(0);
+  const [usdaErrorMsg, setUsdaErrorMsg] = useState<string | null>(null);
+  const [usdaLog, setUsdaLog] = useState<{ id?: string; name?: string; error: string }[]>([]);
+  const [isClearingData, setIsClearingData] = useState(false);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [deleteCount, setDeleteCount] = useState<number | null>(null);
+  const [expandedNutrients, setExpandedNutrients] = useState<Record<string, boolean>>({});
+
+  const fileInputRef = React.useRef<HTMLInputElement>(null);
+  const usdaFileInputRef = React.useRef<HTMLInputElement>(null);
+  const searchRef = React.useRef<HTMLDivElement>(null);
+
+  const [formData, setFormData] = useState({
+    id: '',
+    source: 'USER',
+    sourceRecordId: Date.now(),
+    dataType: 'Manual',
+    nameEn: '',
+    nameHe: '',
+    description: '',
+    descriptionHe: '',
+    category: 'ירקות',
+    baseUnit: '100g',
+    ingredientsText: '',
+    brand: '',
+    barcode: '',
+    aliases: { he: [] } as { he: string[] },
+    publicationDate: new Date().toISOString().split('T')[0],
+    nutrients: MANDATORY_NUTRIENTS.reduce((acc, n) => ({ ...acc, [n.id]: 0 }), {} as Record<string, number>),
+    servings: [] as FoodServing[]
+  });
+
+  // --- Auth ---
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      setUser(user);
+      setIsAuthReady(true);
+    });
+    return () => unsubscribe();
+  }, []);
+
+  const handleLogin = async () => {
+    const provider = new GoogleAuthProvider();
+    try {
+      await signInWithPopup(auth, provider);
+    } catch (error) {
+      console.error('Login error:', error);
+    }
+  };
+
+  const handleLogout = () => signOut(auth);
+
+  const handleSaveRecipe = async (recipe: Recipe) => {
+    try {
+      const { id, ...recipeData } = recipe;
+      if (id) {
+        await updateDoc(doc(db, 'recipes', id), { ...recipeData, updatedAt: serverTimestamp() });
+      } else {
+        await addDoc(collection(db, 'recipes'), { ...recipeData, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
+      }
+    } catch (error) {
+      handleFirestoreError(error, recipe.id ? OperationType.UPDATE : OperationType.CREATE, 'recipes');
+    }
+  };
+
+  const handleDeleteRecipe = async (recipeId: string) => {
+    try {
+      await deleteDoc(doc(db, 'recipes', recipeId));
+      setRecipeToDelete(null);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `recipes/${recipeId}`);
+    }
+  };
+
+  // --- Firestore Connection Test ---
+  useEffect(() => {
+    async function testConnection() {
+      try {
+        await getDocFromServer(doc(db, 'test', 'connection'));
+      } catch (error) {
+        if(error instanceof Error && error.message.includes('the client is offline')) {
+          console.error("Please check your Firebase configuration.");
+        }
+      }
+    }
+    testConnection();
+  }, []);
+
+  // --- Data Fetching ---
+  useEffect(() => {
+    if (!isAuthReady || !user) {
+      setFoods([]);
+      setIsLoading(false);
+      return;
+    }
+
+    setIsLoading(true);
+    const q = query(collection(db, 'foods'), orderBy('name_en', 'asc'));
+    
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      try {
+        const foodsData = snapshot.docs.map((foodDoc) => {
+          const data = foodDoc.data();
+          return {
+            id: data.id,
+            source: data.source,
+            sourceRecordId: data.source_record_id,
+            dataType: data.data_type,
+            nameEn: data.name_en,
+            nameHe: data.name_he,
+            description: data.description,
+            descriptionHe: data.description_he || null,
+            category: data.category,
+            baseUnit: data.base_unit,
+            ingredientsText: data.ingredients_text,
+            ingredientsTextHe: data.ingredients_text_he || null,
+            brand: data.brand,
+            barcode: data.barcode,
+            publicationDate: data.publication_date,
+            aliases: data.aliases && data.aliases.he ? data.aliases : (Array.isArray(data.aliases) ? { he: data.aliases } : { he: [] }),
+            lastSyncedAt: data.last_synced_at,
+            nutrients: data.nutrients ? data.nutrients.map((n: any) => {
+              const translation = translateNutrientId(n.code);
+              return {
+                code: n.code,
+                nameEn: n.name_en || n.name || '',
+                nameHe: n.name_he || translation.label,
+                value: n.value,
+                unitEn: n.unit_en || n.unit || '',
+                unitHe: n.unit_he || translation.unit,
+                basis: n.basis || '100g'
+              };
+            }) : (data.nutrients_summary ? Object.entries(data.nutrients_summary).map(([code, info]: [string, any]) => {
+              const translation = translateNutrientId(code);
+              return {
+                code,
+                nameEn: info.name_en || info.name || '',
+                nameHe: info.name_he || translation.label,
+                value: info.value,
+                unitEn: info.unit_en || info.unit || '',
+                unitHe: info.unit_he || translation.unit,
+                basis: '100g'
+              };
+            }) : []),
+            nutrientsSummary: data.nutrients ? data.nutrients.reduce((acc: any, n: any) => ({ ...acc, [n.code]: n.value }), {}) : (data.nutrients_summary ? Object.entries(data.nutrients_summary).reduce((acc: any, [code, info]: [string, any]) => ({ ...acc, [code]: info.value }), {}) : {}),
+            servings: data.servings ? data.servings.map((s: any) => ({
+              amount: s.amount,
+              unit: s.unit,
+              gramWeight: s.gram_weight
+            })) : []
+          } as Food;
+        });
+        
+        setFoods(foodsData);
+        setIsLoading(false);
+      } catch (err) {
+        console.error('Error processing onSnapshot data:', err);
+        handleFirestoreError(err, OperationType.LIST, 'foods');
+        setIsLoading(false);
+      }
+    }, (error) => {
+      handleFirestoreError(error, OperationType.LIST, 'foods');
+    });
+
+    return () => unsubscribe();
+  }, [isAuthReady, user]);
+
+  // --- Recipe Fetching ---
+  useEffect(() => {
+    if (!isAuthReady || !user) {
+      setRecipes([]);
+      return;
+    }
+
+    const q = query(collection(db, 'recipes'), where('userId', '==', user.uid), orderBy('updatedAt', 'desc'));
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      const recipeList = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Recipe));
+      setRecipes(recipeList);
+    }, (error) => {
+      handleFirestoreError(error, OperationType.LIST, 'recipes');
+    });
+
+    return () => unsubscribe();
+  }, [isAuthReady, user]);
+
+  // --- Debounce Search ---
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearchTerm(searchTerm);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchTerm]);
+
+  // --- Handlers ---
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user) return;
+
+    const foodId = formData.id || `user-${Date.now()}`;
+    const foodRef = doc(db, 'foods', foodId);
+
+    try {
+      await runTransaction(db, async (transaction) => {
+        // 2. Prepare nutrients
+        const nutrients: any[] = Object.entries(formData.nutrients).map(([code, value]) => {
+          const nutrientInfo = ALL_NUTRIENTS.find(n => n.id === code);
+          return {
+            food_id: foodId,
+            code,
+            source_nutrient_id: 0,
+            name_en: nutrientInfo?.labelEn || nutrientInfo?.label || code,
+            name_he: nutrientInfo?.labelHe || '',
+            value,
+            unit_en: nutrientInfo?.unitEn || nutrientInfo?.unit || '',
+            unit_he: nutrientInfo?.unitHe || '',
+            basis: '100g'
+          };
+        });
+
+        // 2.5 Prepare nutrients summary
+        const nutrientsSummary: Record<string, any> = {};
+        nutrients.forEach(n => {
+          nutrientsSummary[n.code] = {
+            value: n.value,
+            unit_en: n.unit_en,
+            unit_he: n.unit_he,
+            name_en: n.name_en,
+            name_he: n.name_he
+          };
+        });
+
+        // 3. Prepare servings
+        const servings: any[] = formData.servings.map(s => ({
+          food_id: foodId,
+          amount: s.amount,
+          unit: s.unit || null,
+          gram_weight: s.gramWeight
+        }));
+
+        // 1. Prepare food data (mapping camelCase to snake_case for DB)
+        const foodData = {
+          id: foodId,
+          source: formData.source || 'USER',
+          source_record_id: formData.sourceRecordId || Date.now(),
+          data_type: formData.dataType || 'Manual',
+          name_en: formData.nameEn,
+          name_he: formData.nameHe || null,
+          description: formData.description || '',
+          description_he: formData.descriptionHe || null,
+          category: formData.category || 'אחר',
+          base_unit: formData.baseUnit || '100g',
+          ingredients_text: formData.ingredientsText || null,
+          brand: formData.brand || null,
+          barcode: formData.barcode || null,
+          aliases: formData.aliases || { he: [] },
+          publication_date: formData.publicationDate || new Date().toISOString().split('T')[0],
+          last_synced_at: serverTimestamp(),
+          nutrients,
+          nutrients_summary: nutrientsSummary,
+          servings
+        };
+
+        // 4. Upsert food
+        transaction.set(foodRef, foodData);
+
+        // We NO LONGER delete from food_servings or food_nutrients here
+        // to save on write quota. The new data is self-contained in the 'foods' document.
+        // We also NO LONGER save to 'food_raw_data' to save on write quota.
+      });
+      closeModal();
+    } catch (error) {
+      handleFirestoreError(error, editingFood ? OperationType.UPDATE : OperationType.CREATE, 'foods');
+    }
+  };
+
+  const handleDelete = async (food: Food) => {
+    setFoodToDelete(food);
+  };
+
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [deletedFoodIds, setDeletedFoodIds] = useState<Set<string>>(new Set());
+  const [toast, setToast] = useState<{ message: string, type: 'success' | 'error' } | null>(null);
+
+  const confirmDelete = async () => {
+    if (!foodToDelete) return;
+    const foodId = foodToDelete.id;
+    setIsDeleting(true);
+    
+    // Optimistic update: Add to deletedFoodIds
+    setDeletedFoodIds(prev => new Set(prev).add(foodId));
+    
+    try {
+      const foodRef = doc(db, 'foods', foodId);
+      await deleteDoc(foodRef);
+      
+      setFoodToDelete(null);
+      closeModal();
+      setToast({ message: 'הרכיב נמחק בהצלחה', type: 'success' });
+      setTimeout(() => setToast(null), 3000);
+    } catch (error) {
+      // Rollback optimistic update
+      setDeletedFoodIds(prev => {
+        const next = new Set(prev);
+        next.delete(foodId);
+        return next;
+      });
+      handleFirestoreError(error, OperationType.DELETE, 'foods');
+      setToast({ message: 'שגיאה במחיקת הרכיב', type: 'error' });
+      setTimeout(() => setToast(null), 3000);
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
+  const openModal = (food?: Food) => {
+    if (food) {
+      setEditingFood(food);
+      setIsEditMode(false);
+      setFormData({
+        id: food.id,
+        source: food.source,
+        sourceRecordId: food.sourceRecordId,
+        dataType: food.dataType || 'Manual',
+        nameEn: food.nameEn,
+        nameHe: food.nameHe || '',
+        description: food.description || '',
+        descriptionHe: food.descriptionHe || '',
+        category: food.category || 'ירקות',
+        baseUnit: food.baseUnit,
+        ingredientsText: food.ingredientsText || '',
+        brand: food.brand || '',
+        barcode: food.barcode || '',
+        publicationDate: food.publicationDate || new Date().toISOString().split('T')[0],
+        aliases: (food.aliases && food.aliases.he) ? food.aliases : { he: [] },
+        nutrients: food.nutrients ? food.nutrients.reduce((acc, n) => ({ ...acc, [n.code]: n.value }), {} as Record<string, number>) : MANDATORY_NUTRIENTS.reduce((acc, n) => ({ ...acc, [n.id]: 0 }), {} as Record<string, number>),
+        servings: food.servings || []
+      });
+    } else {
+      setEditingFood(null);
+      setIsEditMode(true);
+      setFormData({
+        id: '',
+        source: 'USER',
+        sourceRecordId: Date.now(),
+        dataType: 'Manual',
+        nameEn: '',
+        nameHe: '',
+        description: '',
+        descriptionHe: '',
+        category: 'ירקות',
+        baseUnit: '100g',
+        ingredientsText: '',
+        brand: '',
+        barcode: '',
+        publicationDate: new Date().toISOString().split('T')[0],
+        nutrients: MANDATORY_NUTRIENTS.reduce((acc, n) => ({ ...acc, [n.id]: 0 }), {} as Record<string, number>),
+        servings: [] as FoodServing[]
+      });
+    }
+    setIsModalOpen(true);
+  };
+
+  const closeModal = () => {
+    setIsModalOpen(false);
+    setEditingFood(null);
+  };
+
+  const updateNutrient = (id: string, value: string) => {
+    const numValue = parseFloat(value) || 0;
+    setFormData(prev => ({
+      ...prev,
+      nutrients: {
+        ...prev.nutrients,
+        [id]: numValue
+      }
+    }));
+  };
+
+  const addOptionalNutrient = (id: string) => {
+    if (formData.nutrients[id] !== undefined) return;
+    setFormData(prev => ({
+      ...prev,
+      nutrients: {
+        ...prev.nutrients,
+        [id]: 0
+      }
+    }));
+  };
+
+  const removeNutrient = (id: string) => {
+    if (MANDATORY_NUTRIENTS.some(n => n.id === id)) return;
+    setFormData(prev => {
+      const newNutrients = { ...prev.nutrients };
+      delete newNutrients[id];
+      return { ...prev, nutrients: newNutrients };
+    });
+  };
+
+  const copyJsonTemplate = () => {
+    const template = [
+      {
+        "name": "שם הרכיב",
+        "category": "ירקות",
+        "unit": "100 גרם",
+        "nutrients": {
+          "energy": 0,
+          "protein": 0,
+          "carbs": 0,
+          "sugars": 0,
+          "fat": 0,
+          "saturated_fat": 0,
+          "sodium": 0
+        }
+      }
+    ];
+    navigator.clipboard.writeText(JSON.stringify(template, null, 2));
+    alert('התבנית הועתקה ללוח!');
+  };
+
+  const handleBulkImport = async () => {
+    if (!bulkText.trim()) return;
+    if (!user) {
+      setBulkError('עליך להיות מחובר כדי לייבא רכיבים.');
+      return;
+    }
+    
+    setIsProcessingBulk(true);
+    setBulkError(null);
+    setBulkSuccess(null);
+    setBulkProgress({ current: 0, total: 0 });
+    
+    try {
+      let importedIngredients: any[] = [];
+      
+      // Helper to clean AI response
+      const cleanJsonResponse = (text: string) => {
+        if (!text) return "";
+        
+        const firstBracket = text.indexOf('[');
+        const firstBrace = text.indexOf('{');
+        
+        // If both exist, pick the one that starts first
+        if (firstBracket !== -1 && (firstBrace === -1 || firstBracket < firstBrace)) {
+          const lastBracket = text.lastIndexOf(']');
+          if (lastBracket > firstBracket) {
+            const candidate = text.substring(firstBracket, lastBracket + 1);
+            try { JSON.parse(candidate); return candidate; } catch (e) {}
+          }
+        }
+        
+        if (firstBrace !== -1) {
+          const lastBrace = text.lastIndexOf('}');
+          if (lastBrace > firstBrace) {
+            const candidate = text.substring(firstBrace, lastBrace + 1);
+            try { JSON.parse(candidate); return candidate; } catch (e) {}
+          }
+        }
+
+        return text.replace(/```json\n?|```/g, '').trim();
+      };
+
+      // Helper to detect if text is primarily English
+      const isEnglish = (text: string) => {
+        const englishChars = text.match(/[a-zA-Z]/g);
+        const hebrewChars = text.match(/[\u0590-\u05FF]/g);
+        return (englishChars?.length || 0) > (hebrewChars?.length || 0);
+      };
+
+      const isEnglishInput = isEnglish(bulkText);
+
+      // 1. Try to parse as direct JSON first (only if not primarily English, as AI is better at translating English USDA data)
+      if (!isEnglishInput) {
+        try {
+          const cleanedText = cleanJsonResponse(bulkText);
+          if (cleanedText.startsWith('{') || cleanedText.startsWith('[')) {
+            const parsed = JSON.parse(cleanedText);
+            console.log('Parsed as JSON:', parsed);
+            let potential: any[] = [];
+            if (Array.isArray(parsed)) {
+              potential = parsed;
+            } else if (typeof parsed === 'object' && parsed !== null) {
+              // Check for common wrapper properties
+              if (Array.isArray(parsed.ingredients)) potential = parsed.ingredients;
+              else if (Array.isArray(parsed.data)) potential = parsed.data;
+              else if (Array.isArray(parsed.foods)) potential = parsed.foods;
+              else potential = [parsed];
+            }
+            
+            // Check for USDA schema
+            const usdaIngredients = potential.filter(item => 
+              item && typeof item === 'object' && (item.foodClass || item.fdcId || (item.foodNutrients && Array.isArray(item.foodNutrients)))
+            ).map(usda => {
+              const nutrients: Record<string, number> = {};
+              if (Array.isArray(usda.foodNutrients)) {
+                usda.foodNutrients.forEach((fn: any) => {
+                  if (fn.nutrient && fn.amount !== undefined) {
+                    const name = fn.nutrient.name.toLowerCase();
+                    const unit = fn.nutrient.unitName?.toLowerCase();
+                    // Map USDA nutrient names to our IDs
+                    if (name.includes('energy')) {
+                      // Prefer kcal over kJ
+                      if (unit === 'kcal' || !nutrients.energy) nutrients.energy = fn.amount;
+                    }
+                    else if (name.includes('protein')) nutrients.protein = fn.amount;
+                    else if (name.includes('carbohydrate')) nutrients.carbs = fn.amount;
+                    else if (name.includes('sugars, total')) nutrients.sugars = fn.amount;
+                    else if (name.includes('total lipid (fat)')) nutrients.fat = fn.amount;
+                    else if (name.includes('fatty acids, total saturated')) nutrients.saturated_fat = fn.amount;
+                    else if (name.includes('sodium')) nutrients.sodium = fn.amount;
+                    else if (name.includes('fiber')) nutrients.fiber = fn.amount;
+                    else if (name.includes('cholesterol')) nutrients.cholesterol = fn.amount;
+                    else if (name.includes('fatty acids, total trans')) nutrients.trans_fat = fn.amount;
+                    else if (name.includes('calcium')) nutrients.calcium = fn.amount;
+                    else if (name.includes('iron')) nutrients.iron = fn.amount;
+                    else if (name.includes('magnesium')) nutrients.magnesium = fn.amount;
+                    else if (name.includes('potassium')) nutrients.potassium = fn.amount;
+                    else if (name.includes('zinc')) nutrients.zinc = fn.amount;
+                    else if (name.includes('phosphorus')) nutrients.phosphorus = fn.amount;
+                  }
+                });
+              }
+
+              return {
+                name: usda.description || usda.name || 'רכיב ללא שם',
+                category: usda.foodCategory?.description || usda.category || 'אחר',
+                unit: '100 גרם',
+                nutrients
+              };
+            });
+
+            if (usdaIngredients.length > 0) {
+              console.log('Detected USDA format');
+              importedIngredients = usdaIngredients;
+            } else {
+              // Only accept if it looks like our internal ingredient format
+              importedIngredients = potential.filter(item => 
+                item && typeof item === 'object' && (item.name || item.description) && (item.nutrients || item.foodNutrients)
+              ).map(item => {
+                // Normalize if it's almost our format but not quite
+                if (item.name && item.nutrients) return item;
+                return {
+                  name: item.name || item.description || 'רכיב ללא שם',
+                  category: item.category || 'אחר',
+                  unit: item.unit || '100 גרם',
+                  nutrients: item.nutrients || {}
+                };
+              });
+              if (importedIngredients.length > 0) {
+                console.log('Detected internal or compatible format');
+              }
+            }
+          }
+        } catch (jsonError) {
+          console.log('Not direct JSON or invalid format, trying other formats', jsonError);
+        }
+      }
+
+      // 2. Try to parse as CSV/TSV text if it looks like a table (and not primarily English)
+      if (importedIngredients.length === 0 && !isEnglishInput) {
+        const lines = bulkText.split('\n').filter(l => l.trim());
+        if (lines.length > 0) {
+          const firstLine = lines[0];
+          const isCSV = firstLine.includes(',');
+          const isTSV = firstLine.includes('\t');
+
+          if (isCSV || isTSV) {
+            console.log('Detected potential table format');
+            try {
+              const separator = isTSV ? '\t' : ',';
+              const headers = firstLine.split(separator).map(h => h.trim().replace(/^"|"$/g, ''));
+              
+              // If only one line, we can't really parse as table with headers
+              if (lines.length > 1) {
+                importedIngredients = lines.slice(1).map(line => {
+                  const values = line.split(separator).map(v => v.trim().replace(/^"|"$/g, ''));
+                  const obj: any = { nutrients: {} };
+                  headers.forEach((header, index) => {
+                    const val = values[index];
+                    if (!val) return;
+                    
+                    if (header === 'Name' || header === 'שם' || header === 'רכיב') obj.name = val;
+                    else if (header === 'Category' || header === 'קטגוריה') obj.category = val;
+                    else if (header === 'Unit' || header === 'יחידה') obj.unit = val;
+                    else {
+                      const nutrient = ALL_NUTRIENTS.find(n => n.label === header || n.id === header);
+                      if (nutrient) obj.nutrients[nutrient.id] = parseFloat(val) || 0;
+                    }
+                  });
+                  return obj;
+                }).filter(item => item.name && Object.keys(item.nutrients).length > 0);
+              }
+            } catch (tableErr) {
+              console.log('Table parsing failed, falling back to AI');
+            }
+          }
+        }
+      }
+
+      // 3. Fallback to AI processing if not JSON/Table or parsing failed OR if input is primarily English
+      if (importedIngredients.length === 0) {
+        console.log('Falling back to AI processing (or English input detected)');
+        const apiKey = process.env.GEMINI_API_KEY;
+        if (!apiKey) {
+          throw new Error('Gemini API key is missing');
+        }
+        
+        const ai = new GoogleGenAI({ apiKey });
+        
+        // Split text into chunks by lines to avoid cutting an ingredient in half
+        const CHUNK_SIZE = 10000;
+        const bulkLines = bulkText.split('\n');
+        const textChunks: string[] = [];
+        let currentChunk = "";
+        
+        for (const line of bulkLines) {
+          if ((currentChunk.length + line.length) > CHUNK_SIZE && currentChunk.length > 0) {
+            textChunks.push(currentChunk);
+            currentChunk = "";
+          }
+          currentChunk += line + "\n";
+        }
+        if (currentChunk.trim()) {
+          textChunks.push(currentChunk);
+        }
+
+        setBulkProgress({ current: 0, total: textChunks.length });
+
+        // Process chunks in parallel for speed
+        const chunkPromises = textChunks.map(async (chunk, i) => {
+          let retryCount = 0;
+          const maxRetries = 3;
+          let success = false;
+          let chunkIngredients: any[] = [];
+
+          while (retryCount < maxRetries && !success) {
+            try {
+              const response = await ai.models.generateContent({
+                model: "gemini-3-flash-preview",
+                contents: `
+                  You are a professional nutrition data extractor and translator. 
+                  Extract ingredients from the provided text and translate ALL fields to natural, professional Hebrew.
+                  
+                  For EACH ingredient found, create an object with:
+                  - name: The FULL professional Hebrew name (exactly as it appears on a food label).
+                    Example: "גבינה מותכת בסגנון אמריקאי מועשרת בוויטמין D"
+                  - aliases: A JSON array of 3-5 common Hebrew nicknames or short names. 
+                    IMPORTANT: Aliases must be specific. Do NOT return generic names like "גבינה" if the description is more specific.
+                    Example: ["גבינה אמריקאית", "גבינה מותכת", "גבינה מועשרת", "פרוסות גבינה"]
+                  - description: Any additional Hebrew details or context.
+                  - ingredients: A Hebrew list of ingredients (if available).
+                  - category: One of [ירקות, פירות, בשר, מוצרי חלב, דגנים, תבלינים, שמנים, אחר]. Choose the best fit.
+                  - unit: The unit of measurement in Hebrew (e.g., "100 גרם", "יחידה", "כף"). Default to "100 גרם".
+                  - nutrients: A map of nutrient IDs to numeric values (numbers only). 
+                    IDs: [energy_kcal, protein_g, carbs_g, sugars_g, fat_g, saturated_fat_g, sodium_mg, fiber_g, cholesterol_mg, trans_fat_g, calcium_mg, iron_mg, magnesium_mg, potassium_mg, zinc_mg, phosphorus_mg]
+                  
+                  IMPORTANT: 
+                  1. If a nutrient value is missing, omit it from the nutrients object.
+                  2. ALL text fields MUST be in Hebrew.
+                  3. Return a JSON array of these objects.
+                  
+                  Text to process:
+                  ${chunk}
+                `,
+                config: {
+                  thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+                  responseMimeType: "application/json",
+                  maxOutputTokens: 8192
+                }
+              });
+
+              const textResponse = response.text;
+              if (textResponse) {
+                const cleaned = cleanJsonResponse(textResponse);
+                const parsed = JSON.parse(cleaned);
+                
+                if (Array.isArray(parsed)) {
+                  chunkIngredients = parsed;
+                } else if (typeof parsed === 'object' && parsed !== null) {
+                  if (Array.isArray(parsed.ingredients)) chunkIngredients = parsed.ingredients;
+                  else if (Array.isArray(parsed.data)) chunkIngredients = parsed.data;
+                  else if (Array.isArray(parsed.foods)) chunkIngredients = parsed.foods;
+                  else chunkIngredients = [parsed];
+                }
+                success = true;
+              }
+            } catch (err: any) {
+              console.error(`Error processing chunk ${i}:`, err);
+              const isRateLimit = err?.message?.includes('429') || err?.status === 429 || JSON.stringify(err).includes('429');
+              
+              if (isRateLimit && retryCount < maxRetries - 1) {
+                retryCount++;
+                const delay = Math.pow(2, retryCount) * 2000 + Math.random() * 1000;
+                console.warn(`Rate limit hit for chunk ${i}. Retrying in ${Math.round(delay)}ms... (Attempt ${retryCount}/${maxRetries})`);
+                await new Promise(r => setTimeout(r, delay));
+              } else {
+                throw err;
+              }
+            }
+          }
+          
+          setBulkProgress(prev => ({ ...prev, current: prev.current + 1 }));
+          return chunkIngredients;
+        });
+
+        const results = await Promise.all(chunkPromises);
+        importedIngredients = results.flat();
+      }
+      
+      if (!importedIngredients || importedIngredients.length === 0) {
+        throw new Error('No ingredients found to import');
+      }
+      
+      setBulkProgress({ current: 0, total: importedIngredients.length });
+      
+      let successCount = 0;
+      const BATCH_LIMIT = 500; // Max batch size for efficiency
+      
+      for (let i = 0; i < importedIngredients.length; i += BATCH_LIMIT) {
+        const batch = writeBatch(db);
+        const chunk = importedIngredients.slice(i, i + BATCH_LIMIT);
+        
+        for (const item of chunk) {
+          if (!item || typeof item !== 'object') continue;
+          
+          const foodId = item.id || `usda-${item.fdcId || Date.now() + Math.random()}`;
+          const foodRef = doc(db, 'foods', foodId);
+          
+          const nutrients: any[] = item.nutrients ? Object.entries(item.nutrients).map(([code, value]) => {
+            // Normalize common nutrient codes to match our internal IDs
+            let normalizedCode = code;
+            if (code === 'energy') normalizedCode = 'energy_kcal';
+            else if (code === 'protein') normalizedCode = 'protein_g';
+            else if (code === 'carbs' || code === 'carbohydrate') normalizedCode = 'carbs_g';
+            else if (code === 'sugars') normalizedCode = 'sugars_g';
+            else if (code === 'fat' || code === 'lipids') normalizedCode = 'fat_g';
+            else if (code === 'saturated_fat') normalizedCode = 'saturated_fat_g';
+            else if (code === 'sodium') normalizedCode = 'sodium_mg';
+            else if (code === 'fiber') normalizedCode = 'fiber_g';
+            else if (code === 'cholesterol') normalizedCode = 'cholesterol_mg';
+            else if (code === 'trans_fat') normalizedCode = 'trans_fat_g';
+            else if (code === 'calcium') normalizedCode = 'calcium_mg';
+            else if (code === 'iron') normalizedCode = 'iron_mg';
+            else if (code === 'magnesium') normalizedCode = 'magnesium_mg';
+            else if (code === 'potassium') normalizedCode = 'potassium_mg';
+            else if (code === 'zinc') normalizedCode = 'zinc_mg';
+            else if (code === 'phosphorus') normalizedCode = 'phosphorus_mg';
+
+            const nutrientInfo = ALL_NUTRIENTS.find(n => 
+              n.id === normalizedCode || 
+              n.id === code || 
+              n.id === `${code}_g` || 
+              n.id === `${code}_mg` || 
+              n.id === `${code}_mcg`
+            );
+            
+            return {
+              food_id: foodId,
+              code: normalizedCode,
+              name_en: nutrientInfo?.labelEn || nutrientInfo?.label || code,
+              name_he: nutrientInfo?.labelHe || '',
+              value: typeof value === 'number' ? value : parseFloat(value as string) || 0,
+              unit_en: nutrientInfo?.unitEn || nutrientInfo?.unit || '',
+              unit_he: nutrientInfo?.unitHe || '',
+              basis: '100g'
+            };
+          }) : [];
+
+          const servings: any[] = Array.isArray(item.servings) ? item.servings.map((s: any) => ({
+            food_id: foodId,
+            amount: s.amount || 1,
+            unit: s.unit || null,
+            gram_weight: s.gramWeight || s.gram_weight || 0
+          })) : [];
+
+          const foodData: any = {
+            id: foodId,
+            source: item.source || 'USDA',
+            source_record_id: item.fdcId || item.sourceRecordId || 0,
+            data_type: item.dataType || item.foodClass || 'Foundation',
+            name_en: item.nameEn || item.description || item.name || 'Unknown',
+            name_he: item.nameHe || item.name || '',
+            description: item.description || '',
+            description_he: item.descriptionHe || item.description || '',
+            category: item.category || item.foodCategory?.description || 'אחר',
+            base_unit: item.baseUnit || item.unit || '100g',
+            ingredients_text: item.ingredientsText || item.ingredients || '',
+            ingredients_text_he: item.ingredientsTextHe || item.ingredients || '',
+            brand: item.brand || '',
+            barcode: item.barcode || '',
+            publication_date: item.publicationDate || new Date().toISOString().split('T')[0],
+            last_synced_at: serverTimestamp(),
+            aliases: { he: Array.isArray(item.aliases) ? item.aliases : [] },
+            nutrients,
+            servings
+          };
+
+          batch.set(foodRef, foodData);
+          successCount++;
+        }
+        
+        try {
+          await batch.commit();
+        } catch (error) {
+          handleFirestoreError(error, OperationType.WRITE, 'foods');
+        }
+        setBulkProgress({ current: Math.min(i + BATCH_LIMIT, importedIngredients.length), total: importedIngredients.length });
+      }
+      
+      setBulkSuccess(successCount);
+      setBulkText('');
+      // Close after a short delay
+      setTimeout(() => {
+        setIsBulkImportOpen(false);
+        setBulkSuccess(null);
+      }, 3000);
+    } catch (error) {
+      console.error('Bulk import error:', error);
+      setBulkError(error instanceof Error ? error.message : 'שגיאה בעיבוד הנתונים. וודא שהטקסט בפורמט תקין ונסה שוב.');
+    } finally {
+      setIsProcessingBulk(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!isUsdaImportOpen) {
+      setShowDeleteConfirm(false);
+    }
+  }, [isUsdaImportOpen]);
+
+  const handleClearAllData = async () => {
+    console.log('Starting clearAllData process...');
+    setIsClearingData(true);
+    setDeleteCount(null);
+    try {
+      const repository = new FoodRepository();
+      const count = await repository.clearAllData();
+      setFoods([]);
+      setDeleteCount(count);
+      setShowDeleteConfirm(false);
+      // Auto-hide count after 5 seconds
+      setTimeout(() => setDeleteCount(null), 5000);
+    } catch (error) {
+      console.error('Failed to clear data:', error);
+      const errorMsg = error instanceof Error ? error.message : String(error);
+      if (errorMsg.includes('insufficient permissions')) {
+        setUsdaErrorMsg('שגיאה: אין לך הרשאות מתאימות למחיקת נתונים. רק מנהל מערכת יכול לבצע פעולה זו.');
+      } else {
+        setUsdaErrorMsg(`שגיאה במחיקת הנתונים: ${errorMsg}`);
+      }
+    } finally {
+      setIsClearingData(false);
+    }
+  };
+
+  const handleUsdaFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file && file.name.endsWith('.json')) {
+      setUsdaFile(file);
+      setUsdaErrorMsg(null);
+    } else if (file) {
+      setUsdaErrorMsg('אנא בחר קובץ JSON תקין של USDA');
+      setUsdaFile(null);
+    }
+  };
+
+  const startUsdaAliasFix = async () => {
+    setIsFixingUsda(true);
+    setUsdaSuccess(0);
+    setUsdaErrors(0);
+    setUsdaErrorMsg(null);
+    setUsdaProgress({ current: 0, total: 0 });
+
+    try {
+      const { FoodFixerService } = await import('./services/usda/food-fixer-service');
+      const fixer = new FoodFixerService();
+      await fixer.fixAllUsdaAliases((current, total) => {
+        setUsdaProgress({ current, total });
+        setUsdaSuccess(current); // Using success as current for display
+      });
+    } catch (error) {
+      setUsdaErrorMsg(error instanceof Error ? error.message : 'שגיאה בתיקון כינויים');
+    } finally {
+      setIsFixingUsda(false);
+    }
+  };
+
+  const startUsdaImport = async () => {
+    if (!usdaFile) return;
+
+    setIsProcessingUsda(true);
+    setUsdaProgress({ current: 0, total: 0 });
+    setUsdaSuccess(0);
+    setUsdaErrors(0);
+    setUsdaErrorMsg(null);
+    setUsdaLog([]);
+
+    const reader = new FileReader();
+    reader.onload = async (e) => {
+      try {
+        const text = e.target?.result as string;
+        let data: any;
+        try {
+          data = JSON.parse(text);
+        } catch (parseErr) {
+          throw new Error('שגיאה בפענוח קובץ ה-JSON. וודא שהפורמט תקין.');
+        }
+        
+        let foods: any[] = [];
+        if (Array.isArray(data)) {
+          foods = data;
+        } else if (typeof data === 'object' && data !== null) {
+          // Handle common USDA JSON wrapper objects
+          const wrapperKeys = ['FoundationFoods', 'SurveyFoods', 'BrandedFoods', 'SRLegacyFoods', 'foods', 'Foods', 'FoodData', 'data', 'Data'];
+          const foundKey = wrapperKeys.find(key => Array.isArray(data[key]));
+          
+          if (foundKey) {
+            foods = data[foundKey];
+          } else if (data.fdcId || data.fdc_id || data.id) {
+            // Single food object
+            foods = [data];
+          } else {
+            // Try to find any array property if no common keys match
+            const anyArrayKey = Object.keys(data).find(key => Array.isArray(data[key]));
+            if (anyArrayKey) {
+              foods = data[anyArrayKey];
+            } else {
+              // Maybe it's an object of objects? (e.g. { "123": { ... }, "456": { ... } })
+              const entries = Object.entries(data);
+              if (entries.length > 0 && typeof entries[0][1] === 'object' && entries[0][1] !== null) {
+                foods = entries.map(([key, val]) => {
+                  const food = { ...(val as any) };
+                  if (!food.fdcId && !food.fdc_id && !food.id && !food.ID && !food.FdcId) {
+                    food.fdcId = key;
+                  }
+                  return food;
+                });
+              } else {
+                throw new Error('לא נמצאו נתוני רכיבים תקינים בקובץ. וודא שהקובץ הוא בפורמט USDA תקין.');
+              }
+            }
+          }
+        }
+        
+        if (foods.length === 0) {
+          throw new Error('הקובץ ריק או שאינו מכיל רכיבים.');
+        }
+        
+        // Pre-process foods to ensure they have IDs and descriptions
+        const validFoods = foods.filter(f => f && typeof f === 'object').map(f => {
+          let foodData = f;
+          if (!foodData.fdcId && !foodData.fdc_id && foodData.food && typeof foodData.food === 'object') {
+            foodData = foodData.food;
+          }
+          
+          // ID detection
+          if (foodData.fdcId === undefined || foodData.fdcId === null) {
+            const idKeys = ['fdcId', 'fdc_id', 'FdcId', 'FDCID', 'id', 'ID', 'ndb_number', 'ndbNumber'];
+            const foundIdKey = idKeys.find(key => foodData[key] !== undefined && foodData[key] !== null);
+            if (foundIdKey) foodData.fdcId = foodData[foundIdKey];
+          }
+          
+          // Description detection
+          if (!foodData.description) {
+            const nameKeys = ['description', 'name', 'name_en', 'food_name', 'foodName'];
+            const foundNameKey = nameKeys.find(key => foodData[key] !== undefined && foodData[key] !== null);
+            if (foundNameKey) foodData.description = String(foodData[foundNameKey]);
+          }
+          
+          return foodData;
+        }).filter(f => f.fdcId !== undefined && f.fdcId !== null && f.description);
+
+        const skippedCount = foods.length - validFoods.length;
+        if (skippedCount > 0) {
+          setUsdaLog(prev => [...prev, { error: `דולגו ${skippedCount} רכיבים ללא מזהה או תיאור תקין.` }]);
+        }
+
+        setUsdaProgress({ current: 0, total: validFoods.length });
+        
+        const importService = new UsdaImportService();
+        
+        let finalErrorCount = 0;
+        try {
+          await importService.importUsdaFoodsBatch(validFoods, (progress) => {
+            setUsdaProgress({ current: progress.current, total: progress.total });
+            setUsdaSuccess(progress.successCount);
+            setUsdaErrors(progress.errorCount);
+            finalErrorCount = progress.errorCount;
+            if (progress.lastError) {
+              setUsdaLog(prev => [...prev, { error: progress.lastError! }]);
+            }
+          }, 20); // Batch size of 20 for better progress feedback
+        } catch (importErr: any) {
+          const errorMsg = importErr instanceof Error ? importErr.message : String(importErr);
+          if (errorMsg.includes('Quota exceeded')) {
+            setUsdaErrorMsg('מכסת הכתיבה היומית של Firestore הסתיימה. הייבוא הופסק.');
+          } else {
+            setUsdaErrorMsg(`שגיאה במהלך הייבוא: ${errorMsg}`);
+          }
+        }
+
+        if (finalErrorCount > 0) {
+          setUsdaErrorMsg(`הייבוא הושלם עם ${finalErrorCount} שגיאות. בדוק את הלוג לפרטים.`);
+        }
+      } catch (err: any) {
+        setUsdaErrorMsg(err.message || 'שגיאה בלתי צפויה במהלך הייבוא.');
+      } finally {
+        setIsProcessingUsda(false);
+      }
+    };
+    reader.readAsText(usdaFile);
+  };
+  const downloadUsdaLog = () => {
+    if (usdaLog.length === 0) return;
+    
+    const content = usdaLog.map(log => 
+      `ID: ${log.id || 'N/A'}\nName: ${log.name || 'N/A'}\nError: ${log.error}\n-------------------`
+    ).join('\n');
+    
+    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `usda_import_errors_${new Date().toISOString().split('T')[0]}.txt`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  const [isTranslatingFood, setIsTranslatingFood] = useState<Record<string, boolean>>({});
+
+  const translateFood = async (food: any) => {
+    if (isTranslatingFood[food.id]) return;
+    
+    setIsTranslatingFood(prev => ({ ...prev, [food.id]: true }));
+    let retryCount = 0;
+    const maxRetries = 3;
+    const baseDelay = 2000;
+
+    while (retryCount < maxRetries) {
+      try {
+        const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+        const response = await ai.models.generateContent({
+          model: "gemini-3-flash-preview",
+          contents: `
+            Translate the following food information from English to Hebrew.
+            Name: ${food.nameEn}
+            Description: ${food.description || 'N/A'}
+            Ingredients: ${food.ingredientsText || 'N/A'}
+            
+            Return a JSON object with:
+            - nameHe: The Hebrew name.
+            - descriptionHe: The Hebrew description.
+            - ingredientsTextHe: The Hebrew ingredients list.
+            
+            Ensure the translation is natural and accurate for a nutrition context.
+          `,
+          config: {
+            responseMimeType: "application/json",
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                nameHe: { type: Type.STRING },
+                descriptionHe: { type: Type.STRING },
+                ingredientsTextHe: { type: Type.STRING }
+              },
+              required: ["nameHe", "descriptionHe", "ingredientsTextHe"]
+            }
+          }
+        });
+
+        const result = JSON.parse(response.text);
+        
+        // Update Firestore
+        const foodRef = doc(db, 'foods', food.id);
+        await updateDoc(foodRef, {
+          name_he: result.nameHe,
+          description_he: result.descriptionHe,
+          ingredients_text_he: result.ingredientsTextHe,
+          last_synced_at: serverTimestamp()
+        });
+        break; // Success, exit loop
+      } catch (err: any) {
+        const isRateLimit = err?.message?.includes('429') || err?.status === 429 || JSON.stringify(err).includes('429');
+        
+        if (isRateLimit && retryCount < maxRetries - 1) {
+          retryCount++;
+          const delay = Math.pow(2, retryCount) * baseDelay + Math.random() * 1000;
+          console.warn(`Rate limit hit for food translation ${food.id}. Retrying in ${Math.round(delay)}ms... (Attempt ${retryCount}/${maxRetries})`);
+          await new Promise(resolve => setTimeout(resolve, delay));
+          continue;
+        }
+
+        console.error('Error translating food:', err);
+        break; // Non-retryable error or max retries reached
+      }
+    }
+    setIsTranslatingFood(prev => ({ ...prev, [food.id]: false }));
+  };
+
+  // --- Translation & Suggestions ---
+  useEffect(() => {
+    const translateSearch = async () => {
+      const term = searchTerm.trim();
+      if (!term) {
+        setTranslatedSearchTerm('');
+        setTranslationError(null);
+        return;
+      }
+
+      // Check cache first
+      if (translationCache.current[term]) {
+        setTranslatedSearchTerm(translationCache.current[term]);
+        setTranslationError(null);
+        return;
+      }
+
+      // Check if input is Hebrew (basic check)
+      const isHebrew = /[\u0590-\u05FF]/.test(term);
+      if (!isHebrew) {
+        setTranslatedSearchTerm('');
+        setTranslationError(null);
+        return;
+      }
+
+      setIsTranslating(true);
+      setTranslationError(null);
+      
+      let retryCount = 0;
+      const maxRetries = 3;
+      const baseDelay = 1500;
+
+      while (retryCount < maxRetries) {
+        try {
+          const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY! });
+          const response = await ai.models.generateContent({
+            model: "gemini-3-flash-preview",
+            contents: `You are a professional Food Technologist and database expert. Translate the following Hebrew food name to its standard English name as it would appear in a professional food database like USDA (FoodData Central).
+            
+            Your goal is to be inclusive of all relevant forms of the ingredient.
+            Include:
+            1. The primary English names (e.g., "חומוס" -> "Chickpeas", "Garbanzo beans").
+            2. Common processed forms or derivatives (e.g., "Hummus" for spread, "Chickpea flour").
+            3. Database formatting (e.g., "Chickpeas, canned", "Garbanzo beans, mature seeds").
+            4. Technical synonyms used in databases (e.g., "Sugars, granulated", "Oil, vegetable").
+            
+            CRITICAL: 
+            - Do NOT include broad category names like "Beans", "Legumes", "Vegetables", or "Grains" as standalone variations.
+            - Only include specific names that identify this exact ingredient.
+            - If the ingredient is "חומוס", do NOT return "Beans" as a variation; return "Chickpeas" or "Garbanzo beans".
+            
+            Hebrew name: "${term}"
+            Return ONLY a comma-separated list of 4-6 English variations that cover the whole spectrum of this ingredient.`,
+          });
+          const translation = response.text?.trim() || '';
+          if (translation) {
+            translationCache.current[term] = translation;
+            setTranslatedSearchTerm(translation);
+          }
+          break; // Success
+        } catch (error: any) {
+          const isRateLimit = error?.message?.includes('429') || error?.status === 429 || JSON.stringify(error).includes('429');
+          
+          if (isRateLimit && retryCount < maxRetries - 1) {
+            retryCount++;
+            const delay = Math.pow(2, retryCount) * baseDelay + Math.random() * 500;
+            console.warn(`Rate limit hit for search translation. Retrying in ${Math.round(delay)}ms... (Attempt ${retryCount}/${maxRetries})`);
+            await new Promise(resolve => setTimeout(resolve, delay));
+            continue;
+          }
+
+          console.error('Translation error:', error);
+          if (isRateLimit) {
+            setTranslationError('Translation quota exceeded. Please try again in a few minutes.');
+          } else {
+            setTranslationError('Translation failed. Please check your connection.');
+          }
+          break;
+        }
+      }
+      setIsTranslating(false);
+    };
+
+    const timer = setTimeout(translateSearch, 500);
+    return () => clearTimeout(timer);
+  }, [searchTerm]);
+
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (searchRef.current && !searchRef.current.contains(event.target as Node)) {
+        setShowSuggestions(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  const handleFileImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !user) return;
+
+    setIsBulkImportOpen(true);
+    setIsProcessingBulk(true);
+    setBulkProgress({ current: 0, total: 0 });
+    setBulkError(null);
+
+    const reader = new FileReader();
+    
+    reader.onerror = () => {
+      setBulkError('שגיאה בקריאת הקובץ. ייתכן שהקובץ גדול מדי או פגום.');
+      setIsProcessingBulk(false);
+    };
+
+    reader.onload = async (event) => {
+      const text = event.target?.result as string;
+      
+      try {
+        // 1. Parse data more efficiently
+        let data: any[] = [];
+        if (file.name.endsWith('.json')) {
+          try {
+            data = JSON.parse(text);
+          } catch (e) {
+            throw new Error('קובץ JSON לא תקין');
+          }
+          if (!Array.isArray(data)) data = [data];
+        } else if (file.name.endsWith('.csv')) {
+          const lines = text.split(/\r?\n/).filter(l => l.trim());
+          if (lines.length < 2) throw new Error('קובץ CSV ריק או לא תקין');
+          
+          const headers = lines[0].split(',').map(h => h.trim().replace(/^"|"$/g, ''));
+          
+          // Use a simple loop instead of .map to save memory on huge files
+          for (let i = 1; i < lines.length; i++) {
+            const values = lines[i].split(',').map(v => v.trim().replace(/^"|"$/g, ''));
+            const obj: any = { nutrients: {} };
+            headers.forEach((header, index) => {
+              const val = values[index];
+              if (!val) return;
+              const cleanHeader = header.trim();
+              if (cleanHeader === 'Name' || cleanHeader === 'שם' || cleanHeader === 'רכיב') obj.name = val;
+              else if (cleanHeader === 'Category' || cleanHeader === 'קטגוריה') obj.category = val;
+              else if (cleanHeader === 'Unit' || cleanHeader === 'יחידה') obj.unit = val;
+              else {
+                const nutrient = ALL_NUTRIENTS.find(n => n.label === cleanHeader || n.id === cleanHeader);
+                if (nutrient) obj.nutrients[nutrient.id] = parseFloat(val) || 0;
+              }
+            });
+            if (obj.name) data.push(obj);
+          }
+        } else {
+          throw new Error('פורמט קובץ לא נתמך. אנא השתמש ב-CSV או JSON.');
+        }
+
+        // 1.5 Filter and sanitize data
+        data = data.filter(item => item && typeof item === 'object' && item.name && typeof item.name === 'string' && item.name.trim());
+        data = data.map(item => {
+          const sanitizedNutrients: Record<string, number> = {};
+          if (item.nutrients && typeof item.nutrients === 'object') {
+            Object.entries(item.nutrients).forEach(([key, val]) => {
+              const numVal = typeof val === 'number' ? val : parseFloat(val as string);
+              if (!isNaN(numVal)) {
+                sanitizedNutrients[key] = numVal;
+              }
+            });
+          }
+          return {
+            name: item.name.trim(),
+            category: (item.category || 'אחר').trim(),
+            unit: (item.unit || '100 גרם').trim(),
+            nutrients: sanitizedNutrients
+          };
+        });
+
+        if (data.length === 0) throw new Error('לא נמצאו נתונים תקינים בקובץ (וודא שיש עמודת "שם" או "Name" עם תוכן)');
+
+        // 2. Quota Warning
+        if (data.length > 20000) {
+          const proceed = window.confirm(`שים לב: הקובץ מכיל ${data.length.toLocaleString()} רכיבים. המכסה היומית החינמית של גוגל היא 20,000 כתיבות. הייבוא עלול להיעצר באמצע. האם להמשיך?`);
+          if (!proceed) {
+            setIsProcessingBulk(false);
+            setIsBulkImportOpen(false);
+            return;
+          }
+        }
+
+        setBulkProgress({ current: 0, total: data.length });
+        
+        let count = 0;
+        const BATCH_LIMIT = 500;
+        
+        // 3. Process in chunks with breathing room for the UI
+        for (let i = 0; i < data.length; i += BATCH_LIMIT) {
+          const batch = writeBatch(db);
+          const chunk = data.slice(i, i + BATCH_LIMIT);
+          
+          for (const item of chunk) {
+            const foodId = item.id || `file-${Date.now() + Math.random()}`;
+            const foodRef = doc(db, 'foods', foodId);
+            
+            const nutrients: any[] = [];
+            if (item.nutrients) {
+              Object.entries(item.nutrients).forEach(([code, value]) => {
+                const nutrientInfo = ALL_NUTRIENTS.find(n => n.id === code || n.id === `${code}_g` || n.id === `${code}_mg` || n.id === `${code}_mcg`);
+                nutrients.push({
+                  code,
+                  name_en: nutrientInfo?.labelEn || nutrientInfo?.label || code,
+                  name_he: nutrientInfo?.labelHe || '',
+                  value: typeof value === 'number' ? value : parseFloat(value as string) || 0,
+                  unit_en: nutrientInfo?.unitEn || nutrientInfo?.unit || '',
+                  unit_he: nutrientInfo?.unitHe || '',
+                  basis: '100g'
+                });
+              });
+            }
+
+            const foodData: any = {
+              id: foodId,
+              source: item.source || 'FILE',
+              source_record_id: item.sourceRecordId || 0,
+              data_type: item.dataType || 'Imported',
+              name_en: item.nameEn || item.name || 'Unknown',
+              name_he: item.nameHe || '',
+              description: item.description || '',
+              category: item.category || 'אחר',
+              base_unit: item.baseUnit || item.unit || '100g',
+              ingredients_text: item.ingredientsText || '',
+              brand: item.brand || '',
+              barcode: item.barcode || '',
+              publication_date: item.publicationDate || new Date().toISOString().split('T')[0],
+              last_synced_at: serverTimestamp(),
+              nutrients
+            };
+
+            batch.set(foodRef, foodData);
+            count++;
+          }
+          
+          try {
+            await batch.commit();
+          } catch (error) {
+            handleFirestoreError(error, OperationType.WRITE, 'foods');
+          }
+          setBulkProgress({ current: Math.min(i + BATCH_LIMIT, data.length), total: data.length });
+          
+          // Give the UI a chance to update and prevent browser freeze
+          await new Promise(resolve => setTimeout(resolve, 50));
+        }
+        
+        setBulkSuccess(count);
+        setTimeout(() => {
+          setBulkSuccess(null);
+          setIsBulkImportOpen(false);
+        }, 3000);
+      } catch (err: any) {
+        console.error('File import error:', err);
+        setBulkError(err.message || 'שגיאה בייבוא הקובץ. וודא שהפורמט תקין.');
+        setTimeout(() => setBulkError(null), 5000);
+      } finally {
+        setIsProcessingBulk(false);
+        if (fileInputRef.current) fileInputRef.current.value = '';
+      }
+    };
+
+    // Use setTimeout to allow the UI to show the modal before the heavy read starts
+    setTimeout(() => {
+      reader.readAsText(file);
+    }, 100);
+  };
+
+  const searchResult = React.useMemo<SearchResult>(() => {
+    const activeSearchTerm = debouncedSearchTerm.trim();
+    
+    // Pre-filter by category and optimistic deletion for performance
+    const categoryFilteredFoods = foods.filter(f => 
+      (selectedCategory === 'הכל' || f.category === selectedCategory) &&
+      !deletedFoodIds.has(f.id)
+    );
+
+    if (!activeSearchTerm) {
+      const initialMatches = categoryFilteredFoods
+        .map(f => ({ 
+          food: f, 
+          interpreted_meaning: f.nameEn || f.description || '', 
+          relevance_score: 100, 
+          reason: 'Initial list' 
+        }));
+      return { 
+        query: activeSearchTerm, 
+        is_ambiguous: false, 
+        matches: initialMatches 
+      };
+    }
+    
+    return smartSearch(activeSearchTerm, categoryFilteredFoods, translatedSearchTerm);
+  }, [foods, debouncedSearchTerm, translatedSearchTerm, selectedCategory]);
+
+  const filteredFoods = React.useMemo(() => {
+    return searchResult.matches.map(m => m.food);
+  }, [searchResult]);
+
+  if (!isAuthReady) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-stone-50">
+        <Loader2 className="w-8 h-8 animate-spin text-emerald-600" />
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-stone-50 p-4" dir="rtl">
+        <motion.div 
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="max-w-md w-full bg-white rounded-3xl shadow-xl p-8 text-center border border-stone-200"
+        >
+          <div className="w-20 h-20 bg-emerald-100 rounded-full flex items-center justify-center mx-auto mb-6">
+            <ChefHat className="w-10 h-10 text-emerald-600" />
+          </div>
+          <h1 className="text-3xl font-bold text-stone-900 mb-2">מאגר רכיבים</h1>
+          <p className="text-stone-500 mb-8">נהל את מאגר הרכיבים שלך בדיוק ובקלות, בהתאם לתקן הישראלי.</p>
+          <button
+            onClick={handleLogin}
+            className="w-full flex items-center justify-center gap-3 bg-stone-900 text-white py-4 rounded-2xl font-semibold hover:bg-stone-800 transition-all active:scale-95 shadow-lg"
+          >
+            <LogIn className="w-5 h-5" />
+            התחבר עם Google
+          </button>
+        </motion.div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-stone-50 text-stone-900 font-sans" dir="rtl">
+      {/* Header */}
+      <header className="bg-white/80 backdrop-blur-xl border-b border-stone-100 sticky top-0 z-40 transition-all duration-300">
+        <div className="max-w-7xl mx-auto px-6 sm:px-10 lg:px-12 h-24 flex items-center justify-between">
+          <div className="flex items-center gap-6">
+            <div className="w-14 h-14 bg-emerald-600 rounded-[1.25rem] flex items-center justify-center text-white shadow-xl shadow-emerald-100 group hover:rotate-6 transition-transform duration-500">
+              <ChefHat className="w-8 h-8 group-hover:scale-110 transition-transform" />
+            </div>
+            <div className="hidden sm:block">
+              <h1 className="text-3xl font-black text-stone-900 tracking-tighter leading-none">NutriCalc Pro</h1>
+              <div className="flex items-center gap-2 mt-1.5">
+                <div className="w-1.5 h-1.5 bg-emerald-500 rounded-full animate-pulse" />
+                <span className="text-[10px] font-black text-emerald-600 uppercase tracking-[0.2em]">
+                  מערכת ניהול תזונה מקצועית
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-6">
+            <div className="text-left hidden md:block">
+              <p className="text-sm font-black text-stone-900 leading-none">{user.displayName}</p>
+              <p className="text-[10px] text-stone-400 font-bold mt-1 uppercase tracking-wider">{user.email}</p>
+            </div>
+            <div className="w-px h-8 bg-stone-100 hidden md:block" />
+            <img 
+              src={user.photoURL || ''} 
+              alt={user.displayName || ''} 
+              className="w-10 h-10 rounded-xl border-2 border-white shadow-sm"
+              referrerPolicy="no-referrer"
+            />
+            <button
+              onClick={handleLogout}
+              className="p-3 text-stone-400 hover:text-red-600 hover:bg-red-50 rounded-2xl transition-all border border-transparent hover:border-red-100 group"
+              title="התנתק"
+            >
+              <LogOut className="w-5 h-5 group-hover:-translate-x-1 transition-transform" />
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="max-w-7xl mx-auto px-6 sm:px-10 lg:px-12 py-12 pb-32">
+        {/* Tab Switcher */}
+        <div className="flex justify-center mb-16">
+          <div className="flex gap-2 bg-stone-100/50 p-2 rounded-[2rem] backdrop-blur-sm border border-stone-200/30 shadow-inner">
+            {[
+              { id: 'foods', label: 'מאגר רכיבים', icon: Database },
+              { id: 'recipes', label: 'מתכונים שלי', icon: BookOpen }
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                onClick={() => setActiveTab(tab.id as any)}
+                className={`relative px-10 py-4 rounded-[1.5rem] font-black transition-all flex items-center gap-3 text-sm uppercase tracking-widest overflow-hidden group ${
+                  activeTab === tab.id 
+                    ? 'text-white' 
+                    : 'text-stone-400 hover:text-stone-900'
+                }`}
+              >
+                {activeTab === tab.id && (
+                  <motion.div
+                    layoutId="activeTab"
+                    className="absolute inset-0 bg-stone-900 shadow-xl shadow-stone-200"
+                    transition={{ type: "spring", bounce: 0.2, duration: 0.6 }}
+                  />
+                )}
+                <tab.icon className={`w-4 h-4 relative z-10 transition-colors duration-300 ${
+                  activeTab === tab.id ? 'text-emerald-400' : 'text-stone-400 group-hover:text-stone-600'
+                }`} />
+                <span className="relative z-10">{tab.label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {activeTab === 'foods' ? (
+          <>
+            {/* Foods Header & Stats */}
+            <div className="flex flex-col lg:flex-row justify-between items-start lg:items-end gap-8 border-b border-stone-200 pb-12">
+              <div className="space-y-4 max-w-2xl">
+                <div className="inline-flex items-center gap-2 px-3 py-1 bg-emerald-50 text-emerald-700 rounded-full text-xs font-bold uppercase tracking-wider">
+                  <Database className="w-3.5 h-3.5" />
+                  מאגר רכיבים
+                </div>
+                <h2 className="text-5xl font-black text-stone-900 tracking-tight leading-none">ניהול רכיבי מזון</h2>
+                <p className="text-xl text-stone-500 font-medium leading-relaxed">
+                  חפש, ערוך ונהל את מאגר הרכיבים שלך. תוכל לייבא נתונים מ-USDA או להוסיף רכיבים מותאמים אישית.
+                </p>
+              </div>
+              
+              <div className="flex flex-wrap gap-4 w-full lg:w-auto">
+                <div className="flex-1 lg:flex-none bg-white border border-stone-200 p-4 rounded-[1.5rem] shadow-sm flex items-center gap-4 min-w-[160px]">
+                  <div className="w-12 h-12 bg-emerald-50 rounded-2xl flex items-center justify-center shrink-0">
+                    <Database className="w-6 h-6 text-emerald-600" />
+                  </div>
+                  <div>
+                    <p className="text-[10px] font-black text-stone-400 uppercase tracking-widest">סה"כ רכיבים</p>
+                    <p className="text-2xl font-black text-stone-900 leading-none mt-1">{foods.length}</p>
+                  </div>
+                </div>
+                
+                <button
+                  onClick={() => openModal()}
+                  className="flex-1 lg:flex-none flex items-center justify-center gap-3 bg-stone-900 text-white px-10 py-5 rounded-[1.5rem] font-black hover:bg-emerald-600 transition-all active:scale-95 shadow-2xl shadow-stone-200 group text-lg"
+                >
+                  <Plus className="w-6 h-6 group-hover:rotate-90 transition-transform" />
+                  הוסף רכיב חדש
+                </button>
+              </div>
+            </div>
+
+            {/* Controls */}
+            <div className="flex flex-col lg:flex-row gap-6 mt-12">
+              <div className="relative flex-1" ref={searchRef}>
+                <div className="relative group">
+                  <Search className={`absolute right-5 top-1/2 -translate-y-1/2 w-5 h-5 transition-colors ${isTranslating ? 'text-emerald-500' : 'text-stone-400 group-focus-within:text-emerald-500'}`} />
+                  <input
+                    type="text"
+                    placeholder="חפש רכיבים (אנגלית או עברית)..."
+                    value={searchTerm}
+                    onChange={(e) => {
+                      setSearchTerm(e.target.value);
+                      setShowSuggestions(true);
+                    }}
+                    onFocus={() => setShowSuggestions(true)}
+                    className="w-full pr-14 pl-12 py-4 bg-white border-2 border-stone-100 rounded-[1.25rem] focus:border-emerald-500/20 focus:ring-4 focus:ring-emerald-500/5 outline-none transition-all shadow-sm text-lg font-medium"
+                    dir="rtl"
+                  />
+                  <div className="absolute left-5 top-1/2 -translate-y-1/2 flex items-center gap-2">
+                    {searchTerm && (
+                      <button
+                        onClick={() => setSearchTerm('')}
+                        className="p-1.5 text-stone-300 hover:text-stone-600 hover:bg-stone-100 rounded-lg transition-all"
+                      >
+                        <Plus className="w-4 h-4 rotate-45" />
+                      </button>
+                    )}
+                    {isTranslating && <Loader2 className="w-4 h-4 animate-spin text-emerald-500" />}
+                  </div>
+                </div>
+              </div>
+              
+              <div className="flex flex-wrap sm:flex-nowrap gap-3">
+                <div className="relative min-w-[180px]">
+                  <Filter className="absolute right-4 top-1/2 -translate-y-1/2 w-4 h-4 text-stone-400" />
+                  <select
+                    value={selectedCategory}
+                    onChange={(e) => setSelectedCategory(e.target.value)}
+                    className="w-full pr-10 pl-10 py-4 bg-white border-2 border-stone-100 rounded-[1.25rem] appearance-none focus:border-emerald-500/20 focus:ring-4 focus:ring-emerald-500/5 outline-none transition-all shadow-sm cursor-pointer font-bold text-stone-700"
+                  >
+                    <option value="הכל">כל הקטגוריות</option>
+                    {CATEGORIES.map(cat => (
+                      <option key={cat} value={cat}>{cat}</option>
+                    ))}
+                  </select>
+                  <ChevronDown className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-stone-400 pointer-events-none" />
+                </div>
+
+                <div className="flex gap-2 items-center ml-auto">
+                  {user?.email === '061albert@gmail.com' && (
+                    <>
+                      {showDeleteConfirm ? (
+                        <div className="flex items-center gap-2 bg-red-50 p-1.5 rounded-2xl border border-red-100">
+                          <button
+                            onClick={handleClearAllData}
+                            disabled={isClearingData}
+                            className="bg-red-600 text-white px-4 py-2.5 rounded-xl text-xs font-black hover:bg-red-700 transition-all disabled:opacity-50 flex items-center gap-2 shadow-lg shadow-red-200"
+                          >
+                            {isClearingData ? <Loader2 className="w-3 h-3 animate-spin" /> : <Trash2 className="w-3 h-3" />}
+                            אשר מחיקה
+                          </button>
+                          <button
+                            onClick={() => setShowDeleteConfirm(false)}
+                            disabled={isClearingData}
+                            className="text-stone-500 px-3 py-2 text-xs font-bold hover:text-stone-900"
+                          >
+                            ביטול
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          onClick={() => setShowDeleteConfirm(true)}
+                          disabled={isClearingData || isProcessingUsda}
+                          className="flex items-center gap-2 bg-white text-red-500 px-5 py-4 rounded-[1.25rem] font-bold hover:bg-red-50 transition-all active:scale-95 border-2 border-stone-100 disabled:opacity-50"
+                          title="מחיקה גורפת של כל הנתונים"
+                        >
+                          <Trash2 className="w-5 h-5" />
+                          <span className="hidden xl:inline">מחיקה גורפת</span>
+                        </button>
+                      )}
+                      
+                      <button
+                        onClick={() => setIsUsdaImportOpen(true)}
+                        className="flex items-center gap-2 bg-blue-600 text-white px-6 py-4 rounded-[1.25rem] font-bold hover:bg-blue-700 transition-all active:scale-95 shadow-xl shadow-blue-100"
+                      >
+                        <Database className="w-5 h-5" />
+                        <span className="hidden sm:inline">ייבוא USDA</span>
+                      </button>
+                    </>
+                  )}
+                  
+                  <button
+                    onClick={() => openModal()}
+                    className="flex items-center gap-2 bg-emerald-600 text-white px-8 py-4 rounded-[1.25rem] font-bold hover:bg-emerald-700 transition-all active:scale-95 shadow-xl shadow-emerald-100"
+                  >
+                    <Plus className="w-5 h-5" />
+                    <span>הוסף רכיב</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Grid */}
+            <div className="flex justify-between items-center mb-4 px-2">
+              <p className="text-sm text-stone-500">
+                מציג <span className="font-bold text-stone-900">{filteredFoods.length}</span> מתוך <span className="font-bold text-stone-900">{foods.length}</span> רכיבים
+              </p>
+            </div>
+
+            {isLoading ? (
+              <div className="flex justify-center py-20">
+                <div className="flex flex-col items-center gap-4">
+                  <Loader2 className="w-10 h-10 animate-spin text-emerald-600" />
+                  <p className="text-stone-500 font-medium">טוען נתונים...</p>
+                </div>
+              </div>
+            ) : filteredFoods.length > 0 ? (
+              <div className="relative">
+                {isTranslating && (
+                  <motion.div 
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    className="absolute -top-10 right-0 flex items-center gap-2 text-emerald-600 text-xs font-bold"
+                  >
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                    מעדכן תוצאות עם תרגום מקצועי...
+                  </motion.div>
+                )}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+                <AnimatePresence mode="popLayout">
+                  {filteredFoods.map((food) => (
+                    <motion.div
+                      layout
+                      key={food.id}
+                      initial={{ opacity: 0, scale: 0.9 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={{ opacity: 0, scale: 0.9 }}
+                      whileHover={{ y: -5 }}
+                      className="bg-white rounded-[2rem] border border-stone-100 p-6 shadow-sm hover:shadow-xl transition-all group cursor-pointer relative overflow-hidden"
+                      onClick={() => openModal(food)}
+                    >
+                      <div className="absolute top-0 right-0 w-32 h-32 bg-emerald-500/5 rounded-full blur-3xl -mr-16 -mt-16 group-hover:bg-emerald-500/10 transition-colors" />
+                      
+                      <div className="relative z-10">
+                        <div className="flex justify-between items-start mb-6">
+                          <div className="flex flex-wrap gap-1.5">
+                            <span className="px-3 py-1 bg-stone-100 text-stone-500 text-[9px] font-black rounded-full uppercase tracking-widest border border-stone-200/50">
+                              {food.category}
+                            </span>
+                            {food.sourceRecordId && (
+                              <span className="px-3 py-1 bg-blue-50 text-blue-600 text-[9px] font-black rounded-full border border-blue-100 uppercase tracking-widest">
+                                USDA: {food.sourceRecordId}
+                              </span>
+                            )}
+                          </div>
+                          <button 
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleDelete(food);
+                            }}
+                            className="p-2.5 text-stone-300 hover:text-red-600 hover:bg-red-50 rounded-xl transition-all opacity-0 group-hover:opacity-100 border border-transparent hover:border-red-100"
+                            title="מחק רכיב"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+
+                        <div className="space-y-2 mb-8">
+                          <h3 className="text-xl font-black text-stone-900 leading-[1.1] group-hover:text-emerald-600 transition-colors tracking-tight">
+                            {food.nameHe || food.nameEn}
+                          </h3>
+                          {food.descriptionHe && (
+                            <p className="text-sm text-stone-600 font-bold leading-snug line-clamp-2">{food.descriptionHe}</p>
+                          )}
+                          {food.nameEn && food.nameEn !== food.nameHe && (
+                            <p className="text-xs text-stone-400 font-medium italic tracking-wide">{food.nameEn}</p>
+                          )}
+                          {food.aliases?.he && Array.isArray(food.aliases.he) && food.aliases.he.length > 0 && (
+                            <div className="flex flex-wrap gap-1 mt-2">
+                              {food.aliases.he.slice(0, 3).map((alias, i) => (
+                                <span key={i} className="px-2 py-0.5 bg-stone-50 text-stone-500 text-[10px] font-bold rounded-md border border-stone-100">
+                                  {alias}
+                                </span>
+                              ))}
+                              {food.aliases.he.length > 3 && (
+                                <span className="text-[10px] text-stone-400 font-bold">+{food.aliases.he.length - 3}</span>
+                              )}
+                            </div>
+                          )}
+                          {food.brand && (
+                            <div className="inline-flex items-center gap-1.5 px-2 py-0.5 bg-emerald-50 text-emerald-700 rounded-md text-[9px] font-black uppercase tracking-widest border border-emerald-100">
+                              <Info className="w-2.5 h-2.5" />
+                              {food.brand}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-4 pt-6 border-t border-stone-100">
+                          <div className="bg-emerald-50/60 rounded-2xl p-4 group-hover:bg-emerald-100/80 transition-all border border-emerald-100/50 group-hover:border-emerald-200">
+                            <p className="text-[9px] font-black text-emerald-600/70 uppercase tracking-widest mb-2">אנרגיה</p>
+                            <p className="text-2xl font-black text-emerald-950">
+                              {Math.round(food.nutrientsSummary?.energy_kcal || 0)}
+                              <span className="text-[10px] mr-2 opacity-40 font-bold uppercase">קק"ל</span>
+                            </p>
+                          </div>
+                          <div className="bg-emerald-50/60 rounded-2xl p-4 group-hover:bg-emerald-100/80 transition-all border border-emerald-100/50 group-hover:border-emerald-200">
+                            <p className="text-[9px] font-black text-emerald-600/70 uppercase tracking-widest mb-2">חלבון</p>
+                            <p className="text-2xl font-black text-emerald-950">
+                              {(food.nutrientsSummary?.protein_g || 0).toFixed(1)}
+                              <span className="text-[10px] mr-2 opacity-40 font-bold uppercase">גרם</span>
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="mt-6 flex items-center justify-between text-[10px] font-black text-stone-400 uppercase tracking-widest px-1">
+                          <div className="flex gap-4">
+                            <span className="flex items-center gap-1.5">
+                              <div className="w-1.5 h-1.5 bg-blue-400 rounded-full" />
+                              פחמימות: {(food.nutrientsSummary?.carbs_g || 0).toFixed(1)}ג׳
+                            </span>
+                            <span className="flex items-center gap-1.5">
+                              <div className="w-1.5 h-1.5 bg-amber-400 rounded-full" />
+                              שומן: {(food.nutrientsSummary?.fat_g || 0).toFixed(1)}ג׳
+                            </span>
+                          </div>
+                          <ChevronLeft className="w-4 h-4 text-stone-200 group-hover:text-emerald-500 transition-all group-hover:translate-x-[-4px]" />
+                        </div>
+                      </div>
+                    </motion.div>
+                  ))}
+                </AnimatePresence>
+                </div>
+              </div>
+            ) : (
+              <div className="text-center py-20 bg-white rounded-3xl border border-dashed border-stone-300">
+                <div className="w-16 h-16 bg-stone-50 rounded-full flex items-center justify-center mx-auto mb-4">
+                  <Search className="w-8 h-8 text-stone-300" />
+                </div>
+                <h3 className="text-xl font-bold text-stone-900 mb-2">לא נמצאו רכיבים</h3>
+                <p className="text-stone-500 max-w-xs mx-auto mb-6">
+                  {selectedCategory !== 'הכל' 
+                    ? `לא נמצאו רכיבים תחת הקטגוריה "${selectedCategory}". נסה לשנות את הסינון או לחפש מונח אחר.`
+                    : 'לא נמצאו רכיבים התואמים לחיפוש שלך. נסה להשתמש במונחים כלליים יותר או להוסיף רכיב חדש.'}
+                </p>
+                <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
+                  <button 
+                    onClick={() => openModal()}
+                    className="bg-emerald-600 text-white px-6 py-2 rounded-xl font-semibold hover:bg-emerald-700 transition-all"
+                  >
+                    הוסף רכיב חדש
+                  </button>
+                  {selectedCategory !== 'הכל' && (
+                    <button 
+                      onClick={() => setSelectedCategory('הכל')}
+                      className="text-stone-600 font-semibold hover:underline"
+                    >
+                      נקה סינון קטגוריה
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </>
+        ) : (
+          <div className="space-y-12">
+            {/* Recipes Header & Stats */}
+            <div className="flex flex-col lg:flex-row justify-between items-start lg:items-end gap-8 border-b border-stone-200 pb-12">
+              <div className="space-y-4 max-w-2xl">
+                <div className="inline-flex items-center gap-2 px-3 py-1 bg-emerald-50 text-emerald-700 rounded-full text-xs font-bold uppercase tracking-wider">
+                  <BookOpen className="w-3.5 h-3.5" />
+                  ניהול מתכונים
+                </div>
+                <h2 className="text-5xl font-black text-stone-900 tracking-tight leading-none">המתכונים שלי</h2>
+                <p className="text-xl text-stone-500 font-medium leading-relaxed">
+                  בנה, ערוך ונהל את ספר המתכונים האישי שלך. המערכת מחשבת עבורך ערכים תזונתיים מדויקים לכל מנה.
+                </p>
+              </div>
+              
+              <div className="flex flex-wrap gap-4 w-full lg:w-auto">
+                <div className="flex-1 lg:flex-none bg-white border border-stone-200 p-4 rounded-[1.5rem] shadow-sm flex items-center gap-4 min-w-[160px]">
+                  <div className="w-12 h-12 bg-emerald-50 rounded-2xl flex items-center justify-center shrink-0">
+                    <BookOpen className="w-6 h-6 text-emerald-600" />
+                  </div>
+                  <div>
+                    <p className="text-[10px] font-black text-stone-400 uppercase tracking-widest">סה"כ מתכונים</p>
+                    <p className="text-2xl font-black text-stone-900 leading-none mt-1">{recipes.length}</p>
+                  </div>
+                </div>
+                
+                <button
+                  onClick={() => {
+                    setEditingRecipe(null);
+                    setIsRecipeModalOpen(true);
+                  }}
+                  className="flex-1 lg:flex-none flex items-center justify-center gap-3 bg-stone-900 text-white px-10 py-5 rounded-[1.5rem] font-black hover:bg-emerald-600 transition-all active:scale-95 shadow-2xl shadow-stone-200 group text-lg"
+                >
+                  <Plus className="w-6 h-6 group-hover:rotate-90 transition-transform" />
+                  צור מתכון חדש
+                </button>
+              </div>
+            </div>
+
+            {recipes.length === 0 ? (
+              <motion.div 
+                initial={{ opacity: 0, y: 20 }}
+                animate={{ opacity: 1, y: 0 }}
+                className="p-24 bg-white border border-stone-200 rounded-[3rem] text-center shadow-sm relative overflow-hidden"
+              >
+                <div className="absolute top-0 left-0 w-full h-2 bg-emerald-500/10" />
+                <div className="w-32 h-32 bg-stone-50 rounded-[2.5rem] flex items-center justify-center mx-auto mb-10 ring-12 ring-stone-50/50 group-hover:scale-110 transition-transform duration-500">
+                  <BookOpen className="w-16 h-16 text-stone-300" />
+                </div>
+                <h3 className="text-3xl font-black text-stone-900 mb-4 tracking-tight">ספר המתכונים שלך עדיין ריק</h3>
+                <p className="text-xl text-stone-500 mb-12 max-w-lg mx-auto leading-relaxed font-medium">
+                  התחל לבנות את המתכון הראשון שלך. תוכל לשלב רכיבים מהמאגר, לחשב ערכים תזונתיים ולשמור הכל במקום אחד מסודר.
+                </p>
+                <button
+                  onClick={() => setIsRecipeModalOpen(true)}
+                  className="bg-emerald-600 text-white px-12 py-5 rounded-[1.5rem] font-black hover:bg-emerald-700 transition-all shadow-2xl shadow-emerald-100 text-lg active:scale-95"
+                >
+                  צור מתכון ראשון עכשיו
+                </button>
+              </motion.div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-10">
+                {recipes.map((recipe, index) => (
+                  <motion.div
+                    key={recipe.id}
+                    layout
+                    initial={{ opacity: 0, y: 30 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ delay: index * 0.08, duration: 0.5, ease: "easeOut" }}
+                    whileHover={{ y: -8 }}
+                    className="group bg-white border border-stone-200 rounded-[2.5rem] overflow-hidden shadow-sm hover:shadow-3xl transition-all duration-500 flex flex-col h-full"
+                  >
+                    <div className="p-10 flex flex-col h-full">
+                      <div className="flex justify-between items-start mb-8">
+                        <div className="space-y-2 flex-1">
+                          <h3 className="text-3xl font-black text-stone-900 group-hover:text-emerald-600 transition-colors leading-[1.1] tracking-tight">
+                            {recipe.name}
+                          </h3>
+                          <div className="flex items-center gap-3 text-stone-400 font-black text-[11px] uppercase tracking-widest">
+                            <span className="bg-stone-100 px-3 py-1 rounded-full text-stone-600">{recipe.totalWeight} גרם</span>
+                            <span className="w-1 h-1 bg-stone-300 rounded-full" />
+                            <span>{recipe.ingredients.length} רכיבים</span>
+                          </div>
+                        </div>
+                        <div className="flex gap-2 opacity-0 group-hover:opacity-100 transition-all duration-300 transform translate-x-2 group-hover:translate-x-0">
+                          <button
+                            onClick={() => {
+                              setEditingRecipe(recipe);
+                              setIsRecipeModalOpen(true);
+                            }}
+                            className="p-3 text-stone-400 hover:text-emerald-600 hover:bg-emerald-50 rounded-2xl transition-all shadow-sm bg-white border border-stone-100"
+                            title="ערוך מתכון"
+                          >
+                            <Edit2 className="w-5 h-5" />
+                          </button>
+                          <button
+                            onClick={() => setRecipeToDelete(recipe)}
+                            className="p-3 text-stone-400 hover:text-red-600 hover:bg-red-50 rounded-2xl transition-all shadow-sm bg-white border border-stone-100"
+                            title="מחק מתכון"
+                          >
+                            <Trash2 className="w-5 h-5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="space-y-4 mb-10 flex-1">
+                        <p className="text-[10px] font-black text-stone-400 uppercase tracking-widest mb-2">רכיבים עיקריים</p>
+                        <div className="flex flex-wrap gap-2">
+                          {recipe.ingredients.slice(0, 5).map((ing, i) => (
+                            <span key={i} className="px-4 py-1.5 bg-stone-50 text-stone-700 rounded-full text-xs font-bold border border-stone-100 group-hover:bg-emerald-50 group-hover:border-emerald-100 transition-colors">
+                              {ing.nameHe}
+                            </span>
+                          ))}
+                          {recipe.ingredients.length > 5 && (
+                            <span className="px-4 py-1.5 bg-stone-100 text-stone-400 rounded-full text-xs font-black">
+                              +{recipe.ingredients.length - 5}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="space-y-6">
+                        <div className="grid grid-cols-2 gap-5">
+                          <div className="bg-gradient-to-br from-emerald-800 to-emerald-950 rounded-[1.5rem] p-6 text-white shadow-xl shadow-stone-200 relative overflow-hidden group-hover:from-emerald-700 group-hover:to-emerald-900 transition-all duration-500">
+                            <div className="absolute top-0 right-0 w-20 h-20 bg-white/10 rounded-full -mr-10 -mt-10" />
+                            <p className="text-[10px] text-emerald-200/60 font-black uppercase tracking-widest mb-2">קלוריות למתכון</p>
+                            <p className="text-3xl font-black text-white">
+                              {Math.round(recipe.nutrientsSummary['energy_kcal'] || 0)}
+                              <span className="text-sm font-bold mr-2 opacity-40">קק"ל</span>
+                            </p>
+                          </div>
+                          <div className="bg-emerald-50 rounded-[1.5rem] p-6 border border-emerald-100 group-hover:bg-white group-hover:border-emerald-200 transition-all duration-500">
+                            <p className="text-[10px] text-emerald-600 font-black uppercase tracking-widest mb-2">חלבון כולל</p>
+                            <p className="text-3xl font-black text-emerald-900">
+                              {(recipe.nutrientsSummary['protein_g'] || 0).toFixed(1)}
+                              <span className="text-sm font-bold mr-2 opacity-40">גרם</span>
+                            </p>
+                          </div>
+                        </div>
+
+                        {/* Red Stickers Preview */}
+                        {recipe.totalWeight > 0 && (
+                          <div className="flex gap-2">
+                            {(recipe.nutrientsSummary['sodium_mg'] * 100 / recipe.totalWeight) >= 400 && (
+                              <div className="w-10 h-10 bg-red-600 rounded-full border-2 border-white shadow-sm flex items-center justify-center text-white text-[6px] font-black text-center p-1" title="נתרן גבוה">
+                                נתרן<br/>גבוה
+                              </div>
+                            )}
+                            {(recipe.nutrientsSummary['sugars_g'] * 100 / recipe.totalWeight) >= 10 && (
+                              <div className="w-10 h-10 bg-red-600 rounded-full border-2 border-white shadow-sm flex items-center justify-center text-white text-[6px] font-black text-center p-1" title="סוכר גבוה">
+                                סוכר<br/>גבוה
+                              </div>
+                            )}
+                            {(recipe.nutrientsSummary['saturated_fat_g'] * 100 / recipe.totalWeight) >= 4 && (
+                              <div className="w-10 h-10 bg-red-600 rounded-full border-2 border-white shadow-sm flex items-center justify-center text-white text-[6px] font-black text-center p-1" title="שומן רווי גבוה">
+                                שומן<br/>רווי
+                              </div>
+                            )}
+                          </div>
+                        )}
+                        
+                        <div className="pt-6 border-t border-stone-100 flex justify-between items-center">
+                          <div className="flex gap-6 text-[11px] font-black text-stone-400 uppercase tracking-tight">
+                            <div className="flex flex-col">
+                              <span className="text-[9px] opacity-60">פחמימות</span>
+                              <span className="text-stone-600">{(recipe.nutrientsSummary['carbs_g'] || 0).toFixed(1)}ג׳</span>
+                            </div>
+                            <div className="flex flex-col">
+                              <span className="text-[9px] opacity-60">שומן</span>
+                              <span className="text-stone-600">{(recipe.nutrientsSummary['fat_g'] || 0).toFixed(1)}ג׳</span>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2 text-emerald-600 font-black text-xs group-hover:translate-x-[-4px] transition-transform">
+                            צפה בפרטים
+                            <ChevronLeft className="w-4 h-4" />
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </motion.div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </main>
+
+      {/* Floating Action Button */}
+      <motion.button
+        initial={{ scale: 0, opacity: 0 }}
+        animate={{ scale: 1, opacity: 1 }}
+        whileHover={{ scale: 1.1 }}
+        whileTap={{ scale: 0.9 }}
+        onClick={() => openModal()}
+        className="fixed bottom-8 left-8 w-16 h-16 bg-emerald-600 text-white rounded-full shadow-2xl flex items-center justify-center hover:bg-emerald-700 transition-all z-40 sm:hidden"
+      >
+        <Plus className="w-8 h-8" />
+      </motion.button>
+
+      {/* USDA Import Modal */}
+      <AnimatePresence>
+        {isUsdaImportMinimized && isProcessingUsda && (
+          <motion.div
+            initial={{ y: 100, opacity: 0 }}
+            animate={{ y: 0, opacity: 1 }}
+            exit={{ y: 100, opacity: 0 }}
+            onClick={() => {
+              setIsUsdaImportMinimized(false);
+              setIsUsdaImportOpen(true);
+            }}
+            className="fixed bottom-6 right-6 left-6 sm:left-auto sm:w-96 bg-blue-900 text-white p-4 rounded-2xl shadow-2xl z-50 cursor-pointer hover:bg-blue-800 transition-all border border-blue-700/50 backdrop-blur-md"
+            dir="rtl"
+          >
+            <div className="flex items-center justify-between mb-2">
+              <div className="flex items-center gap-2">
+                <Loader2 className="w-4 h-4 animate-spin text-blue-400" />
+                <span className="text-sm font-bold">מייבא נתוני USDA...</span>
+              </div>
+              <span className="text-xs font-mono">{Math.round((usdaProgress.current / usdaProgress.total) * 100)}%</span>
+            </div>
+            <div className="w-full bg-blue-950 rounded-full h-1.5 overflow-hidden">
+              <motion.div 
+                className="bg-blue-400 h-full"
+                animate={{ width: `${(usdaProgress.current / usdaProgress.total) * 100}%` }}
+              />
+            </div>
+            <div className="flex justify-between mt-2 text-[10px] font-bold text-blue-300">
+              <span>{usdaProgress.current} / {usdaProgress.total}</span>
+              <span>הצלחות: {usdaSuccess} | שגיאות: {usdaErrors}</span>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {isUsdaImportOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stone-900/40 backdrop-blur-sm" dir="rtl">
+              <motion.div
+                initial={{ opacity: 0, scale: 0.95, y: 20 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.95, y: 20 }}
+                className="relative w-full max-w-2xl max-h-[90vh] bg-white rounded-3xl shadow-2xl overflow-hidden flex flex-col"
+              >
+                <div className="p-6 border-b border-stone-100 flex items-center justify-between shrink-0 bg-blue-900 text-white">
+                  <div className="flex items-center gap-3">
+                    <Database className="w-6 h-6 text-blue-400" />
+                    <h2 className="text-xl font-bold">ייבוא נתוני USDA</h2>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {isProcessingUsda && (
+                      <button 
+                        onClick={() => {
+                          setIsUsdaImportOpen(false);
+                          setIsUsdaImportMinimized(true);
+                        }} 
+                        className="p-2 hover:bg-blue-800 rounded-full transition-colors"
+                        title="מזער"
+                      >
+                        <ChevronDown className="w-5 h-5" />
+                      </button>
+                    )}
+                    <button onClick={() => {
+                      setIsUsdaImportOpen(false);
+                      setIsUsdaImportMinimized(false);
+                    }} className="p-2 hover:bg-blue-800 rounded-full transition-colors">
+                      <X className="w-5 h-5" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="p-6 space-y-6 overflow-y-auto flex-1">
+                  <div className="space-y-4">
+                    <p className="text-sm text-stone-600">
+                      בחר קובץ JSON של USDA FoodData Central כדי לייבא רכיבים, ערכים תזונתיים ומנות.
+                    </p>
+                    
+                    <div 
+                      onClick={() => usdaFileInputRef.current?.click()}
+                      className={`border-2 border-dashed rounded-3xl p-10 text-center cursor-pointer transition-all ${
+                        usdaFile ? 'border-blue-500 bg-blue-50' : 'border-stone-200 hover:border-blue-400 hover:bg-stone-50'
+                      }`}
+                    >
+                      <input
+                        type="file"
+                        ref={usdaFileInputRef}
+                        onChange={handleUsdaFileChange}
+                        accept=".json"
+                        className="hidden"
+                      />
+                      <div className="flex flex-col items-center gap-3">
+                        <div className={`w-16 h-16 rounded-2xl flex items-center justify-center ${usdaFile ? 'bg-blue-500 text-white' : 'bg-stone-100 text-stone-400'}`}>
+                          <FileUp className="w-8 h-8" />
+                        </div>
+                        {usdaFile ? (
+                          <div>
+                            <p className="font-bold text-blue-900">{usdaFile.name}</p>
+                            <p className="text-xs text-blue-600">{(usdaFile.size / 1024 / 1024).toFixed(2)} MB</p>
+                          </div>
+                        ) : (
+                          <div>
+                            <p className="font-bold text-stone-900">לחץ לבחירת קובץ JSON</p>
+                            <p className="text-xs text-stone-500">או גרור את הקובץ לכאן</p>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                {(isProcessingUsda || isFixingUsda) && (
+                  <div className="p-6 bg-blue-50 text-blue-700 rounded-3xl border border-blue-100 space-y-4">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-3">
+                        <Loader2 className="w-5 h-5 animate-spin" />
+                        <span className="font-bold">{isFixingUsda ? 'מתקן כינויים...' : 'מעבד נתונים...'}</span>
+                      </div>
+                      <span className="font-mono text-sm">{usdaProgress.current} / {usdaProgress.total}</span>
+                    </div>
+                    <div className="w-full bg-blue-200 rounded-full h-3 overflow-hidden">
+                      <motion.div 
+                        className="bg-blue-600 h-full"
+                        initial={{ width: 0 }}
+                        animate={{ width: `${(usdaProgress.current / usdaProgress.total) * 100}%` }}
+                      />
+                    </div>
+                    {!isFixingUsda && (
+                      <div className="flex justify-between text-xs font-semibold">
+                        <span className="text-emerald-600">הצלחות: {usdaSuccess}</span>
+                        <span className="text-red-600">שגיאות: {usdaErrors}</span>
+                      </div>
+                    )}
+                    {!isFixingUsda && usdaLog.length > 0 && (
+                      <button
+                        onClick={downloadUsdaLog}
+                        className="mt-2 text-xs text-blue-600 hover:underline flex items-center gap-1"
+                      >
+                        <FileText className="w-3 h-3" />
+                        הורד קובץ לוג שגיאות
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {!isProcessingUsda && usdaSuccess > 0 && (
+                  <div className="p-6 bg-emerald-50 text-emerald-700 rounded-3xl border border-emerald-100 flex flex-col gap-2">
+                    <div className="flex items-center gap-3">
+                      <Save className="w-6 h-6" />
+                      <p className="font-bold">הייבוא הושלם!</p>
+                    </div>
+                    <p className="text-sm">
+                      עובדו בהצלחה {usdaSuccess} רכיבים.
+                      {usdaErrors > 0 && ` נמצאו ${usdaErrors} שגיאות בתהליך.`}
+                    </p>
+                  </div>
+                )}
+
+                {usdaErrorMsg && (
+                  <div className="p-6 bg-red-50 text-red-700 rounded-3xl border border-red-100 flex items-center gap-3">
+                    <AlertCircle className="w-6 h-6 shrink-0" />
+                    <p className="text-sm font-bold">{usdaErrorMsg}</p>
+                  </div>
+                )}
+              </div>
+
+              <div className="p-6 bg-stone-50 border-t border-stone-100 flex justify-between items-center shrink-0">
+                <button
+                  onClick={startUsdaAliasFix}
+                  disabled={isProcessingUsda || isFixingUsda}
+                  className="px-6 py-3 text-emerald-600 font-bold hover:bg-emerald-50 rounded-2xl transition-all disabled:opacity-50 flex items-center gap-2 border border-emerald-100"
+                >
+                  <RefreshCw className={`w-4 h-4 ${isFixingUsda ? 'animate-spin' : ''}`} />
+                  תקן כינויים קיימים
+                </button>
+                <div className="flex gap-3">
+                  <button
+                    onClick={() => {
+                      setIsUsdaImportOpen(false);
+                      setUsdaFile(null);
+                      setUsdaSuccess(0);
+                      setUsdaErrors(0);
+                      setUsdaErrorMsg(null);
+                    }}
+                    className="px-6 py-3 text-stone-600 font-semibold hover:bg-stone-200 rounded-2xl transition-all"
+                  >
+                    סגור
+                  </button>
+                  <button
+                    onClick={startUsdaImport}
+                    disabled={!usdaFile || isProcessingUsda || isFixingUsda}
+                    className="px-8 py-3 bg-blue-600 text-white font-bold rounded-2xl hover:bg-blue-700 transition-all disabled:opacity-50 disabled:cursor-not-allowed shadow-lg shadow-blue-200"
+                  >
+                    {isProcessingUsda ? 'מייבא...' : 'התחל ייבוא'}
+                  </button>
+                </div>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+      <AnimatePresence>
+        {isBulkImportOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stone-900/40 backdrop-blur-sm" dir="rtl">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95, y: 20 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 20 }}
+              className="relative w-full max-w-2xl max-h-[90vh] bg-white rounded-3xl shadow-2xl overflow-hidden flex flex-col"
+            >
+              <div className="p-6 border-b border-stone-100 flex items-center justify-between shrink-0 bg-stone-900 text-white">
+                <div className="flex items-center gap-3">
+                  <Database className="w-6 h-6 text-emerald-400" />
+                  <h2 className="text-xl font-bold">ייבוא המוני של רכיבים</h2>
+                </div>
+                <button onClick={() => setIsBulkImportOpen(false)} className="p-2 hover:bg-stone-800 rounded-full transition-colors">
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="p-6 space-y-4 overflow-y-auto flex-1">
+                <div className="flex items-center justify-between">
+                  <p className="text-sm text-stone-600">
+                    הדבק כאן את נתוני הרכיבים בפורמט JSON (מערך של אובייקטים).
+                  </p>
+                  <button 
+                    onClick={copyJsonTemplate}
+                    className="text-xs font-semibold text-emerald-600 hover:text-emerald-700 flex items-center gap-1 bg-emerald-50 px-3 py-1 rounded-full border border-emerald-100 transition-colors"
+                  >
+                    <Save className="w-3 h-3" />
+                    העתק תבנית JSON
+                  </button>
+                </div>
+                
+                <textarea
+                  value={bulkText}
+                  onChange={(e) => setBulkText(e.target.value)}
+                  disabled={isProcessingBulk}
+                  placeholder='[{"name": "תפוח", "category": "פירות", "unit": "100 גרם", "nutrients": {"energy": 52}}]'
+                  className="w-full h-64 p-4 bg-stone-50 border border-stone-200 rounded-2xl focus:ring-2 focus:ring-emerald-500 focus:border-transparent outline-none transition-all resize-none font-mono text-sm disabled:opacity-50"
+                />
+
+                {isProcessingBulk && bulkProgress.total > 0 && (
+                  <div className="p-4 bg-emerald-50 text-emerald-700 rounded-2xl border border-emerald-100">
+                    <div className="flex items-center justify-between mb-2">
+                      <span className="text-sm font-bold">מייבא רכיבים...</span>
+                      <span className="text-sm font-mono">{bulkProgress.current} / {bulkProgress.total}</span>
+                    </div>
+                    <div className="w-full bg-emerald-200 rounded-full h-2 overflow-hidden">
+                      <motion.div 
+                        className="bg-emerald-600 h-full"
+                        initial={{ width: 0 }}
+                        animate={{ width: `${(bulkProgress.current / bulkProgress.total) * 100}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {isProcessingBulk && bulkProgress.total === 0 && (
+                  <div className="p-4 bg-stone-100 text-stone-600 rounded-2xl border border-stone-200 flex items-center gap-3">
+                    <Loader2 className="w-5 h-5 animate-spin" />
+                    <p className="text-sm font-medium">מנתח נתונים בעזרת בינה מלאכותית... (זה עשוי לקחת רגע)</p>
+                  </div>
+                )}
+
+                <div className="p-4 bg-amber-50 rounded-2xl border border-amber-100">
+                  <p className="text-xs text-amber-800 leading-relaxed">
+                    <strong>טיפ:</strong> אם אין לך JSON מוכן, תוכל להדביק טקסט חופשי והמערכת תנסה להפוך אותו ל-JSON עבורך באופן אוטומטי בעזרת בינה מלאכותית.
+                  </p>
+                </div>
+
+                {bulkError && (
+                  <div className="p-4 bg-red-50 text-red-700 rounded-2xl flex items-center gap-3 border border-red-100">
+                    <AlertCircle className="w-5 h-5 shrink-0" />
+                    <p className="text-sm font-medium">{bulkError}</p>
+                  </div>
+                )}
+
+                {bulkSuccess !== null && (
+                  <div className="p-4 bg-emerald-50 text-emerald-700 rounded-2xl flex items-center gap-3 border border-emerald-100">
+                    <Save className="w-5 h-5 shrink-0" />
+                    <p className="text-sm font-medium">הייבוא הושלם! {bulkSuccess} רכיבים נוספו בהצלחה.</p>
+                  </div>
+                )}
+              </div>
+
+              <div className="p-6 bg-stone-50 border-t border-stone-100 flex justify-end gap-3 shrink-0">
+                <button
+                  onClick={() => setIsBulkImportOpen(false)}
+                  className="px-6 py-3 text-stone-600 font-semibold hover:bg-stone-200 rounded-2xl transition-all"
+                >
+                  ביטול
+                </button>
+                <button
+                  onClick={handleBulkImport}
+                  disabled={isProcessingBulk || !bulkText.trim()}
+                  className="flex items-center gap-2 bg-emerald-600 text-white px-8 py-3 rounded-2xl font-bold hover:bg-emerald-700 transition-all active:scale-95 shadow-lg disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {isProcessingBulk ? (
+                    <>
+                      <Loader2 className="w-5 h-5 animate-spin" />
+                      <span>מעבד נתונים...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Languages className="w-5 h-5" />
+                      <span>עבד וייבא נתונים</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Recipe Modal */}
+      <RecipeBuilder
+        isOpen={isRecipeModalOpen}
+        onClose={() => setIsRecipeModalOpen(false)}
+        onSave={handleSaveRecipe}
+        foods={foods}
+        initialRecipe={editingRecipe}
+        userId={user?.uid || ''}
+        onAddNewIngredient={() => {
+          setIsRecipeModalOpen(false);
+          openModal();
+        }}
+      />
+
+      {/* Recipe Delete Confirmation */}
+      <AnimatePresence>
+        {recipeToDelete && (
+          <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.95 }}
+              className="bg-white w-full max-w-md rounded-3xl p-8 shadow-2xl text-center"
+            >
+              <div className="w-16 h-16 bg-red-50 rounded-full flex items-center justify-center mx-auto mb-6">
+                <Trash2 className="w-8 h-8 text-red-500" />
+              </div>
+              <h3 className="text-xl font-bold text-stone-900 mb-2">מחיקת מתכון</h3>
+              <p className="text-stone-500 mb-8">האם אתה בטוח שברצונך למחוק את המתכון "{recipeToDelete.name}"? פעולה זו אינה ניתנת לביטול.</p>
+              <div className="flex gap-4">
+                <button
+                  onClick={() => setRecipeToDelete(null)}
+                  className="flex-1 py-3 bg-stone-100 text-stone-600 font-bold rounded-xl hover:bg-stone-200 transition-all"
+                >
+                  ביטול
+                </button>
+                <button
+                  onClick={() => handleDeleteRecipe(recipeToDelete.id!)}
+                  className="flex-1 py-3 bg-red-600 text-white font-bold rounded-xl hover:bg-red-700 transition-all shadow-lg shadow-red-200"
+                >
+                  מחק מתכון
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Modal */}
+      <AnimatePresence>
+        {isModalOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4" dir="rtl">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={closeModal}
+              className="absolute inset-0 bg-stone-900/40 backdrop-blur-sm"
+            />
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95, y: 20 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 20 }}
+              className="relative w-full max-w-2xl bg-white rounded-[2.5rem] shadow-2xl overflow-hidden max-h-[90vh] flex flex-col"
+            >
+              <div className="p-8 border-b border-stone-100 flex items-center justify-between shrink-0 bg-white">
+                <div className="flex items-center gap-4">
+                  <div className="w-12 h-12 bg-emerald-50 rounded-2xl flex items-center justify-center text-emerald-600">
+                    {editingFood ? <Edit2 className="w-6 h-6" /> : <Plus className="w-6 h-6" />}
+                  </div>
+                  <div>
+                    <h2 className="text-2xl font-black text-stone-900 tracking-tight leading-none">
+                      {editingFood ? (isEditMode ? 'עריכת רכיב' : 'פרטי רכיב') : 'הוספת רכיב חדש'}
+                    </h2>
+                    <p className="text-sm text-stone-400 font-medium mt-1">
+                      {editingFood ? 'עדכן את פרטי הרכיב והערכים התזונתיים' : 'הזן פרטי רכיב חדש למאגר הנתונים'}
+                    </p>
+                  </div>
+                </div>
+                <button 
+                  onClick={closeModal} 
+                  className="p-3 hover:bg-stone-50 text-stone-400 hover:text-stone-900 rounded-2xl transition-all border border-transparent hover:border-stone-100"
+                >
+                  <X className="w-6 h-6" />
+                </button>
+              </div>
+
+              {isEditMode ? (
+                <form onSubmit={handleSubmit} className="flex flex-col overflow-hidden h-full">
+                  <div className="p-8 space-y-10 overflow-y-auto flex-1">
+                    {/* Basic Info Section */}
+                    <div className="space-y-6">
+                      <div className="flex items-center gap-2 mb-4">
+                        <div className="w-1.5 h-6 bg-emerald-500 rounded-full" />
+                        <h3 className="text-lg font-black text-stone-900">מידע בסיסי</h3>
+                      </div>
+                      
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+                        <div className="sm:col-span-2 group">
+                          <label className="block text-xs font-black text-stone-400 uppercase tracking-widest mb-2 px-1">שם הרכיב (עברית)</label>
+                          <input
+                            required
+                            type="text"
+                            value={formData.nameHe}
+                            onChange={e => setFormData({ ...formData, nameHe: e.target.value })}
+                            className="w-full px-5 py-4 bg-stone-50 border-2 border-transparent rounded-[1.25rem] focus:bg-white focus:border-emerald-500/20 focus:ring-4 focus:ring-emerald-500/5 outline-none transition-all text-lg font-bold text-stone-900 placeholder:text-stone-300"
+                            placeholder="לדוגמה: חזה עוף"
+                          />
+                        </div>
+
+                        <div className="sm:col-span-2 group">
+                          <label className="block text-xs font-black text-stone-400 uppercase tracking-widest mb-2 px-1">שם הרכיב (אנגלית)</label>
+                          <input
+                            type="text"
+                            value={formData.nameEn}
+                            onChange={e => setFormData({ ...formData, nameEn: e.target.value })}
+                            className="w-full px-5 py-4 bg-stone-50 border-2 border-transparent rounded-[1.25rem] focus:bg-white focus:border-emerald-500/20 focus:ring-4 focus:ring-emerald-500/5 outline-none transition-all text-lg font-bold text-stone-900 placeholder:text-stone-300"
+                            placeholder="לדוגמה: Chicken Breast"
+                          />
+                        </div>
+
+                        <div className="sm:col-span-2 group">
+                          <label className="block text-xs font-black text-stone-400 uppercase tracking-widest mb-2 px-1">תיאור מקצועי (עברית)</label>
+                          <textarea
+                            value={formData.descriptionHe || ''}
+                            onChange={e => setFormData({ ...formData, descriptionHe: e.target.value })}
+                            className="w-full px-5 py-4 bg-stone-50 border-2 border-transparent rounded-[1.25rem] focus:bg-white focus:border-emerald-500/20 focus:ring-4 focus:ring-emerald-500/5 outline-none transition-all font-bold text-stone-800 placeholder:text-stone-300 min-h-[100px]"
+                            placeholder="תיאור מפורט של הרכיב..."
+                          />
+                        </div>
+
+                        <div className="sm:col-span-2 group">
+                          <label className="block text-xs font-black text-stone-400 uppercase tracking-widest mb-2 px-1">כינויים נוספים (מופרדים בפסיק)</label>
+                          <input
+                            type="text"
+                            value={formData.aliases?.he?.join(', ') || ''}
+                            onChange={e => setFormData({ 
+                              ...formData, 
+                              aliases: { he: e.target.value.split(',').map(s => s.trim()).filter(s => s.length > 0) } 
+                            })}
+                            className="w-full px-5 py-4 bg-stone-50 border-2 border-transparent rounded-[1.25rem] focus:bg-white focus:border-emerald-500/20 focus:ring-4 focus:ring-emerald-500/5 outline-none transition-all font-bold text-stone-800 placeholder:text-stone-300"
+                            placeholder="לדוגמה: חזה עוף טרי, עוף טחון..."
+                          />
+                        </div>
+
+                        <div className="group">
+                          <label className="block text-xs font-black text-stone-400 uppercase tracking-widest mb-2 px-1">קטגוריה</label>
+                          <div className="relative">
+                            <select
+                              value={formData.category}
+                              onChange={e => setFormData({ ...formData, category: e.target.value })}
+                              className="w-full px-5 py-4 bg-stone-50 border-2 border-transparent rounded-[1.25rem] focus:bg-white focus:border-emerald-500/20 focus:ring-4 focus:ring-emerald-500/5 outline-none transition-all font-bold text-stone-800 appearance-none cursor-pointer"
+                            >
+                              {CATEGORIES.map(cat => (
+                                <option key={cat} value={cat}>{cat}</option>
+                              ))}
+                            </select>
+                            <ChevronDown className="absolute left-5 top-1/2 -translate-y-1/2 w-5 h-5 text-stone-400 pointer-events-none" />
+                          </div>
+                        </div>
+
+                        <div className="group">
+                          <label className="block text-xs font-black text-stone-400 uppercase tracking-widest mb-2 px-1">מותג / יצרן</label>
+                          <input
+                            type="text"
+                            value={formData.brand}
+                            onChange={e => setFormData({ ...formData, brand: e.target.value })}
+                            className="w-full px-5 py-4 bg-stone-50 border-2 border-transparent rounded-[1.25rem] focus:bg-white focus:border-emerald-500/20 focus:ring-4 focus:ring-emerald-500/5 outline-none transition-all font-bold text-stone-800 placeholder:text-stone-300"
+                            placeholder="אופציונלי"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Nutrients Section */}
+                    <div className="space-y-6">
+                      <div className="flex items-center justify-between mb-4">
+                        <div className="flex items-center gap-2">
+                          <div className="w-1.5 h-6 bg-blue-500 rounded-full" />
+                          <h3 className="text-lg font-black text-stone-900">ערכים תזונתיים (ל-100 גרם)</h3>
+                        </div>
+                        <span className="text-[10px] font-black text-stone-400 uppercase tracking-widest bg-stone-100 px-3 py-1 rounded-full">
+                          חובה למלא את כל הערכים
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+                        {MANDATORY_NUTRIENTS.map(nutrient => (
+                          <div key={nutrient.id} className="group">
+                            <label className="block text-[10px] font-black text-stone-400 uppercase tracking-widest mb-2 px-1 truncate">
+                              {nutrient.labelHe}
+                            </label>
+                            <div className="relative">
+                              <input
+                                type="number"
+                                step="any"
+                                value={formData.nutrients[nutrient.id] || ''}
+                                onChange={e => setFormData({
+                                  ...formData,
+                                  nutrients: { ...formData.nutrients, [nutrient.id]: parseFloat(e.target.value) || 0 }
+                                })}
+                                className="w-full px-4 py-4 bg-stone-50 border-2 border-transparent rounded-2xl focus:bg-white focus:border-blue-500/20 focus:ring-4 focus:ring-blue-500/5 outline-none transition-all font-black text-stone-900 text-center"
+                              />
+                              <span className="absolute left-3 bottom-1 text-[8px] font-black text-stone-300 uppercase">{nutrient.unitHe}</span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Optional Nutrients */}
+                    <div className="space-y-6">
+                      <button
+                        type="button"
+                        onClick={() => setExpandedNutrients(prev => ({ ...prev, optional: !prev.optional }))}
+                        className="flex items-center gap-2 text-stone-400 hover:text-stone-600 transition-colors group"
+                      >
+                        <div className={`w-1.5 h-6 rounded-full transition-colors ${expandedNutrients.optional ? 'bg-amber-500' : 'bg-stone-200 group-hover:bg-stone-300'}`} />
+                        <h3 className="text-lg font-black">ערכים נוספים (ויטמינים ומינרלים)</h3>
+                        <ChevronDown className={`w-5 h-5 transition-transform ${expandedNutrients.optional ? 'rotate-180' : ''}`} />
+                      </button>
+
+                      <AnimatePresence>
+                        {expandedNutrients.optional && (
+                          <motion.div
+                            initial={{ height: 0, opacity: 0 }}
+                            animate={{ height: 'auto', opacity: 1 }}
+                            exit={{ height: 0, opacity: 0 }}
+                            className="overflow-hidden"
+                          >
+                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-2">
+                              {OPTIONAL_NUTRIENTS.map(nutrient => (
+                                <div key={nutrient.id} className="group">
+                                  <label className="block text-[10px] font-black text-stone-400 uppercase tracking-widest mb-2 px-1 truncate">
+                                    {nutrient.labelHe}
+                                  </label>
+                                  <div className="relative">
+                                    <input
+                                      type="number"
+                                      step="any"
+                                      value={formData.nutrients[nutrient.id] || ''}
+                                      onChange={e => setFormData({
+                                        ...formData,
+                                        nutrients: { ...formData.nutrients, [nutrient.id]: parseFloat(e.target.value) || 0 }
+                                      })}
+                                      className="w-full px-4 py-4 bg-stone-50 border-2 border-transparent rounded-2xl focus:bg-white focus:border-amber-500/20 focus:ring-4 focus:ring-amber-500/5 outline-none transition-all font-bold text-stone-900 text-center"
+                                    />
+                                    <span className="absolute left-3 bottom-1 text-[8px] font-black text-stone-300 uppercase">{nutrient.unitHe}</span>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
+                    </div>
+                  </div>
+
+                  <div className="p-8 bg-stone-50 border-t border-stone-100 flex justify-end gap-4 shrink-0">
+                    <button
+                      type="button"
+                      onClick={closeModal}
+                      className="px-8 py-4 text-stone-500 font-black hover:bg-stone-100 rounded-[1.25rem] transition-all text-sm uppercase tracking-widest"
+                    >
+                      ביטול
+                    </button>
+                    <button
+                      type="submit"
+                      className="px-12 py-4 bg-emerald-600 text-white font-black rounded-[1.25rem] hover:bg-emerald-700 transition-all shadow-xl shadow-emerald-200 flex items-center gap-3 text-sm uppercase tracking-widest"
+                    >
+                      <Save className="w-5 h-5" />
+                      {editingFood ? 'עדכן רכיב' : 'שמור רכיב'}
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <div className="flex flex-col overflow-hidden h-full">
+                  <div className="p-8 space-y-10 overflow-y-auto flex-1">
+                    {/* View Mode Content */}
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-10">
+                      <div className="space-y-8">
+                        <div>
+                          <p className="text-[10px] font-black text-stone-400 uppercase tracking-widest mb-2">שם הרכיב</p>
+                          <h3 className="text-3xl font-black text-stone-900 leading-tight">{editingFood?.nameHe}</h3>
+                          {editingFood?.nameEn && (
+                            <p className="text-lg text-stone-400 font-medium italic mt-1">{editingFood.nameEn}</p>
+                          )}
+                          {editingFood?.descriptionHe && (
+                            <p className="text-stone-600 font-medium mt-4 leading-relaxed bg-stone-50 p-4 rounded-2xl border border-stone-100">
+                              {editingFood.descriptionHe}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap gap-2">
+                          <span className="px-4 py-2 bg-emerald-50 text-emerald-700 rounded-xl text-xs font-black uppercase tracking-widest border border-emerald-100">
+                            {editingFood?.category}
+                          </span>
+                          {editingFood?.brand && (
+                            <span className="px-4 py-2 bg-blue-50 text-blue-700 rounded-xl text-xs font-black uppercase tracking-widest border border-blue-100">
+                              {editingFood.brand}
+                            </span>
+                          )}
+                          {editingFood?.sourceRecordId && (
+                            <span className="px-4 py-2 bg-stone-100 text-stone-600 rounded-xl text-xs font-mono font-bold border border-stone-200">
+                              USDA ID: {editingFood.sourceRecordId}
+                            </span>
+                          )}
+                        </div>
+
+                        {editingFood?.aliases?.he && Array.isArray(editingFood.aliases.he) && editingFood.aliases.he.length > 0 && (
+                          <div>
+                            <p className="text-[10px] font-black text-stone-400 uppercase tracking-widest mb-3">כינויים נוספים</p>
+                            <div className="flex flex-wrap gap-2">
+                              {editingFood.aliases.he.map((alias, i) => (
+                                <span key={i} className="px-3 py-1.5 bg-stone-50 text-stone-600 rounded-lg text-sm font-bold border border-stone-100">
+                                  {alias}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="bg-gradient-to-br from-emerald-800 to-emerald-950 rounded-[2rem] p-8 text-white shadow-2xl relative overflow-hidden">
+                        <div className="absolute top-0 right-0 w-32 h-32 bg-emerald-500/10 rounded-full blur-3xl -mr-16 -mt-16" />
+                        <div className="relative z-10">
+                          <h4 className="text-lg font-black mb-6 flex items-center gap-2">
+                            <Calculator className="w-5 h-5 text-emerald-400" />
+                            ערכים ל-100 גרם
+                          </h4>
+                          <div className="grid grid-cols-2 gap-6">
+                            {MANDATORY_NUTRIENTS.map(nutrient => (
+                              <div key={nutrient.id} className="bg-white/10 p-4 rounded-2xl border border-white/10 backdrop-blur-sm">
+                                <p className="text-[10px] text-emerald-200/60 uppercase font-black tracking-widest mb-1">{nutrient.labelHe}</p>
+                                <p className="text-2xl font-black text-white">
+                                  {editingFood?.nutrientsSummary?.[nutrient.id] || 0}
+                                  <span className="text-[10px] font-bold text-emerald-200/40 mr-2">{nutrient.unitHe}</span>
+                                </p>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Full Nutrients List in View Mode */}
+                    <div className="space-y-6">
+                      <div className="flex items-center gap-2 mb-4">
+                        <div className="w-1.5 h-6 bg-amber-500 rounded-full" />
+                        <h3 className="text-lg font-black text-stone-900">פירוט רכיבים מלא</h3>
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
+                        {ALL_NUTRIENTS.filter(n => (editingFood?.nutrientsSummary?.[n.id] || 0) > 0).map(nutrient => (
+                          <div key={nutrient.id} className="p-4 bg-stone-50 rounded-2xl border border-stone-100 hover:bg-white hover:shadow-md transition-all">
+                            <p className="text-[10px] text-stone-400 uppercase font-black tracking-widest mb-1">{nutrient.labelHe}</p>
+                            <p className="text-lg font-black text-stone-900">
+                              {editingFood?.nutrientsSummary?.[nutrient.id]}
+                              <span className="text-[10px] font-bold text-stone-400 mr-2">{nutrient.unitHe}</span>
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="p-8 bg-stone-50 border-t border-stone-100 flex justify-end gap-4 shrink-0">
+                    <button
+                      onClick={closeModal}
+                      className="px-8 py-4 text-stone-500 font-black hover:bg-stone-100 rounded-[1.25rem] transition-all text-sm uppercase tracking-widest"
+                    >
+                      סגור
+                    </button>
+                    <button
+                      onClick={() => setIsEditMode(true)}
+                      className="px-12 py-4 bg-stone-900 text-white font-black rounded-[1.25rem] hover:bg-stone-800 transition-all shadow-xl shadow-stone-200 flex items-center gap-3 text-sm uppercase tracking-widest"
+                    >
+                      <Edit2 className="w-5 h-5" />
+                      ערוך רכיב
+                    </button>
+                  </div>
+                </div>
+              )}
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Delete Confirmation Modal */}
+      <AnimatePresence>
+        {foodToDelete && (
+          <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-stone-900/40 backdrop-blur-sm" dir="rtl">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.95 }}
+              className="w-full max-w-md bg-white rounded-3xl shadow-2xl p-8 text-center"
+            >
+              <div className="w-16 h-16 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-6">
+                <Trash2 className="w-8 h-8 text-red-600" />
+              </div>
+              <h2 className="text-2xl font-bold text-stone-900 mb-2">מחיקת רכיב</h2>
+              <p className="text-stone-500 mb-8">
+                האם אתה בטוח שברצונך למחוק את <span className="font-bold text-stone-900">"{foodToDelete.nameHe || foodToDelete.nameEn}"</span>? 
+                פעולה זו אינה ניתנת לביטול.
+              </p>
+              <div className="flex gap-3">
+                <button
+                  onClick={() => setFoodToDelete(null)}
+                  className="flex-1 px-6 py-3 bg-stone-100 text-stone-600 font-semibold rounded-2xl hover:bg-stone-200 transition-all"
+                >
+                  ביטול
+                </button>
+                <button
+                  onClick={confirmDelete}
+                  disabled={isDeleting}
+                  className="flex-1 px-6 py-3 bg-red-600 text-white font-semibold rounded-2xl hover:bg-red-700 transition-all active:scale-95 shadow-lg disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+                >
+                  {isDeleting ? (
+                    <>
+                      <RefreshCw className="w-4 h-4 animate-spin" />
+                      מוחק...
+                    </>
+                  ) : 'מחק לצמיתות'}
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+
+        {/* Toast Notification */}
+        <AnimatePresence>
+          {toast && (
+            <motion.div
+              initial={{ opacity: 0, y: 50 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 50 }}
+              className={`fixed bottom-8 left-1/2 -translate-x-1/2 z-[100] px-6 py-3 rounded-2xl shadow-xl flex items-center gap-3 border ${
+                toast.type === 'success' ? 'bg-emerald-600 text-white border-emerald-500' : 'bg-red-600 text-white border-red-500'
+              }`}
+            >
+              {toast.type === 'success' ? <CheckCircle2 className="w-5 h-5" /> : <AlertCircle className="w-5 h-5" />}
+              <span className="font-bold">{toast.message}</span>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </AnimatePresence>
+    </div>
+  );
+}
+
+

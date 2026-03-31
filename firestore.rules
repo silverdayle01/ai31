@@ -1,0 +1,108 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // ===============================================================
+    // Assumed Data Model (Consolidated Structure)
+    // ===============================================================
+    //
+    // Collection: foods
+    // Fields: 
+    //   - id: string (required)
+    //   - source: string (required, e.g., 'USDA', 'USER', 'FILE')
+    //   - source_record_id: number/string (required)
+    //   - data_type: string (required)
+    //   - name_en: string (required)
+    //   - name_he: string (optional)
+    //   - description: string (optional)
+    //   - category: string (required)
+    //   - base_unit: string (required, e.g., '100g')
+    //   - ingredients_text: string (optional)
+    //   - brand: string (optional)
+    //   - barcode: string (optional)
+    //   - aliases: map { he: list<string> } (optional)
+    //   - publication_date: string (optional)
+    //   - last_synced_at: timestamp (required)
+    //   - nutrients: list<map> (required)
+    //   - servings: list<map> (required)
+    //
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() &&
+        (
+          (request.auth.token.email == "061albert@gmail.com" && request.auth.token.email_verified == true) ||
+          (exists(/databases/$(database)/documents/users/$(request.auth.uid)) && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin')
+        );
+    }
+
+    function isValidFood(data) {
+      return isAuthenticated() &&
+        data.keys().hasAll(['id', 'source', 'name_en', 'nutrients', 'servings']) &&
+        data.id is string && data.id.size() < 100 &&
+        data.source is string && data.source.size() < 50 &&
+        data.name_en is string && data.name_en.size() > 0 && data.name_en.size() < 1000 &&
+        data.nutrients is list && data.nutrients.size() < 300 &&
+        data.servings is list && data.servings.size() < 100 &&
+        (!('category' in data) || data.category == null || (data.category is string && data.category.size() < 200)) &&
+        (!('name_he' in data) || data.name_he == null || (data.name_he is string && data.name_he.size() < 1000)) &&
+        (!('description' in data) || data.description == null || (data.description is string && data.description.size() < 5000)) &&
+        (!('aliases' in data) || (data.aliases is map && (!('he' in data.aliases) || (data.aliases.he is list && data.aliases.he.size() < 100))));
+    }
+
+    function isValidRecipe(data) {
+      return isAuthenticated() &&
+        data.keys().hasAll(['name', 'totalWeight', 'ingredients', 'userId']) &&
+        data.name is string && data.name.size() > 0 && data.name.size() < 200 &&
+        data.totalWeight is number && data.totalWeight >= 0 &&
+        data.ingredients is list && data.ingredients.size() < 100 &&
+        data.userId == request.auth.uid;
+    }
+
+    match /foods/{foodId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && isValidFood(request.resource.data);
+      allow update: if isAuthenticated() && isValidFood(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /recipes/{recipeId} {
+      allow read: if isAuthenticated() && (isAdmin() || resource.data.userId == request.auth.uid);
+      allow create: if isAuthenticated() && isValidRecipe(request.resource.data);
+      allow update: if isAuthenticated() && isValidRecipe(request.resource.data) && resource.data.userId == request.auth.uid;
+      allow delete: if isAuthenticated() && (isAdmin() || resource.data.userId == request.auth.uid);
+    }
+
+    match /food_servings/{servingId} {
+      allow read: if isAuthenticated();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /food_nutrients/{nutrientId} {
+      allow read: if isAuthenticated();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /food_raw_data/{docId} {
+      allow read: if isAuthenticated();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /users/{userId} {
+      allow read: if isOwner(userId) || isAdmin();
+      allow write: if isOwner(userId) || isAdmin();
+    }
+    
+    // Legacy support (optional, but user said "delete old")
+    match /ingredients/{ingredientId} {
+      allow read, write: if false; // Effectively deleted
+    }
+  }
+}

@@ -1,0 +1,121 @@
+{
+  "entities": {
+    "Food": {
+      "title": "Food",
+      "description": "Main food record containing metadata and source information.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Unique ID, e.g., 'usda-123456'" },
+        "source": { "type": "string", "description": "Source of data: USDA, IL, or USER" },
+        "sourceRecordId": { "type": "integer", "description": "Original source ID (e.g., fdcId)" },
+        "dataType": { "type": "string", "description": "Type of data, e.g., Foundation, Branded" },
+        "nameEn": { "type": "string", "description": "English name" },
+        "nameHe": { "type": "string", "description": "Hebrew name" },
+        "description": { "type": "string", "description": "Detailed description" },
+        "category": { "type": "string", "description": "Food category" },
+        "baseUnit": { "type": "string", "description": "Base unit, usually 100g" },
+        "ingredientsText": { "type": "string", "description": "Full ingredients list" },
+        "brand": { "type": "string", "description": "Brand name" },
+        "barcode": { "type": "string", "description": "Product barcode" },
+        "aliases": { 
+          "type": "object", 
+          "properties": {
+            "he": { 
+              "type": "array", 
+              "items": { "type": "string" } 
+            }
+          },
+          "required": ["he"],
+          "description": "Alternative names or aliases for the food item" 
+        },
+        "publicationDate": { "type": "string", "format": "date", "description": "Original publication date" },
+        "lastSyncedAt": { "type": "string", "format": "date-time", "description": "Last sync timestamp" }
+      },
+      "required": ["id", "source", "sourceRecordId", "nameEn", "baseUnit", "lastSyncedAt"]
+    },
+    "FoodServing": {
+      "title": "FoodServing",
+      "description": "Portion size information for a food item.",
+      "type": "object",
+      "properties": {
+        "amount": { "type": "number", "description": "Numeric amount" },
+        "unit": { "type": "string", "description": "Unit name, e.g., cup, piece" },
+        "gramWeight": { "type": "number", "description": "Weight in grams" }
+      },
+      "required": ["gramWeight"]
+    },
+    "FoodNutrient": {
+      "title": "FoodNutrient",
+      "description": "Nutritional value for a specific nutrient.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "description": "Unique code, e.g., energy_kcal" },
+        "sourceNutrientId": { "type": "integer", "description": "Original source nutrient ID" },
+        "name": { "type": "string", "description": "Nutrient name" },
+        "value": { "type": "number", "description": "Numeric value" },
+        "unit": { "type": "string", "description": "Unit, e.g., g, mg, kcal" },
+        "basis": { "type": "string", "description": "Basis for value, usually 100g" }
+      },
+      "required": ["code", "value", "unit", "basis"]
+    },
+    "FoodRawData": {
+      "title": "FoodRawData",
+      "description": "Original raw JSON data from the source.",
+      "type": "object",
+      "properties": {
+        "raw": { "type": "object", "description": "Raw JSON object" }
+      },
+      "required": ["raw"]
+    },
+    "Recipe": {
+      "title": "Recipe",
+      "description": "A user-created recipe composed of multiple food items.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "totalWeight": { "type": "number", "description": "Total weight of the final recipe in grams" },
+        "ingredients": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "foodId": { "type": "string" },
+              "nameHe": { "type": "string" },
+              "weight": { "type": "number", "description": "Weight of this ingredient in grams" },
+              "nutrients": { "type": "object", "description": "Nutrients per 100g for this ingredient" }
+            },
+            "required": ["foodId", "weight"]
+          }
+        },
+        "nutrientsSummary": { "type": "object", "description": "Calculated total nutrients for the recipe" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "userId": { "type": "string" }
+      },
+      "required": ["name", "totalWeight", "ingredients", "userId"]
+    }
+  },
+  "firestore": {
+    "/foods/{foodId}": {
+      "schema": "Food",
+      "description": "Collection of food items."
+    },
+    "/foods/{foodId}/servings/{servingId}": {
+      "schema": "FoodServing",
+      "description": "Portions for a food item."
+    },
+    "/foods/{foodId}/nutrients/{nutrientId}": {
+      "schema": "FoodNutrient",
+      "description": "Nutritional data for a food item."
+    },
+    "/foods/{foodId}/raw_data/current": {
+      "schema": "FoodRawData",
+      "description": "Raw source data for a food item."
+    },
+    "/recipes/{recipeId}": {
+      "schema": "Recipe",
+      "description": "Collection of user recipes."
+    }
+  }
+}
