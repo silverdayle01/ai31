@@ -94,6 +94,21 @@
         "userId": { "type": "string" }
       },
       "required": ["name", "totalWeight", "ingredients", "userId"]
+    },
+    "User": {
+      "title": "User",
+      "description": "User profile and role information.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "photoURL": { "type": "string" },
+        "role": { "type": "string", "enum": ["admin", "user"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "lastLogin": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "role"]
     }
   },
   "firestore": {
@@ -116,6 +131,10 @@
     "/recipes/{recipeId}": {
       "schema": "Recipe",
       "description": "Collection of user recipes."
+    },
+    "/users/{userId}": {
+      "schema": "User",
+      "description": "User profiles."
     }
   }
 }

@@ -17,6 +17,8 @@ import {
   where,
   runTransaction,
   serverTimestamp,
+  getDoc,
+  setDoc,
   getDocFromServer,
   writeBatch
 } from 'firebase/firestore';
@@ -209,8 +211,10 @@ export default function AppWithErrorBoundary() {
 
 function App() {
   const [user, setUser] = useState<User | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
   const [isAuthReady, setIsAuthReady] = useState(false);
   const [foods, setFoods] = useState<Food[]>([]);
+  const [users, setUsers] = useState<any[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [debouncedSearchTerm, setDebouncedSearchTerm] = useState('');
   const [translatedSearchTerm, setTranslatedSearchTerm] = useState('');
@@ -231,7 +235,7 @@ function App() {
   const [isEditMode, setIsEditMode] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [foodToDelete, setFoodToDelete] = useState<Food | null>(null);
-  const [activeTab, setActiveTab] = useState<'foods' | 'recipes'>('foods');
+  const [activeTab, setActiveTab] = useState<'foods' | 'recipes' | 'users'>('foods');
   const [recipes, setRecipes] = useState<Recipe[]>([]);
   const [isRecipeModalOpen, setIsRecipeModalOpen] = useState(false);
   const [editingRecipe, setEditingRecipe] = useState<Recipe | null>(null);
@@ -279,12 +283,64 @@ function App() {
 
   // --- Auth ---
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (user) => {
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
       setUser(user);
       setIsAuthReady(true);
+      if (user) {
+        const adminEmail = '061albert@gmail.com';
+        const isUserAdmin = user.email === adminEmail;
+        setIsAdmin(isUserAdmin);
+
+        // Sync user profile
+        try {
+          const userDocRef = doc(db, 'users', user.uid);
+          const userDoc = await getDoc(userDocRef);
+          if (!userDoc.exists()) {
+            await setDoc(userDocRef, {
+              uid: user.uid,
+              email: user.email,
+              displayName: user.displayName,
+              photoURL: user.photoURL,
+              role: isUserAdmin ? 'admin' : 'user',
+              createdAt: serverTimestamp(),
+              lastLogin: serverTimestamp()
+            });
+          } else {
+            const updates: any = {
+              lastLogin: serverTimestamp(),
+              displayName: user.displayName,
+              photoURL: user.photoURL
+            };
+            if (isUserAdmin && userDoc.data().role !== 'admin') {
+              updates.role = 'admin';
+            }
+            await updateDoc(userDocRef, updates);
+          }
+        } catch (error) {
+          console.error('Error syncing user profile:', error);
+        }
+      } else {
+        setIsAdmin(false);
+      }
     });
     return () => unsubscribe();
   }, []);
+
+  useEffect(() => {
+    if (!isAdmin) {
+      setUsers([]);
+      return;
+    }
+
+    const q = query(collection(db, 'users'), orderBy('lastLogin', 'desc'));
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      setUsers(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })));
+    }, (error) => {
+      handleFirestoreError(error, OperationType.GET, 'users');
+    });
+
+    return () => unsubscribe();
+  }, [isAdmin]);
 
   const handleLogin = async () => {
     const provider = new GoogleAuthProvider();
@@ -334,6 +390,21 @@ function App() {
   }, []);
 
   // --- Data Fetching ---
+  useEffect(() => {
+    if (!isAuthReady || !user || !isAdmin) {
+      setUsers([]);
+      return;
+    }
+
+    const q = query(collection(db, 'users'), orderBy('lastLogin', 'desc'));
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      setUsers(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })));
+    }, (error) => {
+      handleFirestoreError(error, OperationType.LIST, 'users');
+    });
+    return () => unsubscribe();
+  }, [isAuthReady, user, isAdmin]);
+
   useEffect(() => {
     if (!isAuthReady || !user) {
       setFoods([]);
@@ -1728,7 +1799,8 @@ function App() {
           <div className="flex gap-2 bg-stone-100/50 p-2 rounded-[2rem] backdrop-blur-sm border border-stone-200/30 shadow-inner">
             {[
               { id: 'foods', label: 'מאגר רכיבים', icon: Database },
-              { id: 'recipes', label: 'מתכונים שלי', icon: BookOpen }
+              { id: 'recipes', label: 'מתכונים שלי', icon: BookOpen },
+              ...(isAdmin ? [{ id: 'users', label: 'משתמשים', icon: ChefHat }] : [])
             ].map((tab) => (
               <button
                 key={tab.id}
@@ -1839,7 +1911,7 @@ function App() {
                 </div>
 
                 <div className="flex gap-2 items-center ml-auto">
-                  {user?.email === '061albert@gmail.com' && (
+                  {isAdmin && (
                     <>
                       {showDeleteConfirm ? (
                         <div className="flex items-center gap-2 bg-red-50 p-1.5 rounded-2xl border border-red-100">
@@ -2053,7 +2125,7 @@ function App() {
               </div>
             )}
           </>
-        ) : (
+        ) : activeTab === 'recipes' ? (
           <div className="space-y-12">
             {/* Recipes Header & Stats */}
             <div className="flex flex-col lg:flex-row justify-between items-start lg:items-end gap-8 border-b border-stone-200 pb-12">
@@ -2236,6 +2308,75 @@ function App() {
                 ))}
               </div>
             )}
+          </div>
+        ) : (
+          <div className="space-y-12">
+            {/* Users Header */}
+            <div className="flex flex-col lg:flex-row justify-between items-start lg:items-end gap-8 border-b border-stone-200 pb-12">
+              <div className="space-y-4 max-w-2xl">
+                <div className="inline-flex items-center gap-2 px-3 py-1 bg-emerald-50 text-emerald-700 rounded-full text-xs font-bold uppercase tracking-wider">
+                  <ChefHat className="w-3.5 h-3.5" />
+                  ניהול משתמשים
+                </div>
+                <h2 className="text-5xl font-black text-stone-900 tracking-tight leading-none">משתמשי המערכת</h2>
+                <p className="text-xl text-stone-500 font-medium leading-relaxed">
+                  צפה במשתמשים הרשומים במערכת ובפעילות האחרונה שלהם.
+                </p>
+              </div>
+              
+              <div className="flex flex-wrap gap-4 w-full lg:w-auto">
+                <div className="flex-1 lg:flex-none bg-white border border-stone-200 p-4 rounded-[1.5rem] shadow-sm flex items-center gap-4 min-w-[160px]">
+                  <div className="w-12 h-12 bg-emerald-50 rounded-2xl flex items-center justify-center shrink-0">
+                    <ChefHat className="w-6 h-6 text-emerald-600" />
+                  </div>
+                  <div>
+                    <p className="text-[10px] font-black text-stone-400 uppercase tracking-widest">סה"כ משתמשים</p>
+                    <p className="text-2xl font-black text-stone-900 leading-none mt-1">{users.length}</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-8">
+              {users.map((u) => (
+                <div key={u.id} className="bg-white border border-stone-200 rounded-[2rem] p-8 shadow-sm hover:shadow-xl transition-all duration-300">
+                  <div className="flex items-center gap-6 mb-6">
+                    <img 
+                      src={u.photoURL || ''} 
+                      alt={u.displayName || ''} 
+                      className="w-16 h-16 rounded-2xl border-2 border-stone-50 shadow-sm"
+                      referrerPolicy="no-referrer"
+                    />
+                    <div>
+                      <h3 className="text-xl font-black text-stone-900 leading-tight">{u.displayName}</h3>
+                      <p className="text-sm text-stone-400 font-bold">{u.email}</p>
+                    </div>
+                  </div>
+                  <div className="space-y-4">
+                    <div className="flex justify-between items-center py-3 border-b border-stone-50">
+                      <span className="text-[10px] font-black text-stone-400 uppercase tracking-widest">תפקיד</span>
+                      <span className={`px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-widest ${
+                        u.role === 'admin' ? 'bg-emerald-100 text-emerald-700' : 'bg-stone-100 text-stone-600'
+                      }`}>
+                        {u.role === 'admin' ? 'מנהל' : 'משתמש'}
+                      </span>
+                    </div>
+                    <div className="flex justify-between items-center py-3 border-b border-stone-50">
+                      <span className="text-[10px] font-black text-stone-400 uppercase tracking-widest">התחברות אחרונה</span>
+                      <span className="text-xs font-bold text-stone-600">
+                        {u.lastLogin?.toDate ? u.lastLogin.toDate().toLocaleString('he-IL') : 'לא ידוע'}
+                      </span>
+                    </div>
+                    <div className="flex justify-between items-center py-3">
+                      <span className="text-[10px] font-black text-stone-400 uppercase tracking-widest">תאריך הצטרפות</span>
+                      <span className="text-xs font-bold text-stone-600">
+                        {u.createdAt?.toDate ? u.createdAt.toDate().toLocaleDateString('he-IL') : 'לא ידוע'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
         )}
       </main>
