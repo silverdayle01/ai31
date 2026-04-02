@@ -42,17 +42,19 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
   const [isSaving, setIsSaving] = useState(false);
   const [showNutrientsSummary, setShowNutrientsSummary] = useState(false);
   const [servingSize, setServingSize] = useState<number>(100);
-  const [expandedIngredientIndex, setExpandedIngredientIndex] = useState<number | null>(null);
+  const [expandedIngredientIndices, setExpandedIngredientIndices] = useState<number[]>([]);
 
   useEffect(() => {
     if (initialRecipe) {
       setName(initialRecipe.name);
       setTotalWeight(initialRecipe.totalWeight);
       setSelectedIngredients(initialRecipe.ingredients);
+      setExpandedIngredientIndices([]);
     } else {
       setName('');
       setTotalWeight(0);
       setSelectedIngredients([]);
+      setExpandedIngredientIndices([]);
     }
   }, [initialRecipe, isOpen]);
 
@@ -65,6 +67,12 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
       f.aliases?.he?.some(a => a.toLowerCase().includes(term))
     ).slice(0, 10);
   }, [foods, searchTerm]);
+
+  const toggleIngredientExpansion = (idx: number) => {
+    setExpandedIngredientIndices(prev => 
+      prev.includes(idx) ? prev.filter(i => i !== idx) : [...prev, idx]
+    );
+  };
 
   const addIngredient = (food: Food) => {
     const newIng: RecipeIngredient = {
@@ -257,7 +265,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                     <div className="flex-1">
                       <div 
                         className="cursor-pointer hover:text-emerald-600 transition-colors"
-                        onClick={() => setExpandedIngredientIndex(expandedIngredientIndex === idx ? null : idx)}
+                        onClick={() => toggleIngredientExpansion(idx)}
                       >
                         <div className="flex items-center gap-2">
                           <p className="font-bold text-stone-900">{ing.nameHe}</p>
@@ -269,7 +277,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                       </div>
                       
                       <AnimatePresence>
-                        {expandedIngredientIndex === idx && (
+                        {expandedIngredientIndices.includes(idx) && (
                           <motion.div 
                             initial={{ height: 0, opacity: 0 }}
                             animate={{ height: 'auto', opacity: 1 }}

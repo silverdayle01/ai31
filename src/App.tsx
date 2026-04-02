@@ -2087,7 +2087,10 @@ function App() {
                               שומן: {(food.nutrientsSummary?.fat_g || 0).toFixed(1)}ג׳
                             </span>
                           </div>
-                          <ChevronLeft className="w-4 h-4 text-stone-200 group-hover:text-emerald-500 transition-all group-hover:translate-x-[-4px]" />
+                          <div className="flex items-center gap-2 text-emerald-600 font-black group-hover:translate-x-[-4px] transition-transform">
+                            צפה בפרטים
+                            <ChevronLeft className="w-4 h-4" />
+                          </div>
                         </div>
                       </div>
                     </motion.div>
@@ -2195,7 +2198,11 @@ function App() {
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ delay: index * 0.08, duration: 0.5, ease: "easeOut" }}
                     whileHover={{ y: -8 }}
-                    className="group bg-white border border-stone-200 rounded-[2.5rem] overflow-hidden shadow-sm hover:shadow-3xl transition-all duration-500 flex flex-col h-full"
+                    className="group bg-white border border-stone-200 rounded-[2.5rem] overflow-hidden shadow-sm hover:shadow-3xl transition-all duration-500 flex flex-col h-full cursor-pointer"
+                    onClick={() => {
+                      setEditingRecipe(recipe);
+                      setIsRecipeModalOpen(true);
+                    }}
                   >
                     <div className="p-10 flex flex-col h-full">
                       <div className="flex justify-between items-start mb-8">
@@ -2211,7 +2218,8 @@ function App() {
                         </div>
                         <div className="flex gap-2 opacity-0 group-hover:opacity-100 transition-all duration-300 transform translate-x-2 group-hover:translate-x-0">
                           <button
-                            onClick={() => {
+                            onClick={(e) => {
+                              e.stopPropagation();
                               setEditingRecipe(recipe);
                               setIsRecipeModalOpen(true);
                             }}
@@ -2221,7 +2229,10 @@ function App() {
                             <Edit2 className="w-5 h-5" />
                           </button>
                           <button
-                            onClick={() => setRecipeToDelete(recipe)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setRecipeToDelete(recipe);
+                            }}
                             className="p-3 text-stone-400 hover:text-red-600 hover:bg-red-50 rounded-2xl transition-all shadow-sm bg-white border border-stone-100"
                             title="מחק מתכון"
                           >
