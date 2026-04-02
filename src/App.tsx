@@ -215,6 +215,7 @@ function App() {
   const [isAuthReady, setIsAuthReady] = useState(false);
   const [foods, setFoods] = useState<Food[]>([]);
   const [users, setUsers] = useState<any[]>([]);
+  const [loginError, setLoginError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [debouncedSearchTerm, setDebouncedSearchTerm] = useState('');
   const [translatedSearchTerm, setTranslatedSearchTerm] = useState('');
@@ -343,11 +344,13 @@ function App() {
   }, [isAdmin]);
 
   const handleLogin = async () => {
+    setLoginError(null);
     const provider = new GoogleAuthProvider();
     try {
       await signInWithPopup(auth, provider);
-    } catch (error) {
+    } catch (error: any) {
       console.error('Login error:', error);
+      setLoginError(error.code || error.message);
     }
   };
 
@@ -1738,6 +1741,20 @@ function App() {
           </div>
           <h1 className="text-3xl font-bold text-stone-900 mb-2">מאגר רכיבים</h1>
           <p className="text-stone-500 mb-8">נהל את מאגר הרכיבים שלך בדיוק ובקלות, בהתאם לתקן הישראלי.</p>
+          
+          {loginError && (
+            <div className="mb-6 p-4 bg-red-50 border border-red-100 rounded-2xl text-red-600 text-sm font-medium flex items-center gap-3">
+              <AlertTriangle className="w-5 h-5 shrink-0" />
+              <div className="text-right">
+                <p className="font-bold">שגיאת התחברות:</p>
+                <p className="opacity-80">{loginError}</p>
+                {loginError === 'auth/unauthorized-domain' && (
+                  <p className="mt-1 text-xs text-red-500">יש להוסיף את הדומיין של Vercel לרשימת הדומיינים המורשים ב-Firebase Console.</p>
+                )}
+              </div>
+            </div>
+          )}
+
           <button
             onClick={handleLogin}
             className="w-full flex items-center justify-center gap-3 bg-stone-900 text-white py-4 rounded-2xl font-semibold hover:bg-stone-800 transition-all active:scale-95 shadow-lg"
