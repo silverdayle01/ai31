@@ -24,6 +24,7 @@ import {
 } from 'firebase/firestore';
 import { 
   signInWithPopup, 
+  signInWithRedirect,
   GoogleAuthProvider, 
   onAuthStateChanged, 
   signOut,
@@ -343,11 +344,15 @@ function App() {
     return () => unsubscribe();
   }, [isAdmin]);
 
-  const handleLogin = async () => {
+  const handleLogin = async (useRedirect = false) => {
     setLoginError(null);
     const provider = new GoogleAuthProvider();
     try {
-      await signInWithPopup(auth, provider);
+      if (useRedirect) {
+        await signInWithRedirect(auth, provider);
+      } else {
+        await signInWithPopup(auth, provider);
+      }
     } catch (error: any) {
       console.error('Login error:', error);
       setLoginError(error.code || error.message);
@@ -1743,15 +1748,37 @@ function App() {
           <p className="text-stone-500 mb-8">נהל את מאגר הרכיבים שלך בדיוק ובקלות, בהתאם לתקן הישראלי.</p>
           
           {loginError && (
-            <div className="mb-6 p-4 bg-red-50 border border-red-100 rounded-2xl text-red-600 text-sm font-medium flex items-center gap-3">
-              <AlertTriangle className="w-5 h-5 shrink-0" />
-              <div className="text-right">
-                <p className="font-bold">שגיאת התחברות:</p>
-                <p className="opacity-80">{loginError}</p>
-                {loginError === 'auth/unauthorized-domain' && (
-                  <p className="mt-1 text-xs text-red-500">יש להוסיף את הדומיין של Vercel לרשימת הדומיינים המורשים ב-Firebase Console.</p>
-                )}
+            <div className="mb-6 p-4 bg-red-50 border border-red-100 rounded-2xl text-red-600 text-sm font-medium flex flex-col gap-3">
+              <div className="flex items-center gap-3">
+                <AlertTriangle className="w-5 h-5 shrink-0" />
+                <div className="text-right">
+                  <p className="font-bold">שגיאת התחברות:</p>
+                  <p className="opacity-80">{loginError}</p>
+                </div>
               </div>
+              
+              {loginError === 'auth/unauthorized-domain' && (
+                <div className="mt-2 p-3 bg-white/50 rounded-xl border border-red-200">
+                  <p className="text-xs text-red-700 mb-2 font-bold">הדומיין הנוכחי לא מורשה ב-Firebase.</p>
+                  <button 
+                    onClick={() => {
+                      const domain = window.location.hostname;
+                      navigator.clipboard.writeText(domain);
+                      alert('הדומיין ' + domain + ' הועתק! הדבק אותו ב-Firebase Console.');
+                    }}
+                    className="w-full py-2 bg-red-600 text-white rounded-lg text-xs hover:bg-red-700 transition-colors"
+                  >
+                    העתק דומיין להוספה ב-Firebase
+                  </button>
+                </div>
+              )}
+              
+              <button 
+                onClick={() => handleLogin(true)}
+                className="text-[10px] underline text-red-400 hover:text-red-600 self-start"
+              >
+                נסה התחברות בשיטת Redirect (אם הפופ-אפ נחסם)
+              </button>
             </div>
           )}
 
