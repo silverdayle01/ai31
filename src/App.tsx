@@ -20,17 +20,19 @@ import {
   getDoc,
   setDoc,
   getDocFromServer,
-  writeBatch
+  writeBatch,
+  enableNetwork,
+  disableNetwork
 } from 'firebase/firestore';
 import { 
   signInWithPopup, 
-  signInWithRedirect,
   GoogleAuthProvider, 
   onAuthStateChanged, 
   signOut,
   User
 } from 'firebase/auth';
 import { db, auth } from './firebase';
+import localConfig from '../firebase-applet-config.json';
 import { MANDATORY_NUTRIENTS, OPTIONAL_NUTRIENTS, ALL_NUTRIENTS, translateNutrientId } from './constants/nutrients';
 import { CATEGORIES } from './constants/categories';
 import { 
@@ -49,6 +51,7 @@ import {
   Languages,
   AlertCircle,
   CheckCircle2,
+  WifiOff,
   Upload,
   FileUp,
   FileText,
@@ -286,17 +289,31 @@ function App() {
   // --- Auth ---
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      console.log("Auth state changed:", user ? `User logged in: ${user.email}` : "No user logged in");
       setUser(user);
       setIsAuthReady(true);
       if (user) {
         const adminEmail = '061albert@gmail.com';
-        const isUserAdmin = user.email === adminEmail;
+        const isUserAdmin = user.email?.toLowerCase() === adminEmail.toLowerCase();
+        console.log(`User admin status: ${isUserAdmin} (Email: ${user.email})`);
         setIsAdmin(isUserAdmin);
 
         // Sync user profile
         try {
           const userDocRef = doc(db, 'users', user.uid);
-          const userDoc = await getDoc(userDocRef);
+          // Try to get from cache first to avoid "offline" errors if possible
+          let userDoc;
+          try {
+            userDoc = await getDoc(userDocRef);
+          } catch (getDocError: any) {
+            console.warn("getDoc failed, trying getDocFromServer...", getDocError);
+            if (window.navigator.onLine) {
+              userDoc = await getDocFromServer(userDocRef);
+            } else {
+              throw getDocError;
+            }
+          }
+
           if (!userDoc.exists()) {
             await setDoc(userDocRef, {
               uid: user.uid,
@@ -318,8 +335,11 @@ function App() {
             }
             await updateDoc(userDocRef, updates);
           }
-        } catch (error) {
+        } catch (error: any) {
           console.error('Error syncing user profile:', error);
+          if (error?.message?.includes('offline')) {
+            console.error('CRITICAL: Firestore is offline. Check Project ID and Database ID in firebase-applet-config.json');
+          }
         }
       } else {
         setIsAdmin(false);
@@ -344,18 +364,33 @@ function App() {
     return () => unsubscribe();
   }, [isAdmin]);
 
-  const handleLogin = async (useRedirect = false) => {
+  const handleLogin = async () => {
     setLoginError(null);
     const provider = new GoogleAuthProvider();
+    // Force account selection to help bypass some cache issues
+    provider.setCustomParameters({ prompt: 'select_account' });
+    
     try {
-      if (useRedirect) {
-        await signInWithRedirect(auth, provider);
-      } else {
-        await signInWithPopup(auth, provider);
-      }
+      await signInWithPopup(auth, provider);
     } catch (error: any) {
       console.error('Login error:', error);
-      setLoginError(error.code || error.message);
+      let HebrewErrorMessage = 'שגיאה בהתחברות. אנא נסה שוב.';
+      
+      if (error.code === 'auth/popup-closed-by-user') {
+        HebrewErrorMessage = 'חלון ההתחברות נסגר. אם לא סגרת אותו בעצמך, ייתכן שהאנטי-וירוס (Avast) חוסם אותו. נסה לפתוח את האפליקציה בלשונית חדשה.';
+      } else if (error.code === 'auth/cancelled-popup-request') {
+        HebrewErrorMessage = 'בקשת ההתחברות בוטלה. אנא המתן לסיום הפעולה הקודמת.';
+      } else if (error.code === 'auth/popup-blocked') {
+        HebrewErrorMessage = 'הדפדפן חסם את החלון הקופץ. אנא אפשר חלונות קופצים עבור אתר זה.';
+      } else if (error.code === 'auth/popup-closed-by-user') {
+        HebrewErrorMessage = 'חלון ההתחברות נסגר לפני סיום התהליך. אנא נסה שוב, וודא שאתה מאשר את ההתחברות בחלון שנפתח. מומלץ להשתמש ב-"Open in new tab" בפינה הימנית העליונה.';
+      } else if (error.code === 'auth/unauthorized-domain') {
+        HebrewErrorMessage = 'auth/unauthorized-domain'; // Keep this for the special UI block
+      } else {
+        HebrewErrorMessage = `שגיאה: ${error.code || error.message}`;
+      }
+      
+      setLoginError(HebrewErrorMessage);
     }
   };
 
@@ -383,19 +418,99 @@ function App() {
     }
   };
 
+  const [isOffline, setIsOffline] = useState(false);
+  const [isInIframe, setIsInIframe] = useState(false);
+  const [isRetryingConnection, setIsRetryingConnection] = useState(false);
+
   // --- Firestore Connection Test ---
-  useEffect(() => {
-    async function testConnection() {
-      try {
-        await getDocFromServer(doc(db, 'test', 'connection'));
-      } catch (error) {
-        if(error instanceof Error && error.message.includes('the client is offline')) {
-          console.error("Please check your Firebase configuration.");
-        }
+  const testConnection = async () => {
+    if (!db) {
+      console.error("Firestore DB instance is not initialized!");
+      setIsOffline(true);
+      return;
+    }
+
+    try {
+      console.log("Testing Firestore connection... Browser online:", window.navigator.onLine);
+      
+      // Try to fetch a non-existent doc to test connection
+      // We use getDocFromServer to force a network request
+      const testDocRef = doc(db, '_connection_test_', 'ping');
+      await getDocFromServer(testDocRef);
+      
+      console.log("Firestore connection test: SUCCESS (or document not found, which is fine)");
+      setIsOffline(false);
+    } catch (error: any) {
+      console.warn("Firestore connection test result:", error);
+      
+      // If it's a "permission-denied" or "not-found", it means we ARE connected to the server
+      if (error?.code === 'permission-denied' || error?.code === 'not-found') {
+        console.log("Firestore is online (received response from server):", error.code);
+        setIsOffline(false);
+        return;
+      }
+
+      const isOfflineError = 
+        error?.message?.includes('the client is offline') || 
+        error?.code === 'unavailable' || 
+        error?.message?.includes('Failed to get document') ||
+        error?.message?.includes('network') ||
+        !window.navigator.onLine;
+
+      if (isOfflineError) {
+        console.error("Firebase Connection Error: The client is offline or server unreachable.");
+        setIsOffline(true);
+      } else {
+        console.error("Unexpected Firestore error during connection test:", error);
+        // Don't mark as offline for unknown errors, just log it
       }
     }
-    testConnection();
-  }, []);
+  };
+
+  const handleReconnect = async () => {
+    setIsRetryingConnection(true);
+    console.log("Manual reconnect triggered...");
+    try {
+      // Force termination and restart of the SDK connection
+      await disableNetwork(db);
+      console.log("Network disabled.");
+      await new Promise(resolve => setTimeout(resolve, 500));
+      await enableNetwork(db);
+      console.log("Network enabled.");
+      
+      // Re-test connection
+      await testConnection();
+    } catch (e) {
+      console.error("Reconnect failed:", e);
+    } finally {
+      setIsRetryingConnection(false);
+    }
+  };
+
+  useEffect(() => {
+    setIsInIframe(window.self !== window.top);
+    
+    const handleBrowserOnline = () => {
+      console.log("Browser is back online, testing Firestore...");
+      testConnection();
+    };
+    const handleBrowserOffline = () => {
+      console.log("Browser is offline.");
+      setIsOffline(true);
+    };
+
+    window.addEventListener('online', handleBrowserOnline);
+    window.addEventListener('offline', handleBrowserOffline);
+
+    if (isAuthReady) {
+      testConnection();
+    }
+
+    return () => {
+      window.removeEventListener('online', handleBrowserOnline);
+      window.removeEventListener('offline', handleBrowserOffline);
+    };
+  }, [isAuthReady]);
 
   // --- Data Fetching ---
   useEffect(() => {
@@ -406,8 +521,10 @@ function App() {
 
     const q = query(collection(db, 'users'), orderBy('lastLogin', 'desc'));
     const unsubscribe = onSnapshot(q, (snapshot) => {
+      console.log(`Users snapshot received: ${snapshot.size} documents`);
       setUsers(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })));
     }, (error) => {
+      console.error("Error in users snapshot:", error);
       handleFirestoreError(error, OperationType.LIST, 'users');
     });
     return () => unsubscribe();
@@ -424,6 +541,7 @@ function App() {
     const q = query(collection(db, 'foods'), orderBy('name_en', 'asc'));
     
     const unsubscribe = onSnapshot(q, (snapshot) => {
+      console.log(`Foods snapshot received: ${snapshot.size} documents`);
       try {
         const foodsData = snapshot.docs.map((foodDoc) => {
           const data = foodDoc.data();
@@ -485,7 +603,9 @@ function App() {
         setIsLoading(false);
       }
     }, (error) => {
+      console.error("Error in foods snapshot:", error);
       handleFirestoreError(error, OperationType.LIST, 'foods');
+      setIsLoading(false);
     });
 
     return () => unsubscribe();
@@ -498,16 +618,26 @@ function App() {
       return;
     }
 
-    const q = query(collection(db, 'recipes'), where('userId', '==', user.uid), orderBy('updatedAt', 'desc'));
+    let q;
+    if (isAdmin) {
+      // Admins see all recipes
+      q = query(collection(db, 'recipes'), orderBy('updatedAt', 'desc'));
+    } else {
+      // Regular users see only their own
+      q = query(collection(db, 'recipes'), where('userId', '==', user.uid), orderBy('updatedAt', 'desc'));
+    }
+
     const unsubscribe = onSnapshot(q, (snapshot) => {
+      console.log(`Recipes snapshot received: ${snapshot.size} documents`);
       const recipeList = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Recipe));
       setRecipes(recipeList);
     }, (error) => {
+      console.error("Error in recipes snapshot:", error);
       handleFirestoreError(error, OperationType.LIST, 'recipes');
     });
 
     return () => unsubscribe();
-  }, [isAuthReady, user]);
+  }, [isAuthReady, user, isAdmin]);
 
   // --- Debounce Search ---
   useEffect(() => {
@@ -1157,14 +1287,16 @@ function App() {
     console.log('Starting clearAllData process...');
     setIsClearingData(true);
     setDeleteCount(null);
+    setUsdaErrorMsg(null);
     try {
       const repository = new FoodRepository();
       const count = await repository.clearAllData();
       setFoods([]);
+      setRecipes([]);
       setDeleteCount(count);
       setShowDeleteConfirm(false);
-      // Auto-hide count after 5 seconds
-      setTimeout(() => setDeleteCount(null), 5000);
+      // Auto-hide count after 8 seconds
+      setTimeout(() => setDeleteCount(null), 8000);
     } catch (error) {
       console.error('Failed to clear data:', error);
       const errorMsg = error instanceof Error ? error.message : String(error);
@@ -1747,6 +1879,45 @@ function App() {
           <h1 className="text-3xl font-bold text-stone-900 mb-2">מאגר רכיבים</h1>
           <p className="text-stone-500 mb-8">נהל את מאגר הרכיבים שלך בדיוק ובקלות, בהתאם לתקן הישראלי.</p>
           
+          {isOffline && (
+            <div className="mb-6 p-4 bg-amber-50 border border-amber-100 rounded-2xl text-amber-700 text-sm font-medium flex flex-col gap-3">
+              <div className="flex items-center gap-3">
+                <WifiOff className="w-5 h-5 shrink-0" />
+                <div className="text-right">
+                  <p className="font-bold">The Firestore is offline.</p>
+                  <p className="opacity-80 text-right">Please update the firebase configuration in firebase-applet-config.json with Project ID: {localConfig.projectId} and make sure all domains end with .com</p>
+                </div>
+              </div>
+              <div className="text-xs bg-white/50 p-3 rounded-xl text-right leading-relaxed space-y-2">
+                <p>
+                  זה קורה בדרך כלל בגלל חסימה של אנטי-וירוס (כמו <strong>Avast</strong>) או בגלל הגדרות רשת. 
+                </p>
+                <div className="p-2 bg-stone-100 rounded-lg font-mono text-[10px] flex justify-between items-center">
+                  <span>{localConfig.projectId}</span>
+                  <span className="text-stone-400">Project ID</span>
+                </div>
+                {isInIframe && (
+                  <div className="p-3 bg-amber-100/50 rounded-xl border border-amber-200 text-amber-800 font-bold">
+                    ⚠️ האפליקציה רצה בתוך iFrame, מה שחוסם לעיתים את החיבור ל-Firebase.
+                  </div>
+                )}
+                <p className="font-bold text-stone-900 border-t border-stone-200 pt-2">
+                  פתרון מומלץ: לחץ על כפתור ה-<strong>"Open in new tab"</strong> בפינה הימנית העליונה של ה-Preview.
+                </p>
+              </div>
+              <div className="flex flex-col gap-2">
+                <button 
+                  onClick={handleReconnect}
+                  disabled={isRetryingConnection}
+                  className="w-full py-3 bg-emerald-600 text-white rounded-xl text-sm font-bold hover:bg-emerald-700 transition-all flex items-center justify-center gap-2 disabled:opacity-50 shadow-lg shadow-emerald-200"
+                >
+                  {isRetryingConnection ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
+                  נסה להתחבר מחדש
+                </button>
+              </div>
+            </div>
+          )}
+
           {loginError && (
             <div className="mb-6 p-4 bg-red-50 border border-red-100 rounded-2xl text-red-600 text-sm font-medium flex flex-col gap-3">
               <div className="flex items-center gap-3">
@@ -1758,27 +1929,36 @@ function App() {
               </div>
               
               {loginError === 'auth/unauthorized-domain' && (
-                <div className="mt-2 p-3 bg-white/50 rounded-xl border border-red-200">
-                  <p className="text-xs text-red-700 mb-2 font-bold">הדומיין הנוכחי לא מורשה ב-Firebase.</p>
-                  <button 
-                    onClick={() => {
-                      const domain = window.location.hostname;
-                      navigator.clipboard.writeText(domain);
-                      alert('הדומיין ' + domain + ' הועתק! הדבק אותו ב-Firebase Console.');
-                    }}
-                    className="w-full py-2 bg-red-600 text-white rounded-lg text-xs hover:bg-red-700 transition-colors"
-                  >
-                    העתק דומיין להוספה ב-Firebase
-                  </button>
+                <div className="mt-2 p-4 bg-white rounded-2xl border-2 border-red-200 shadow-sm">
+                  <p className="text-sm text-red-800 mb-3 font-bold leading-tight">
+                    הדומיין של ה-Preview חייב להיות מאושר ב-Firebase Console.
+                  </p>
+                  <div className="space-y-3">
+                    <div className="p-2 bg-stone-50 rounded-lg border border-stone-200 font-mono text-[10px] break-all select-all">
+                      {window.location.hostname}
+                    </div>
+                    <button 
+                      onClick={() => {
+                        const domain = window.location.hostname;
+                        navigator.clipboard.writeText(domain);
+                        alert('הדומיין ' + domain + ' הועתק!\n\nעכשיו כנס ל-Firebase Console והוסף אותו ב-Authorized Domains.');
+                      }}
+                      className="w-full py-3 bg-red-600 text-white rounded-xl text-sm font-bold hover:bg-red-700 transition-all flex items-center justify-center gap-2 shadow-md active:scale-95"
+                    >
+                      <Database className="w-4 h-4" />
+                      העתק דומיין להוספה ב-Firebase
+                    </button>
+                    <a 
+                      href={`https://console.firebase.google.com/project/${localConfig.projectId}/authentication/settings`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="block text-center text-[10px] text-red-500 underline hover:text-red-700 font-bold"
+                    >
+                      פתח את הגדרות Firebase (Authorized Domains)
+                    </a>
+                  </div>
                 </div>
               )}
-              
-              <button 
-                onClick={() => handleLogin(true)}
-                className="text-[10px] underline text-red-400 hover:text-red-600 self-start"
-              >
-                נסה התחברות בשיטת Redirect (אם הפופ-אפ נחסם)
-              </button>
             </div>
           )}
 
@@ -1873,6 +2053,34 @@ function App() {
 
         {activeTab === 'foods' ? (
           <>
+            {/* Success Alert for Deletion */}
+            <AnimatePresence>
+              {deleteCount !== null && (
+                <motion.div
+                  initial={{ opacity: 0, y: -20 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -20 }}
+                  className="mb-8 p-6 bg-red-50 border-2 border-red-100 rounded-[2rem] flex items-center justify-between shadow-lg shadow-red-100/50"
+                >
+                  <div className="flex items-center gap-4">
+                    <div className="w-12 h-12 bg-red-100 rounded-2xl flex items-center justify-center text-red-600">
+                      <Trash2 className="w-6 h-6" />
+                    </div>
+                    <div>
+                      <h3 className="text-lg font-black text-red-900 leading-tight">הנתונים נמחקו בהצלחה</h3>
+                      <p className="text-sm text-red-600 font-bold">נמחקו {deleteCount} מסמכים מהמאגר (רכיבים ומתכונים).</p>
+                    </div>
+                  </div>
+                  <button 
+                    onClick={() => setDeleteCount(null)}
+                    className="p-2 hover:bg-red-100 rounded-xl transition-colors text-red-400"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
             {/* Foods Header & Stats */}
             <div className="flex flex-col lg:flex-row justify-between items-start lg:items-end gap-8 border-b border-stone-200 pb-12">
               <div className="space-y-4 max-w-2xl">
@@ -3209,6 +3417,22 @@ function App() {
           )}
         </AnimatePresence>
       </AnimatePresence>
+
+      {/* Debug Status Bar (Visible only to Admin) */}
+      {isAdmin && (
+        <div className="fixed bottom-4 right-4 bg-black/80 text-white p-3 rounded-lg text-xs font-mono z-[110] border border-white/20 shadow-xl" dir="ltr">
+          <div className="flex items-center gap-2 mb-1">
+            <div className={`w-2 h-2 rounded-full ${isOffline ? 'bg-red-500' : 'bg-green-500'}`} />
+            <span>Firestore: {isOffline ? 'OFFLINE' : 'ONLINE'}</span>
+          </div>
+          <div className="space-y-0.5 opacity-80">
+            <div>Users: {users.length}</div>
+            <div>Foods: {foods.length}</div>
+            <div>Recipes: {recipes.length}</div>
+            <div className="text-[10px] mt-1 text-gray-400">DB: {localConfig.firestoreDatabaseId || '(default)'}</div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

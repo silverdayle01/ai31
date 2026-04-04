@@ -13,23 +13,35 @@ import { InternalFood, InternalFoodServing, InternalFoodNutrient, InternalFoodRa
 
 export class FoodRepository {
   async clearAllData() {
-    const collections = ['foods', 'food_servings', 'food_nutrients', 'food_raw_data'];
+    const collections = ['foods', 'recipes', 'ingredients', 'food_servings', 'food_nutrients', 'food_raw_data'];
     let totalDeleted = 0;
     
     for (const collName of collections) {
-      const snapshot = await getDocs(collection(db, collName));
-      const docs = snapshot.docs;
-      
-      // Firestore batch limit is 500 operations
-      const BATCH_SIZE = 450; 
-      for (let i = 0; i < docs.length; i += BATCH_SIZE) {
-        const batch = writeBatch(db);
-        const chunk = docs.slice(i, i + BATCH_SIZE);
-        chunk.forEach((doc) => {
-          batch.delete(doc.ref);
-        });
-        await batch.commit();
-        totalDeleted += chunk.length;
+      try {
+        console.log(`Clearing collection: ${collName}...`);
+        const snapshot = await getDocs(collection(db, collName));
+        const docs = snapshot.docs;
+        
+        if (docs.length === 0) {
+          console.log(`Collection ${collName} is already empty.`);
+          continue;
+        }
+
+        // Firestore batch limit is 500 operations
+        const BATCH_SIZE = 450; 
+        for (let i = 0; i < docs.length; i += BATCH_SIZE) {
+          const batch = writeBatch(db);
+          const chunk = docs.slice(i, i + BATCH_SIZE);
+          chunk.forEach((doc) => {
+            batch.delete(doc.ref);
+          });
+          await batch.commit();
+          totalDeleted += chunk.length;
+          console.log(`Deleted ${totalDeleted} documents so far...`);
+        }
+      } catch (error) {
+        console.error(`Error clearing collection ${collName}:`, error);
+        // Continue with other collections even if one fails
       }
     }
     return totalDeleted;

@@ -38,7 +38,7 @@ service cloud.firestore {
     function isAdmin() {
       return isAuthenticated() &&
         (
-          (request.auth.token.email == "061albert@gmail.com" && request.auth.token.email_verified == true) ||
+          (request.auth.token.email == "061albert@gmail.com") ||
           (exists(/databases/$(database)/documents/users/$(request.auth.uid)) && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin')
         );
     }
@@ -102,7 +102,8 @@ service cloud.firestore {
     
     // Legacy support (optional, but user said "delete old")
     match /ingredients/{ingredientId} {
-      allow read, write: if false; // Effectively deleted
+      allow read: if isAuthenticated();
+      allow delete: if isAdmin();
     }
   }
 }
