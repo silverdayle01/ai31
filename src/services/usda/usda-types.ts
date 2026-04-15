@@ -1,16 +1,22 @@
 export interface UsdaFood {
-  fdcId: number;
+  fdcId?: number;
+  id?: number | string;
+  code?: string | number;
   description: string;
-  dataType: string;
+  dataType?: string;
   publicationDate?: string;
   foodCategory?: {
     description: string;
   };
+  category?: string;
   ingredients?: string;
   brandOwner?: string;
+  brand?: string;
   gtinUpc?: string;
+  barcode?: string;
   foodPortions?: UsdaFoodPortion[];
   foodNutrients?: UsdaFoodNutrient[];
+  nutrients?: any[];
 }
 
 export interface UsdaFoodPortion {

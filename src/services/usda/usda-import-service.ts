@@ -4,6 +4,7 @@ import {
   mapUsdaFoodPortions, 
   mapUsdaFoodNutrients 
 } from './usda-mapper';
+import { mapIsrFoodToInternalFood } from './isr-mapper';
 import { validateInternalFood } from './usda-validator';
 import { FoodRepository } from './food-repository';
 import { AliasAiService } from '../ai/alias-service';
@@ -23,19 +24,20 @@ export class UsdaImportService {
   private repository = new FoodRepository();
   private aliasAiService = new AliasAiService();
 
-  async importUsdaFood(usda: UsdaFood) {
-    const results = await this.importUsdaFoodsBatch([usda]);
+  async importUsdaFood(usda: UsdaFood, source: "USDA" | "ISR" = "USDA") {
+    const results = await this.importUsdaFoodsBatch([usda], undefined, 25, source);
     return results[0];
   }
 
   /**
-   * Imports a batch of USDA foods with internal chunking and progress reporting.
+   * Imports a batch of foods with internal chunking and progress reporting.
    * This is optimized for large datasets.
    */
   async importUsdaFoodsBatch(
     usdaFoods: UsdaFood[], 
     onProgress?: ProgressCallback,
-    chunkSize: number = 25 // Smaller chunks for AI stability and progress feedback
+    chunkSize: number = 25, // Smaller chunks for AI stability and progress feedback
+    source: "USDA" | "ISR" = "USDA"
   ) {
     if (usdaFoods.length === 0) return [];
 
@@ -58,8 +60,10 @@ export class UsdaImportService {
         for (let j = 0; j < chunk.length; j++) {
           const usda = chunk[j];
           const aiResult = aiResults[j] || { professional_name: "", professional_description: "", aliases: [] };
-          const foodId = `usda-${usda.fdcId}`;
-          const description = usda.description || '';
+          
+          const isrId = (usda as any).Code || (usda as any).code || usda.fdcId || (usda as any).fdc_id || usda.id;
+          const foodId = source === "ISR" ? `isr-${isrId}` : `usda-${usda.fdcId}`;
+          const description = usda.description || (usda as any).english_name || (usda as any).shmmitzrach || '';
           
           const aliasesSet = new Set<string>();
           let nameHe: string | null = null;
@@ -88,9 +92,14 @@ export class UsdaImportService {
 
           const mergedAliases = Array.from(aliasesSet);
           
-          const internalFood = mapUsdaFoodToInternalFood(usda, mergedAliases, nameHe, descriptionHe);
+          const internalFood = source === "ISR" 
+            ? mapIsrFoodToInternalFood(usda, mergedAliases, nameHe, descriptionHe)
+            : mapUsdaFoodToInternalFood(usda, mergedAliases, nameHe, descriptionHe);
+            
           const internalServings = mapUsdaFoodPortions(usda, foodId);
-          const internalNutrients = mapUsdaFoodNutrients(usda, foodId);
+          const internalNutrients = (source === "ISR" && internalFood.nutrients) 
+            ? internalFood.nutrients 
+            : mapUsdaFoodNutrients(usda, foodId);
           
           const internalRawData = {
             food_id: foodId,

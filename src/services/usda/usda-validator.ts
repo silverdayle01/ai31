@@ -12,8 +12,8 @@ export function validateInternalFood(data: {
   if (!data.food.source) { 
     console.error('Validation failed: food.source is missing', data.food); return false; 
   }
-  if (data.food.source_record_id === undefined || data.food.source_record_id === null) { 
-    console.error('Validation failed: food.source_record_id is missing', data.food); return false; 
+  if (data.food.sourceRecordId === undefined || data.food.sourceRecordId === null) { 
+    console.error('Validation failed: food.sourceRecordId is missing', data.food); return false; 
   }
   if (!data.food.name_en) { 
     console.error('Validation failed: food.name_en is missing', data.food); return false; 

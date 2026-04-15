@@ -4,6 +4,7 @@ import { USDA_NUTRIENT_MAP } from './nutrient-mapping';
 import { parseUsdaPublicationDate } from './date-utils';
 import { ALL_NUTRIENTS, translateNutrientId } from '../../constants/nutrients';
 import { generateHebrewAliases } from '../../utils/alias-generator';
+import { normalizeCategory } from '../../constants/categories';
 
 export function mapUsdaFoodToInternalFood(usda: any, aliases?: string[], nameHe?: string | null, descriptionHe?: string | null): InternalFood {
   const nutrientsSummary: Record<string, { value: number; unit_en: string; name_en: string; name_he?: string; unit_he?: string }> = {};
@@ -42,14 +43,14 @@ export function mapUsdaFoodToInternalFood(usda: any, aliases?: string[], nameHe?
   return {
     id: `usda-${fdcId}`,
     source: "USDA",
-    source_record_id: fdcId,
+    sourceRecordId: fdcId,
     data_type: usda.dataType || usda.data_type || 'Unknown',
     name_en: description,
     name_he: nameHe || null,
     description: description,
     description_he: descriptionHe || null,
     aliases: { he: aliases || generateHebrewAliases(description) },
-    category: usda.foodCategory?.description || usda.category || null,
+    category: normalizeCategory(usda.foodCategory?.description || usda.category),
     base_unit: "100g",
     ingredients_text: usda.ingredients || usda.ingredients_text || null,
     brand: usda.brandOwner || usda.brand || null,

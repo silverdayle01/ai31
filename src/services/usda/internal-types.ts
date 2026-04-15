@@ -1,7 +1,7 @@
 export interface InternalFood {
   id: string;
-  source: "USDA";
-  source_record_id: number;
+  source: "USDA" | "ISR" | "USER";
+  sourceRecordId: number | string;
   data_type: string;
   name_en: string;
   name_he: string | null;

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useRef, Component } from 'react';
+import React, { useState, useEffect, useRef, Component, useMemo } from 'react';
 import { 
   collection, 
   onSnapshot, 
@@ -34,7 +34,7 @@ import {
 import { db, auth } from './firebase';
 import localConfig from '../firebase-applet-config.json';
 import { MANDATORY_NUTRIENTS, OPTIONAL_NUTRIENTS, ALL_NUTRIENTS, translateNutrientId } from './constants/nutrients';
-import { CATEGORIES } from './constants/categories';
+import { CATEGORIES, getCategoryHebrew, normalizeCategory } from './constants/categories';
 import { 
   Plus, 
   Search, 
@@ -56,12 +56,15 @@ import {
   FileUp,
   FileText,
   ChevronDown,
+  ChevronUp,
   ChevronLeft,
   AlertTriangle,
   RefreshCw,
   BookOpen,
   Calculator,
-  Info
+  Info,
+  Scale,
+  User as UserIcon
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { GoogleGenAI, Type, ThinkingLevel } from "@google/genai";
@@ -69,8 +72,21 @@ import { UsdaImportService } from './services/usda/usda-import-service';
 import { FoodRepository } from './services/usda/food-repository';
 import { UsdaFood } from './services/usda/usda-types';
 import { smartSearch, SearchResult, translateDescription } from './utils/food-search';
-import { Food, FoodNutrient, FoodServing, Recipe, RecipeIngredient } from './types';
+import { 
+  Food, 
+  Recipe, 
+  FoodServing, 
+  FoodNutrient, 
+  CookingFactor, 
+  FoodAdditive,
+  FoodCategory,
+  AdditiveLimit,
+  SubIngredient
+} from './types';
 import { RecipeBuilder } from './components/RecipeBuilder';
+import { CookingFactorsManager } from './components/CookingFactorsManager';
+import { FoodAdditivesManager } from './components/FoodAdditivesManager';
+import { FoodCategoriesManager } from './components/FoodCategoriesManager';
 
 // --- Error Handling ---
 enum OperationType {
@@ -228,6 +244,21 @@ function App() {
   const [isTranslating, setIsTranslating] = useState(false);
   const translationCache = useRef<Record<string, string>>({});
   const [selectedCategory, setSelectedCategory] = useState('הכל');
+  const [sourceFilter, setSourceFilter] = useState<'all' | 'USDA' | 'ISR' | 'USER'>('all');
+
+  const availableCategories = React.useMemo(() => {
+    const cats = new Set(foods.map(f => f.category).filter(Boolean));
+    const uniqueHebrew = new Map<string, string>(); // Hebrew -> English (one of them)
+    cats.forEach(cat => {
+      const he = getCategoryHebrew(cat as string);
+      if (!uniqueHebrew.has(he)) {
+        uniqueHebrew.set(he, cat as string);
+      }
+    });
+    return Array.from(uniqueHebrew.entries())
+      .map(([he, en]) => ({ he, en }))
+      .sort((a, b) => a.he.localeCompare(b.he, 'he'));
+  }, [foods]);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isBulkImportOpen, setIsBulkImportOpen] = useState(false);
   const [bulkText, setBulkText] = useState('');
@@ -240,16 +271,57 @@ function App() {
   const [isEditMode, setIsEditMode] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [foodToDelete, setFoodToDelete] = useState<Food | null>(null);
-  const [activeTab, setActiveTab] = useState<'foods' | 'recipes' | 'users'>('foods');
+  const [activeTab, setActiveTab] = useState<'foods' | 'recipes' | 'users' | 'cooking_factors' | 'food_additives' | 'food_categories'>('foods');
   const [recipes, setRecipes] = useState<Recipe[]>([]);
+  const [cookingFactors, setCookingFactors] = useState<CookingFactor[]>([]);
+  const [foodAdditives, setFoodAdditives] = useState<FoodAdditive[]>([]);
+  const [foodCategories, setFoodCategories] = useState<FoodCategory[]>([]);
+  const [additiveLimits, setAdditiveLimits] = useState<AdditiveLimit[]>([]);
+  const [isSeeding, setIsSeeding] = useState(false);
   const [isRecipeModalOpen, setIsRecipeModalOpen] = useState(false);
   const [editingRecipe, setEditingRecipe] = useState<Recipe | null>(null);
   const [recipeToDelete, setRecipeToDelete] = useState<Recipe | null>(null);
 
   // USDA Import States
-  const [isUsdaImportOpen, setIsUsdaImportOpen] = useState(false);
+  const [isDebugMinimized, setIsDebugMinimized] = useState(false);
+  const [importSource, setImportSource] = useState<'USDA' | 'ISR' | null>(null);
   const [isUsdaImportMinimized, setIsUsdaImportMinimized] = useState(false);
   const [usdaFile, setUsdaFile] = useState<File | null>(null);
+  const [subIngredientSearch, setSubIngredientSearch] = useState('');
+
+  const addSubIngredient = (food: Food | { id: string, nameHe: string }) => {
+    const newSub: SubIngredient = {
+      foodId: food.id,
+      nameHe: food.nameHe,
+      weightPer100g: 0,
+      percentage: 0
+    };
+    setFormData(prev => ({
+      ...prev,
+      subIngredients: [...prev.subIngredients, newSub]
+    }));
+    setSubIngredientSearch('');
+  };
+
+  const removeSubIngredient = (index: number) => {
+    setFormData(prev => ({
+      ...prev,
+      subIngredients: prev.subIngredients.filter((_, i) => i !== index)
+    }));
+  };
+
+  const updateSubIngredient = (index: number, field: 'weightPer100g' | 'percentage', value: number) => {
+    const newSubs = [...formData.subIngredients];
+    if (field === 'weightPer100g') {
+      newSubs[index].weightPer100g = value;
+      newSubs[index].percentage = value;
+    } else {
+      newSubs[index].percentage = value;
+      newSubs[index].weightPer100g = value;
+    }
+    setFormData(prev => ({ ...prev, subIngredients: newSubs }));
+  };
+
   const [isProcessingUsda, setIsProcessingUsda] = useState(false);
   const [isFixingUsda, setIsFixingUsda] = useState(false);
   const [usdaProgress, setUsdaProgress] = useState({ current: 0, total: 0 });
@@ -275,7 +347,7 @@ function App() {
     nameHe: '',
     description: '',
     descriptionHe: '',
-    category: 'ירקות',
+    category: 'Vegetables',
     baseUnit: '100g',
     ingredientsText: '',
     brand: '',
@@ -283,8 +355,27 @@ function App() {
     aliases: { he: [] } as { he: string[] },
     publicationDate: new Date().toISOString().split('T')[0],
     nutrients: MANDATORY_NUTRIENTS.reduce((acc, n) => ({ ...acc, [n.id]: 0 }), {} as Record<string, number>),
-    servings: [] as FoodServing[]
+    servings: [] as FoodServing[],
+    subIngredients: [] as SubIngredient[],
+    calculateNutrientsFromSubIngredients: false
   });
+
+  const calculatedSubNutrients = useMemo(() => {
+    if (!formData.calculateNutrientsFromSubIngredients || formData.subIngredients.length === 0) return null;
+    
+    const calculated: Record<string, number> = {};
+    ALL_NUTRIENTS.forEach(n => calculated[n.id] = 0);
+    
+    formData.subIngredients.forEach(sub => {
+      const subFood = foods.find(f => f.id === sub.foodId);
+      if (subFood && subFood.nutrients) {
+        subFood.nutrients.forEach(n => {
+          calculated[n.code] = (calculated[n.code] || 0) + (n.value * sub.weightPer100g / 100);
+        });
+      }
+    });
+    return calculated;
+  }, [formData.calculateNutrientsFromSubIngredients, formData.subIngredients, foods]);
 
   // --- Auth ---
   useEffect(() => {
@@ -423,7 +514,7 @@ function App() {
   const [isRetryingConnection, setIsRetryingConnection] = useState(false);
 
   // --- Firestore Connection Test ---
-  const testConnection = async () => {
+  const testConnection = async (retryCount = 0) => {
     if (!db) {
       console.error("Firestore DB instance is not initialized!");
       setIsOffline(true);
@@ -431,7 +522,7 @@ function App() {
     }
 
     try {
-      console.log("Testing Firestore connection... Browser online:", window.navigator.onLine);
+      console.log(`Testing Firestore connection (attempt ${retryCount + 1})... Browser online:`, window.navigator.onLine);
       
       // Try to fetch a non-existent doc to test connection
       // We use getDocFromServer to force a network request
@@ -458,6 +549,11 @@ function App() {
         !window.navigator.onLine;
 
       if (isOfflineError) {
+        if (retryCount < 2) {
+          console.log(`Connection test failed, retrying in 2s... (${retryCount + 1}/3)`);
+          await new Promise(resolve => setTimeout(resolve, 2000));
+          return testConnection(retryCount + 1);
+        }
         console.error("Firebase Connection Error: The client is offline or server unreachable.");
         setIsOffline(true);
       } else {
@@ -563,6 +659,8 @@ function App() {
             publicationDate: data.publication_date,
             aliases: data.aliases && data.aliases.he ? data.aliases : (Array.isArray(data.aliases) ? { he: data.aliases } : { he: [] }),
             lastSyncedAt: data.last_synced_at,
+            subIngredients: data.sub_ingredients || [],
+            calculateNutrientsFromSubIngredients: data.calculate_nutrients_from_sub_ingredients || false,
             nutrients: data.nutrients ? data.nutrients.map((n: any) => {
               const translation = translateNutrientId(n.code);
               return {
@@ -639,6 +737,219 @@ function App() {
     return () => unsubscribe();
   }, [isAuthReady, user, isAdmin]);
 
+  // --- Seeding Cooking Factors ---
+  useEffect(() => {
+    const seedCookingFactors = async () => {
+      if (!isAdmin || isSeeding) return;
+      
+      const factorsRef = collection(db, 'cooking_factors');
+      const snapshot = await getDocs(factorsRef);
+      
+      if (snapshot.empty) {
+        console.log("Seeding cooking factors...");
+        setIsSeeding(true);
+        const defaultFactors = [
+          { process_name_he: 'אפייה', process_name_en: 'Baking', yield_factor: 0.9, category: 'General' },
+          { process_name_he: 'צלייה', process_name_en: 'Roasting', yield_factor: 0.75, category: 'General' },
+          { process_name_he: 'צמצום ריבה', process_name_en: 'Jam Reduction', yield_factor: 0.6, category: 'General' },
+          { process_name_he: 'קליה/טוסט', process_name_en: 'Roasting/Toast', yield_factor: 0.85, category: 'General' }
+        ];
+
+        try {
+          for (const factor of defaultFactors) {
+            await addDoc(factorsRef, {
+              ...factor,
+              created_at: serverTimestamp()
+            });
+          }
+          console.log("Seeding completed successfully.");
+        } catch (error) {
+          console.error("Error seeding cooking factors:", error);
+        } finally {
+          setIsSeeding(false);
+        }
+      }
+    };
+
+    if (isAdmin && isAuthReady) {
+      seedCookingFactors();
+    }
+  }, [isAdmin, isAuthReady]);
+
+  // --- Seeding Food Additives ---
+  useEffect(() => {
+    const seedFoodAdditives = async () => {
+      if (!isAdmin || isSeeding) return;
+      
+      const additivesRef = collection(db, 'food_additives');
+      const snapshot = await getDocs(additivesRef);
+      
+      if (snapshot.empty) {
+        console.log("Seeding food additives...");
+        setIsSeeding(true);
+        const defaultAdditives = [
+          { e_number: 'E202', name_he: 'פוטסיום סורבט', name_en: 'Potassium Sorbate', category_he: 'משמר', notes_he: 'נפוץ בריבות, רטבים ומאפים', is_allergen: false },
+          { e_number: 'E211', name_he: 'סודיום בנזואט', name_en: 'Sodium Benzoate', category_he: 'משמר', notes_he: 'מוגבל בכמות לפי קטגוריית מוצר', is_allergen: false },
+          { e_number: 'E300', name_he: 'חומצה אסקורבית', name_en: 'Ascorbic Acid', category_he: 'נוגד חמצון', notes_he: 'ויטמין C', is_allergen: false },
+          { e_number: 'E330', name_he: 'חומצת לימון', name_en: 'Citric Acid', category_he: 'מווסת חומציות', notes_he: 'שימוש נרחב מאוד', is_allergen: false },
+          { e_number: 'E415', name_he: 'קסנתן גאם', name_en: 'Xanthan Gum', category_he: 'מייצב ומסמיך', notes_he: 'GMP - מאושר ברוב המזונות', is_allergen: false },
+          { e_number: 'E440', name_he: 'פקטין', name_en: 'Pectin', category_he: 'מייצב ומקריש', notes_he: 'חיוני לייצור ריבות', is_allergen: false },
+          { e_number: 'E412', name_he: 'גואר גאם', name_en: 'Guar Gum', category_he: 'מסמיך', notes_he: 'מקור צמחי', is_allergen: false },
+          { e_number: 'E407', name_he: 'קראגינן', name_en: 'Carrageenan', category_he: 'מייצב', notes_he: 'נפוץ במוצרי חלב ורטבים', is_allergen: false },
+          { e_number: 'E422', name_he: 'גליצרול', name_en: 'Glycerol', category_he: 'חומר הלחה', notes_he: 'שומר על רכות במאפים', is_allergen: false },
+          { e_number: 'E500', name_he: 'סודיום קרבונט', name_en: 'Sodium Carbonates', category_he: 'מתפיח', notes_he: 'אבקת אפייה / סודה לשתייה', is_allergen: false },
+          { e_number: 'E150d', name_he: 'קרמל סולפיט אמוניה', name_en: 'Caramel IV', category_he: 'צבע מאכל', notes_he: 'מכיל סולפיטים - חשד לאלרגן בריכוז גבוה', is_allergen: true },
+          { e_number: 'E160a', name_he: 'בטא-קרוטן', name_en: 'Beta-carotene', category_he: 'צבע מאכל', notes_he: 'צבע צהוב-כתום טבעי', is_allergen: false },
+          { e_number: 'E162', name_he: 'אדום סלק', name_en: 'Beetroot Red', category_he: 'צבע מאכל', notes_he: 'צבע אדום טבעי', is_allergen: false },
+          { e_number: 'E220', name_he: 'גופרית דו-חמצנית', name_en: 'Sulphur Dioxide', category_he: 'משמר', notes_he: 'אלרגן חובה לסימון (סולפיטים)', is_allergen: true },
+          { e_number: 'E621', name_he: 'מונוסודיום גלוטמט', name_en: 'Monosodium Glutamate', category_he: 'מחזק טעם', notes_he: 'נפוץ בתבלינים וחטיפים', is_allergen: false },
+          { e_number: 'E950', name_he: 'אצסולפאם K', name_en: 'Acesulfame K', category_he: 'ממתיק', notes_he: 'ממתיק מלאכותי', is_allergen: false },
+          { e_number: 'E955', name_he: 'סוכרלוז', name_en: 'Sucralose', category_he: 'ממתיק', notes_he: 'יציב בחום', is_allergen: false },
+          { e_number: 'E322', name_he: 'לציטין', name_en: 'Lecithin', category_he: 'מתחלב', notes_he: 'בדרך כלל מסויה - אלרגן חובה לסימון', is_allergen: true },
+          { e_number: 'E450', name_he: 'דיפוספטים', name_en: 'Diphosphates', category_he: 'מתפיח ומייצב', notes_he: 'נפוץ בבשרים ומאפים', is_allergen: false },
+          { e_number: 'E471', name_he: 'מונו ודי-גליצרידים', name_en: 'Mono- and diglycerides', category_he: 'מתחלב', notes_he: 'משפר מרקם בלחם וגלידות', is_allergen: false }
+        ];
+
+        try {
+          for (const additive of defaultAdditives) {
+            await addDoc(additivesRef, {
+              ...additive,
+              created_at: serverTimestamp()
+            });
+          }
+          console.log("Food additives seeding completed successfully.");
+        } catch (error) {
+          console.error("Error seeding food additives:", error);
+        } finally {
+          setIsSeeding(false);
+        }
+      }
+    };
+
+    if (isAdmin && isAuthReady) {
+      seedFoodAdditives();
+    }
+  }, [isAdmin, isAuthReady]);
+
+  // --- Seeding Food Categories ---
+  useEffect(() => {
+    const seedFoodCategories = async () => {
+      if (!isAdmin || isSeeding) return;
+      
+      const categoriesRef = collection(db, 'food_categories');
+      const snapshot = await getDocs(categoriesRef);
+      
+      if (snapshot.empty) {
+        console.log("Seeding food categories...");
+        setIsSeeding(true);
+        const defaultCategories = [
+          { id: '1', category_name_he: 'משקאות קלים', description: 'משקאות לא אלכוהוליים בטעמים' },
+          { id: '2', category_name_he: 'מוצרי מאפה', description: 'לחמים, עוגות ומאפים' },
+          { id: '3', category_name_he: 'ממתקים', description: 'סוכריות, שוקולד ומוצרי קקאו' },
+          { id: '4', category_name_he: 'שימורי פירות וירקות', description: 'פירות וירקות מעובדים וארוזים' },
+          { id: '5', category_name_he: 'מוצרי בשר', description: 'בשר טחון, מעובד או מוכן לאכילה' },
+          { id: '6', category_name_he: 'שמנים ושומנים', description: 'מרגרינה, שמנים ותחליפי שמן' },
+          { id: '7', category_name_he: 'מוצרי חלב', description: 'גבינות, שמנת וקינוחי חלב' },
+          { id: '8', category_name_he: 'רטבים ותבלינים', description: 'מיונז, קטשופ ותערובות תיבול' },
+          { id: '9', category_name_he: 'גלידות וקינוחים', description: 'גלידות, קרחונים וקינוחים קפואים' },
+          { id: '10', category_name_he: 'חטיפים', description: 'חטיפים על בסיס דגנים או תפוחי אדמה' }
+        ];
+
+        try {
+          for (const cat of defaultCategories) {
+            const { id, ...data } = cat;
+            await setDoc(doc(db, 'food_categories', id), data);
+          }
+          console.log("Food categories seeding completed successfully.");
+        } catch (error) {
+          console.error("Error seeding food categories:", error);
+        } finally {
+          setIsSeeding(false);
+        }
+      }
+    };
+
+    if (isAdmin && isAuthReady) {
+      seedFoodCategories();
+    }
+  }, [isAdmin, isAuthReady]);
+
+  // --- Cooking Factors Fetching ---
+  useEffect(() => {
+    if (!isAuthReady || !user) {
+      setCookingFactors([]);
+      return;
+    }
+
+    const q = query(collection(db, 'cooking_factors'), orderBy('process_name_he', 'asc'));
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      const factorsList = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as CookingFactor));
+      setCookingFactors(factorsList);
+    }, (error) => {
+      console.error("Error in cooking factors snapshot:", error);
+      handleFirestoreError(error, OperationType.LIST, 'cooking_factors');
+    });
+
+    return () => unsubscribe();
+  }, [isAuthReady, user]);
+
+  // --- Food Additives Fetching ---
+  useEffect(() => {
+    if (!isAuthReady || !user) {
+      setFoodAdditives([]);
+      return;
+    }
+
+    const q = query(collection(db, 'food_additives'), orderBy('e_number', 'asc'));
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      const additivesList = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as FoodAdditive));
+      setFoodAdditives(additivesList);
+    }, (error) => {
+      console.error("Error in food additives snapshot:", error);
+      handleFirestoreError(error, OperationType.LIST, 'food_additives');
+    });
+
+    return () => unsubscribe();
+  }, [isAuthReady, user]);
+
+  // --- Food Categories Fetching ---
+  useEffect(() => {
+    if (!isAuthReady || !user) {
+      setFoodCategories([]);
+      return;
+    }
+
+    const q = query(collection(db, 'food_categories'), orderBy('category_name_he', 'asc'));
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      const categoriesList = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as FoodCategory));
+      setFoodCategories(categoriesList);
+    }, (error) => {
+      console.error("Error in food categories snapshot:", error);
+      handleFirestoreError(error, OperationType.LIST, 'food_categories');
+    });
+
+    return () => unsubscribe();
+  }, [isAuthReady, user]);
+
+  // --- Additive Limits Fetching ---
+  useEffect(() => {
+    if (!isAuthReady || !user) {
+      setAdditiveLimits([]);
+      return;
+    }
+
+    const q = query(collection(db, 'additive_limits'));
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      const limitsList = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as AdditiveLimit));
+      setAdditiveLimits(limitsList);
+    }, (error) => {
+      console.error("Error in additive limits snapshot:", error);
+      handleFirestoreError(error, OperationType.LIST, 'additive_limits');
+    });
+
+    return () => unsubscribe();
+  }, [isAuthReady, user]);
+
   // --- Debounce Search ---
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -655,10 +966,27 @@ function App() {
     const foodId = formData.id || `user-${Date.now()}`;
     const foodRef = doc(db, 'foods', foodId);
 
+    // Calculate nutrients from sub-ingredients if requested
+    let finalNutrients = { ...formData.nutrients };
+    if (formData.calculateNutrientsFromSubIngredients && formData.subIngredients.length > 0) {
+      const calculated: Record<string, number> = {};
+      MANDATORY_NUTRIENTS.forEach(n => calculated[n.id] = 0);
+      
+      formData.subIngredients.forEach(sub => {
+        const subFood = foods.find(f => f.id === sub.foodId);
+        if (subFood && subFood.nutrients) {
+          subFood.nutrients.forEach(n => {
+            calculated[n.code] = (calculated[n.code] || 0) + (n.value * sub.weightPer100g / 100);
+          });
+        }
+      });
+      finalNutrients = calculated;
+    }
+
     try {
       await runTransaction(db, async (transaction) => {
         // 2. Prepare nutrients
-        const nutrients: any[] = Object.entries(formData.nutrients).map(([code, value]) => {
+        const nutrients: any[] = Object.entries(finalNutrients).map(([code, value]) => {
           const nutrientInfo = ALL_NUTRIENTS.find(n => n.id === code);
           return {
             food_id: foodId,
@@ -703,7 +1031,7 @@ function App() {
           name_he: formData.nameHe || null,
           description: formData.description || '',
           description_he: formData.descriptionHe || null,
-          category: formData.category || 'אחר',
+          category: normalizeCategory(formData.category),
           base_unit: formData.baseUnit || '100g',
           ingredients_text: formData.ingredientsText || null,
           brand: formData.brand || null,
@@ -711,6 +1039,8 @@ function App() {
           aliases: formData.aliases || { he: [] },
           publication_date: formData.publicationDate || new Date().toISOString().split('T')[0],
           last_synced_at: serverTimestamp(),
+          sub_ingredients: formData.subIngredients || [],
+          calculate_nutrients_from_sub_ingredients: formData.calculateNutrientsFromSubIngredients || false,
           nutrients,
           nutrients_summary: nutrientsSummary,
           servings
@@ -781,13 +1111,15 @@ function App() {
         nameHe: food.nameHe || '',
         description: food.description || '',
         descriptionHe: food.descriptionHe || '',
-        category: food.category || 'ירקות',
+        category: normalizeCategory(food.category),
         baseUnit: food.baseUnit,
         ingredientsText: food.ingredientsText || '',
         brand: food.brand || '',
         barcode: food.barcode || '',
         publicationDate: food.publicationDate || new Date().toISOString().split('T')[0],
         aliases: (food.aliases && food.aliases.he) ? food.aliases : { he: [] },
+        subIngredients: food.subIngredients || [],
+        calculateNutrientsFromSubIngredients: food.calculateNutrientsFromSubIngredients || false,
         nutrients: food.nutrients ? food.nutrients.reduce((acc, n) => ({ ...acc, [n.code]: n.value }), {} as Record<string, number>) : MANDATORY_NUTRIENTS.reduce((acc, n) => ({ ...acc, [n.id]: 0 }), {} as Record<string, number>),
         servings: food.servings || []
       });
@@ -803,12 +1135,14 @@ function App() {
         nameHe: '',
         description: '',
         descriptionHe: '',
-        category: 'ירקות',
+        category: 'Vegetables',
         baseUnit: '100g',
         ingredientsText: '',
         brand: '',
         barcode: '',
         publicationDate: new Date().toISOString().split('T')[0],
+        subIngredients: [] as SubIngredient[],
+        calculateNutrientsFromSubIngredients: false,
         nutrients: MANDATORY_NUTRIENTS.reduce((acc, n) => ({ ...acc, [n.id]: 0 }), {} as Record<string, number>),
         servings: [] as FoodServing[]
       });
@@ -978,7 +1312,7 @@ function App() {
 
               return {
                 name: usda.description || usda.name || 'רכיב ללא שם',
-                category: usda.foodCategory?.description || usda.category || 'אחר',
+                category: normalizeCategory(usda.foodCategory?.description || usda.category),
                 unit: '100 גרם',
                 nutrients
               };
@@ -996,7 +1330,7 @@ function App() {
                 if (item.name && item.nutrients) return item;
                 return {
                   name: item.name || item.description || 'רכיב ללא שם',
-                  category: item.category || 'אחר',
+                  category: normalizeCategory(item.category),
                   unit: item.unit || '100 גרם',
                   nutrients: item.nutrients || {}
                 };
@@ -1104,7 +1438,7 @@ function App() {
                     Example: ["גבינה אמריקאית", "גבינה מותכת", "גבינה מועשרת", "פרוסות גבינה"]
                   - description: Any additional Hebrew details or context.
                   - ingredients: A Hebrew list of ingredients (if available).
-                  - category: One of [ירקות, פירות, בשר, מוצרי חלב, דגנים, תבלינים, שמנים, אחר]. Choose the best fit.
+                  - category: One of [Vegetables, Fruits, Meat, Fish, Dairy, Grains, Spices, Oils, Legumes, Nuts, Sweets, Beverages, Snacks, Other]. Choose the best fit.
                   - unit: The unit of measurement in Hebrew (e.g., "100 גרם", "יחידה", "כף"). Default to "100 גרם".
                   - nutrients: A map of nutrient IDs to numeric values (numbers only). 
                     IDs: [energy_kcal, protein_g, carbs_g, sugars_g, fat_g, saturated_fat_g, sodium_mg, fiber_g, cholesterol_mg, trans_fat_g, calcium_mg, iron_mg, magnesium_mg, potassium_mg, zinc_mg, phosphorus_mg]
@@ -1237,7 +1571,7 @@ function App() {
             name_he: item.nameHe || item.name || '',
             description: item.description || '',
             description_he: item.descriptionHe || item.description || '',
-            category: item.category || item.foodCategory?.description || 'אחר',
+            category: normalizeCategory(item.category || item.foodCategory?.description),
             base_unit: item.baseUnit || item.unit || '100g',
             ingredients_text: item.ingredientsText || item.ingredients || '',
             ingredients_text_he: item.ingredientsTextHe || item.ingredients || '',
@@ -1278,21 +1612,29 @@ function App() {
   };
 
   useEffect(() => {
-    if (!isUsdaImportOpen) {
+    if (!importSource) {
       setShowDeleteConfirm(false);
     }
-  }, [isUsdaImportOpen]);
+  }, [importSource]);
 
-  const handleClearAllData = async () => {
-    console.log('Starting clearAllData process...');
+  const handleClearAllData = async (source?: 'USDA' | 'ISR' | 'USER') => {
+    console.log(`Starting clear process for ${source || 'ALL'}...`);
     setIsClearingData(true);
     setDeleteCount(null);
     setUsdaErrorMsg(null);
     try {
       const repository = new FoodRepository();
-      const count = await repository.clearAllData();
-      setFoods([]);
-      setRecipes([]);
+      let count = 0;
+      
+      if (source) {
+        count = await repository.clearBySource(source);
+        setFoods(prev => prev.filter(f => f.source !== source));
+      } else {
+        count = await repository.clearAllData();
+        setFoods([]);
+        setRecipes([]);
+      }
+      
       setDeleteCount(count);
       setShowDeleteConfirm(false);
       // Auto-hide count after 8 seconds
@@ -1312,12 +1654,27 @@ function App() {
 
   const handleUsdaFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file && file.name.endsWith('.json')) {
-      setUsdaFile(file);
-      setUsdaErrorMsg(null);
-    } else if (file) {
-      setUsdaErrorMsg('אנא בחר קובץ JSON תקין של USDA');
-      setUsdaFile(null);
+    if (!file) return;
+
+    const isCSV = file.name.toLowerCase().endsWith('.csv');
+    const isJSON = file.name.toLowerCase().endsWith('.json');
+
+    if (importSource === 'ISR') {
+      if (isCSV) {
+        setUsdaFile(file);
+        setUsdaErrorMsg(null);
+      } else {
+        setUsdaErrorMsg('אנא בחר קובץ CSV תקין של המאגר הישראלי');
+        setUsdaFile(null);
+      }
+    } else {
+      if (isJSON) {
+        setUsdaFile(file);
+        setUsdaErrorMsg(null);
+      } else {
+        setUsdaErrorMsg('אנא בחר קובץ JSON תקין של USDA');
+        setUsdaFile(null);
+      }
     }
   };
 
@@ -1342,8 +1699,52 @@ function App() {
     }
   };
 
+  const parseCSV = (text: string) => {
+    const lines = text.split(/\r?\n/);
+    if (lines.length === 0) return [];
+    
+    // Remove BOM if present
+    const headerLine = lines[0].replace(/^\uFEFF/, '');
+    const header = headerLine.split(',').map(h => h.trim());
+    const results = [];
+    
+    for (let i = 1; i < lines.length; i++) {
+      const line = lines[i].trim();
+      if (!line) continue;
+      
+      const values = [];
+      let current = '';
+      let inQuotes = false;
+      
+      for (let j = 0; j < line.length; j++) {
+        const char = line[j];
+        if (char === '"') {
+          if (inQuotes && line[j+1] === '"') {
+            current += '"';
+            j++; // Skip next quote
+          } else {
+            inQuotes = !inQuotes;
+          }
+        } else if (char === ',' && !inQuotes) {
+          values.push(current.trim());
+          current = '';
+        } else {
+          current += char;
+        }
+      }
+      values.push(current.trim());
+      
+      const obj: any = {};
+      header.forEach((h, index) => {
+        if (h) obj[h] = values[index];
+      });
+      results.push(obj);
+    }
+    return results;
+  };
+
   const startUsdaImport = async () => {
-    if (!usdaFile) return;
+    if (!usdaFile || !importSource) return;
 
     setIsProcessingUsda(true);
     setUsdaProgress({ current: 0, total: 0 });
@@ -1357,10 +1758,18 @@ function App() {
       try {
         const text = e.target?.result as string;
         let data: any;
-        try {
-          data = JSON.parse(text);
-        } catch (parseErr) {
-          throw new Error('שגיאה בפענוח קובץ ה-JSON. וודא שהפורמט תקין.');
+        if (importSource === 'ISR') {
+          try {
+            data = parseCSV(text);
+          } catch (csvErr) {
+            throw new Error('שגיאה בפענוח קובץ ה-CSV. וודא שהפורמט תקין.');
+          }
+        } else {
+          try {
+            data = JSON.parse(text);
+          } catch (parseErr) {
+            throw new Error('שגיאה בפענוח קובץ ה-JSON. וודא שהפורמט תקין.');
+          }
         }
         
         let foods: any[] = [];
@@ -1373,7 +1782,7 @@ function App() {
           
           if (foundKey) {
             foods = data[foundKey];
-          } else if (data.fdcId || data.fdc_id || data.id) {
+          } else if (data.fdcId || data.fdc_id || data.id || data.code) {
             // Single food object
             foods = [data];
           } else {
@@ -1387,13 +1796,13 @@ function App() {
               if (entries.length > 0 && typeof entries[0][1] === 'object' && entries[0][1] !== null) {
                 foods = entries.map(([key, val]) => {
                   const food = { ...(val as any) };
-                  if (!food.fdcId && !food.fdc_id && !food.id && !food.ID && !food.FdcId) {
+                  if (!food.fdcId && !food.fdc_id && !food.id && !food.ID && !food.FdcId && !food.code) {
                     food.fdcId = key;
                   }
                   return food;
                 });
               } else {
-                throw new Error('לא נמצאו נתוני רכיבים תקינים בקובץ. וודא שהקובץ הוא בפורמט USDA תקין.');
+                throw new Error('לא נמצאו נתוני רכיבים תקינים בקובץ.');
               }
             }
           }
@@ -1406,26 +1815,26 @@ function App() {
         // Pre-process foods to ensure they have IDs and descriptions
         const validFoods = foods.filter(f => f && typeof f === 'object').map(f => {
           let foodData = f;
-          if (!foodData.fdcId && !foodData.fdc_id && foodData.food && typeof foodData.food === 'object') {
+          if (!foodData.fdcId && !foodData.fdc_id && !foodData.code && foodData.food && typeof foodData.food === 'object') {
             foodData = foodData.food;
           }
           
           // ID detection
-          if (foodData.fdcId === undefined || foodData.fdcId === null) {
-            const idKeys = ['fdcId', 'fdc_id', 'FdcId', 'FDCID', 'id', 'ID', 'ndb_number', 'ndbNumber'];
+          if (foodData.fdcId === undefined && foodData.fdc_id === undefined && foodData.code === undefined) {
+            const idKeys = ['fdcId', 'fdc_id', 'FdcId', 'FDCID', 'id', 'ID', 'ndb_number', 'ndbNumber', 'code', 'Code'];
             const foundIdKey = idKeys.find(key => foodData[key] !== undefined && foodData[key] !== null);
             if (foundIdKey) foodData.fdcId = foodData[foundIdKey];
           }
           
           // Description detection
           if (!foodData.description) {
-            const nameKeys = ['description', 'name', 'name_en', 'food_name', 'foodName'];
+            const nameKeys = ['description', 'name', 'name_en', 'food_name', 'foodName', 'english_name', 'shmmitzrach'];
             const foundNameKey = nameKeys.find(key => foodData[key] !== undefined && foodData[key] !== null);
-            if (foundNameKey) foodData.description = String(foodData[foundNameKey]);
+            if (foundNameKey) foodData.description = String(foundNameKey === 'shmmitzrach' ? foodData[foundNameKey] : foodData[foundNameKey]);
           }
           
           return foodData;
-        }).filter(f => f.fdcId !== undefined && f.fdcId !== null && f.description);
+        }).filter(f => (f.fdcId !== undefined || f.fdc_id !== undefined || f.code !== undefined || f.Code !== undefined) && f.description);
 
         const skippedCount = foods.length - validFoods.length;
         if (skippedCount > 0) {
@@ -1446,7 +1855,7 @@ function App() {
             if (progress.lastError) {
               setUsdaLog(prev => [...prev, { error: progress.lastError! }]);
             }
-          }, 20); // Batch size of 20 for better progress feedback
+          }, 20, importSource); // Batch size of 20 for better progress feedback
         } catch (importErr: any) {
           const errorMsg = importErr instanceof Error ? importErr.message : String(importErr);
           if (errorMsg.includes('Quota exceeded')) {
@@ -1724,7 +2133,7 @@ function App() {
           }
           return {
             name: item.name.trim(),
-            category: (item.category || 'אחר').trim(),
+            category: normalizeCategory(item.category),
             unit: (item.unit || '100 גרם').trim(),
             nutrients: sanitizedNutrients
           };
@@ -1780,7 +2189,7 @@ function App() {
               name_en: item.nameEn || item.name || 'Unknown',
               name_he: item.nameHe || '',
               description: item.description || '',
-              category: item.category || 'אחר',
+              category: normalizeCategory(item.category),
               base_unit: item.baseUnit || item.unit || '100g',
               ingredients_text: item.ingredientsText || '',
               brand: item.brand || '',
@@ -1829,14 +2238,15 @@ function App() {
   const searchResult = React.useMemo<SearchResult>(() => {
     const activeSearchTerm = debouncedSearchTerm.trim();
     
-    // Pre-filter by category and optimistic deletion for performance
-    const categoryFilteredFoods = foods.filter(f => 
-      (selectedCategory === 'הכל' || f.category === selectedCategory) &&
-      !deletedFoodIds.has(f.id)
-    );
+    // Pre-filter by category, source and optimistic deletion for performance
+    const categoryAndSourceFilteredFoods = foods.filter(f => {
+      const categoryMatch = selectedCategory === 'הכל' || getCategoryHebrew(f.category) === getCategoryHebrew(selectedCategory);
+      const sourceMatch = sourceFilter === 'all' || f.source === sourceFilter;
+      return categoryMatch && sourceMatch && !deletedFoodIds.has(f.id);
+    });
 
     if (!activeSearchTerm) {
-      const initialMatches = categoryFilteredFoods
+      const initialMatches = categoryAndSourceFilteredFoods
         .map(f => ({ 
           food: f, 
           interpreted_meaning: f.nameEn || f.description || '', 
@@ -1850,8 +2260,8 @@ function App() {
       };
     }
     
-    return smartSearch(activeSearchTerm, categoryFilteredFoods, translatedSearchTerm);
-  }, [foods, debouncedSearchTerm, translatedSearchTerm, selectedCategory]);
+    return smartSearch(activeSearchTerm, categoryAndSourceFilteredFoods, translatedSearchTerm);
+  }, [foods, debouncedSearchTerm, translatedSearchTerm, selectedCategory, sourceFilter]);
 
   const filteredFoods = React.useMemo(() => {
     return searchResult.matches.map(m => m.food);
@@ -2024,6 +2434,9 @@ function App() {
             {[
               { id: 'foods', label: 'מאגר רכיבים', icon: Database },
               { id: 'recipes', label: 'מתכונים שלי', icon: BookOpen },
+              { id: 'cooking_factors', label: 'מקדמי בישול', icon: Scale },
+              { id: 'food_additives', label: 'תוספי מזון', icon: Info },
+              { id: 'food_categories', label: 'קטגוריות מזון', icon: Filter },
               ...(isAdmin ? [{ id: 'users', label: 'משתמשים', icon: ChefHat }] : [])
             ].map((tab) => (
               <button
@@ -2090,7 +2503,8 @@ function App() {
                 </div>
                 <h2 className="text-5xl font-black text-stone-900 tracking-tight leading-none">ניהול רכיבי מזון</h2>
                 <p className="text-xl text-stone-500 font-medium leading-relaxed">
-                  חפש, ערוך ונהל את מאגר הרכיבים שלך. תוכל לייבא נתונים מ-USDA או להוסיף רכיבים מותאמים אישית.
+                  חפש, ערוך ונהל את מאגר הרכיבים שלך. תוכל לייבא נתונים מ-USDA או להוסיף רכיבים מותאמים אישית.<br />
+                  כולל מאגר ישראלי
                 </p>
               </div>
               
@@ -2155,9 +2569,24 @@ function App() {
                     className="w-full pr-10 pl-10 py-4 bg-white border-2 border-stone-100 rounded-[1.25rem] appearance-none focus:border-emerald-500/20 focus:ring-4 focus:ring-emerald-500/5 outline-none transition-all shadow-sm cursor-pointer font-bold text-stone-700"
                   >
                     <option value="הכל">כל הקטגוריות</option>
-                    {CATEGORIES.map(cat => (
-                      <option key={cat} value={cat}>{cat}</option>
+                    {availableCategories.map(cat => (
+                      <option key={cat.en} value={cat.en}>{cat.he}</option>
                     ))}
+                  </select>
+                  <ChevronDown className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-stone-400 pointer-events-none" />
+                </div>
+
+                <div className="relative min-w-[180px]">
+                  <Database className="absolute right-4 top-1/2 -translate-y-1/2 w-4 h-4 text-stone-400" />
+                  <select
+                    value={sourceFilter}
+                    onChange={(e) => setSourceFilter(e.target.value as any)}
+                    className="w-full pr-10 pl-10 py-4 bg-white border-2 border-stone-100 rounded-[1.25rem] appearance-none focus:border-emerald-500/20 focus:ring-4 focus:ring-emerald-500/5 outline-none transition-all shadow-sm cursor-pointer font-bold text-stone-700"
+                  >
+                    <option value="all">כל המקורות</option>
+                    <option value="USDA">מאגר USDA</option>
+                    <option value="ISR">מאגר ישראלי</option>
+                    <option value="USER">רכיבים שלי</option>
                   </select>
                   <ChevronDown className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-stone-400 pointer-events-none" />
                 </div>
@@ -2166,22 +2595,56 @@ function App() {
                   {isAdmin && (
                     <>
                       {showDeleteConfirm ? (
-                        <div className="flex items-center gap-2 bg-red-50 p-1.5 rounded-2xl border border-red-100">
-                          <button
-                            onClick={handleClearAllData}
-                            disabled={isClearingData}
-                            className="bg-red-600 text-white px-4 py-2.5 rounded-xl text-xs font-black hover:bg-red-700 transition-all disabled:opacity-50 flex items-center gap-2 shadow-lg shadow-red-200"
-                          >
-                            {isClearingData ? <Loader2 className="w-3 h-3 animate-spin" /> : <Trash2 className="w-3 h-3" />}
-                            אשר מחיקה
-                          </button>
-                          <button
-                            onClick={() => setShowDeleteConfirm(false)}
-                            disabled={isClearingData}
-                            className="text-stone-500 px-3 py-2 text-xs font-bold hover:text-stone-900"
-                          >
-                            ביטול
-                          </button>
+                        <div className="flex flex-col gap-2 bg-red-50 p-4 rounded-3xl border border-red-100 shadow-xl min-w-[300px]">
+                          <div className="flex items-center justify-between mb-2">
+                            <h4 className="text-sm font-black text-red-900">בחר מה למחוק:</h4>
+                            <button 
+                              onClick={() => setShowDeleteConfirm(false)}
+                              className="p-1 hover:bg-red-100 rounded-lg transition-colors text-red-400"
+                            >
+                              <X className="w-4 h-4" />
+                            </button>
+                          </div>
+                          
+                          <div className="grid grid-cols-1 gap-2">
+                            <button
+                              onClick={() => handleClearAllData()}
+                              disabled={isClearingData}
+                              className="w-full bg-red-600 text-white px-4 py-3 rounded-xl text-xs font-black hover:bg-red-700 transition-all disabled:opacity-50 flex items-center justify-center gap-2 shadow-lg shadow-red-200"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              מחק הכל (כולל מתכונים)
+                            </button>
+                            
+                            <div className="h-px bg-red-200 my-1" />
+                            
+                            <button
+                              onClick={() => handleClearAllData('USDA')}
+                              disabled={isClearingData}
+                              className="w-full bg-white text-red-600 border border-red-200 px-4 py-3 rounded-xl text-xs font-black hover:bg-red-50 transition-all disabled:opacity-50 flex items-center justify-center gap-2"
+                            >
+                              <Database className="w-3 h-3" />
+                              מחק מאגר USDA בלבד
+                            </button>
+                            
+                            <button
+                              onClick={() => handleClearAllData('ISR')}
+                              disabled={isClearingData}
+                              className="w-full bg-white text-red-600 border border-red-200 px-4 py-3 rounded-xl text-xs font-black hover:bg-red-50 transition-all disabled:opacity-50 flex items-center justify-center gap-2"
+                            >
+                              <Database className="w-3 h-3" />
+                              מחק מאגר ישראלי בלבד
+                            </button>
+                            
+                            <button
+                              onClick={() => handleClearAllData('USER')}
+                              disabled={isClearingData}
+                              className="w-full bg-white text-red-600 border border-red-200 px-4 py-3 rounded-xl text-xs font-black hover:bg-red-50 transition-all disabled:opacity-50 flex items-center justify-center gap-2"
+                            >
+                              <UserIcon className="w-3 h-3" />
+                              מחק רכיבים שלי בלבד
+                            </button>
+                          </div>
                         </div>
                       ) : (
                         <button
@@ -2196,11 +2659,19 @@ function App() {
                       )}
                       
                       <button
-                        onClick={() => setIsUsdaImportOpen(true)}
+                        onClick={() => setImportSource('USDA')}
                         className="flex items-center gap-2 bg-blue-600 text-white px-6 py-4 rounded-[1.25rem] font-bold hover:bg-blue-700 transition-all active:scale-95 shadow-xl shadow-blue-100"
                       >
                         <Database className="w-5 h-5" />
                         <span className="hidden sm:inline">ייבוא USDA</span>
+                      </button>
+
+                      <button
+                        onClick={() => setImportSource('ISR')}
+                        className="flex items-center gap-2 bg-emerald-600 text-white px-6 py-4 rounded-[1.25rem] font-bold hover:bg-emerald-700 transition-all active:scale-95 shadow-xl shadow-emerald-100"
+                      >
+                        <Database className="w-5 h-5" />
+                        <span className="hidden sm:inline">ייבוא ישראלי</span>
                       </button>
                     </>
                   )}
@@ -2261,11 +2732,11 @@ function App() {
                         <div className="flex justify-between items-start mb-6">
                           <div className="flex flex-wrap gap-1.5">
                             <span className="px-3 py-1 bg-stone-100 text-stone-500 text-[9px] font-black rounded-full uppercase tracking-widest border border-stone-200/50">
-                              {food.category}
+                              {getCategoryHebrew(food.category)}
                             </span>
                             {food.sourceRecordId && (
-                              <span className="px-3 py-1 bg-blue-50 text-blue-600 text-[9px] font-black rounded-full border border-blue-100 uppercase tracking-widest">
-                                USDA: {food.sourceRecordId}
+                              <span className={`px-3 py-1 ${food.source === 'ISR' ? 'bg-emerald-50 text-emerald-600 border-emerald-100' : 'bg-blue-50 text-blue-600 border-blue-100'} text-[9px] font-black rounded-full border uppercase tracking-widest`}>
+                                {food.source === 'ISR' ? 'ISR ID' : 'USDA ID'}: {food.sourceRecordId}
                               </span>
                             )}
                           </div>
@@ -2338,6 +2809,10 @@ function App() {
                               <div className="w-1.5 h-1.5 bg-amber-400 rounded-full" />
                               שומן: {(food.nutrientsSummary?.fat_g || 0).toFixed(1)}ג׳
                             </span>
+                            <span className="flex items-center gap-1.5">
+                              <div className="w-1.5 h-1.5 bg-cyan-400 rounded-full" />
+                              מים: {(food.nutrientsSummary?.water_g || 0).toFixed(1)}ג׳
+                            </span>
                           </div>
                           <div className="flex items-center gap-2 text-emerald-600 font-black group-hover:translate-x-[-4px] transition-transform">
                             צפה בפרטים
@@ -2358,7 +2833,7 @@ function App() {
                 <h3 className="text-xl font-bold text-stone-900 mb-2">לא נמצאו רכיבים</h3>
                 <p className="text-stone-500 max-w-xs mx-auto mb-6">
                   {selectedCategory !== 'הכל' 
-                    ? `לא נמצאו רכיבים תחת הקטגוריה "${selectedCategory}". נסה לשנות את הסינון או לחפש מונח אחר.`
+                    ? `לא נמצאו רכיבים תחת הקטגוריה "${getCategoryHebrew(selectedCategory)}". נסה לשנות את הסינון או לחפש מונח אחר.`
                     : 'לא נמצאו רכיבים התואמים לחיפוש שלך. נסה להשתמש במונחים כלליים יותר או להוסיף רכיב חדש.'}
                 </p>
                 <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
@@ -2466,6 +2941,14 @@ function App() {
                             <span className="bg-stone-100 px-3 py-1 rounded-full text-stone-600">{recipe.totalWeight} גרם</span>
                             <span className="w-1 h-1 bg-stone-300 rounded-full" />
                             <span>{recipe.ingredients.length} רכיבים</span>
+                            {recipe.cooking_factor_id && (
+                              <>
+                                <span className="w-1 h-1 bg-stone-300 rounded-full" />
+                                <span className="text-emerald-600 font-bold">
+                                  {cookingFactors.find(f => f.id === recipe.cooking_factor_id)?.process_name_he || 'תהליך לא ידוע'}
+                                </span>
+                              </>
+                            )}
                           </div>
                         </div>
                         <div className="flex gap-2 opacity-0 group-hover:opacity-100 transition-all duration-300 transform translate-x-2 group-hover:translate-x-0">
@@ -2559,6 +3042,10 @@ function App() {
                               <span className="text-[9px] opacity-60">שומן</span>
                               <span className="text-stone-600">{(recipe.nutrientsSummary['fat_g'] || 0).toFixed(1)}ג׳</span>
                             </div>
+                            <div className="flex flex-col">
+                              <span className="text-[9px] opacity-60">מים</span>
+                              <span className="text-stone-600">{(recipe.nutrientsSummary['water_g'] || 0).toFixed(1)}ג׳</span>
+                            </div>
                           </div>
                           <div className="flex items-center gap-2 text-emerald-600 font-black text-xs group-hover:translate-x-[-4px] transition-transform">
                             צפה בפרטים
@@ -2572,6 +3059,17 @@ function App() {
               </div>
             )}
           </div>
+        ) : activeTab === 'cooking_factors' ? (
+          <CookingFactorsManager isOpen={true} onClose={() => setActiveTab('foods')} />
+        ) : activeTab === 'food_additives' ? (
+          <FoodAdditivesManager 
+            additives={foodAdditives} 
+            limits={additiveLimits}
+            categories={foodCategories}
+            isAdmin={isAdmin} 
+          />
+        ) : activeTab === 'food_categories' ? (
+          <FoodCategoriesManager isOpen={true} onClose={() => setActiveTab('foods')} />
         ) : (
           <div className="space-y-12">
             {/* Users Header */}
@@ -2642,6 +3140,7 @@ function App() {
             </div>
           </div>
         )}
+
       </main>
 
       {/* Floating Action Button */}
@@ -2665,7 +3164,7 @@ function App() {
             exit={{ y: 100, opacity: 0 }}
             onClick={() => {
               setIsUsdaImportMinimized(false);
-              setIsUsdaImportOpen(true);
+              setImportSource('USDA'); // Default to USDA if minimized was USDA
             }}
             className="fixed bottom-6 right-6 left-6 sm:left-auto sm:w-96 bg-blue-900 text-white p-4 rounded-2xl shadow-2xl z-50 cursor-pointer hover:bg-blue-800 transition-all border border-blue-700/50 backdrop-blur-md"
             dir="rtl"
@@ -2692,7 +3191,7 @@ function App() {
       </AnimatePresence>
 
       <AnimatePresence>
-        {isUsdaImportOpen && (
+        {importSource && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stone-900/40 backdrop-blur-sm" dir="rtl">
               <motion.div
                 initial={{ opacity: 0, scale: 0.95, y: 20 }}
@@ -2700,28 +3199,30 @@ function App() {
                 exit={{ opacity: 0, scale: 0.95, y: 20 }}
                 className="relative w-full max-w-2xl max-h-[90vh] bg-white rounded-3xl shadow-2xl overflow-hidden flex flex-col"
               >
-                <div className="p-6 border-b border-stone-100 flex items-center justify-between shrink-0 bg-blue-900 text-white">
+                <div className={`p-6 border-b border-stone-100 flex items-center justify-between shrink-0 ${importSource === 'ISR' ? 'bg-emerald-900' : 'bg-blue-900'} text-white`}>
                   <div className="flex items-center gap-3">
-                    <Database className="w-6 h-6 text-blue-400" />
-                    <h2 className="text-xl font-bold">ייבוא נתוני USDA</h2>
+                    <Database className={`w-6 h-6 ${importSource === 'ISR' ? 'text-emerald-400' : 'text-blue-400'}`} />
+                    <h2 className="text-xl font-bold">
+                      {importSource === 'ISR' ? 'ייבוא מאגר ישראלי' : 'ייבוא נתוני USDA'}
+                    </h2>
                   </div>
                   <div className="flex items-center gap-2">
                     {isProcessingUsda && (
                       <button 
                         onClick={() => {
-                          setIsUsdaImportOpen(false);
+                          setImportSource(null);
                           setIsUsdaImportMinimized(true);
                         }} 
-                        className="p-2 hover:bg-blue-800 rounded-full transition-colors"
+                        className={`p-2 ${importSource === 'ISR' ? 'hover:bg-emerald-800' : 'hover:bg-blue-800'} rounded-full transition-colors`}
                         title="מזער"
                       >
                         <ChevronDown className="w-5 h-5" />
                       </button>
                     )}
                     <button onClick={() => {
-                      setIsUsdaImportOpen(false);
+                      setImportSource(null);
                       setIsUsdaImportMinimized(false);
-                    }} className="p-2 hover:bg-blue-800 rounded-full transition-colors">
+                    }} className={`p-2 ${importSource === 'ISR' ? 'hover:bg-emerald-800' : 'hover:bg-blue-800'} rounded-full transition-colors`}>
                       <X className="w-5 h-5" />
                     </button>
                   </div>
@@ -2730,34 +3231,38 @@ function App() {
                 <div className="p-6 space-y-6 overflow-y-auto flex-1">
                   <div className="space-y-4">
                     <p className="text-sm text-stone-600">
-                      בחר קובץ JSON של USDA FoodData Central כדי לייבא רכיבים, ערכים תזונתיים ומנות.
+                      {importSource === 'ISR' 
+                        ? 'בחר קובץ CSV של המאגר הישראלי כדי לייבא רכיבים וערכים תזונתיים.'
+                        : 'בחר קובץ JSON של USDA FoodData Central כדי לייבא רכיבים, ערכים תזונתיים ומנות.'}
                     </p>
                     
                     <div 
                       onClick={() => usdaFileInputRef.current?.click()}
                       className={`border-2 border-dashed rounded-3xl p-10 text-center cursor-pointer transition-all ${
-                        usdaFile ? 'border-blue-500 bg-blue-50' : 'border-stone-200 hover:border-blue-400 hover:bg-stone-50'
+                        usdaFile 
+                          ? (importSource === 'ISR' ? 'border-emerald-500 bg-emerald-50' : 'border-blue-500 bg-blue-50') 
+                          : (importSource === 'ISR' ? 'border-stone-200 hover:border-emerald-400 hover:bg-stone-50' : 'border-stone-200 hover:border-blue-400 hover:bg-stone-50')
                       }`}
                     >
                       <input
                         type="file"
                         ref={usdaFileInputRef}
                         onChange={handleUsdaFileChange}
-                        accept=".json"
+                        accept={importSource === 'ISR' ? ".csv" : ".json"}
                         className="hidden"
                       />
                       <div className="flex flex-col items-center gap-3">
-                        <div className={`w-16 h-16 rounded-2xl flex items-center justify-center ${usdaFile ? 'bg-blue-500 text-white' : 'bg-stone-100 text-stone-400'}`}>
+                        <div className={`w-16 h-16 rounded-2xl flex items-center justify-center ${usdaFile ? (importSource === 'ISR' ? 'bg-emerald-500 text-white' : 'bg-blue-500 text-white') : 'bg-stone-100 text-stone-400'}`}>
                           <FileUp className="w-8 h-8" />
                         </div>
                         {usdaFile ? (
                           <div>
-                            <p className="font-bold text-blue-900">{usdaFile.name}</p>
-                            <p className="text-xs text-blue-600">{(usdaFile.size / 1024 / 1024).toFixed(2)} MB</p>
+                            <p className={`font-bold ${importSource === 'ISR' ? 'text-emerald-900' : 'text-blue-900'}`}>{usdaFile.name}</p>
+                            <p className={`text-xs ${importSource === 'ISR' ? 'text-emerald-600' : 'text-blue-600'}`}>{(usdaFile.size / 1024 / 1024).toFixed(2)} MB</p>
                           </div>
                         ) : (
                           <div>
-                            <p className="font-bold text-stone-900">לחץ לבחירת קובץ JSON</p>
+                            <p className="font-bold text-stone-900">לחץ לבחירת קובץ {importSource === 'ISR' ? 'CSV' : 'JSON'}</p>
                             <p className="text-xs text-stone-500">או גרור את הקובץ לכאן</p>
                           </div>
                         )}
@@ -2766,7 +3271,7 @@ function App() {
                   </div>
 
                 {(isProcessingUsda || isFixingUsda) && (
-                  <div className="p-6 bg-blue-50 text-blue-700 rounded-3xl border border-blue-100 space-y-4">
+                  <div className={`p-6 ${importSource === 'ISR' ? 'bg-emerald-50 text-emerald-700 border-emerald-100' : 'bg-blue-50 text-blue-700 border-blue-100'} rounded-3xl border space-y-4`}>
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-3">
                         <Loader2 className="w-5 h-5 animate-spin" />
@@ -2774,9 +3279,9 @@ function App() {
                       </div>
                       <span className="font-mono text-sm">{usdaProgress.current} / {usdaProgress.total}</span>
                     </div>
-                    <div className="w-full bg-blue-200 rounded-full h-3 overflow-hidden">
+                    <div className={`w-full ${importSource === 'ISR' ? 'bg-emerald-200' : 'bg-blue-200'} rounded-full h-3 overflow-hidden`}>
                       <motion.div 
-                        className="bg-blue-600 h-full"
+                        className={`${importSource === 'ISR' ? 'bg-emerald-600' : 'bg-blue-600'} h-full`}
                         initial={{ width: 0 }}
                         animate={{ width: `${(usdaProgress.current / usdaProgress.total) * 100}%` }}
                       />
@@ -2790,7 +3295,7 @@ function App() {
                     {!isFixingUsda && usdaLog.length > 0 && (
                       <button
                         onClick={downloadUsdaLog}
-                        className="mt-2 text-xs text-blue-600 hover:underline flex items-center gap-1"
+                        className={`mt-2 text-xs ${importSource === 'ISR' ? 'text-emerald-600' : 'text-blue-600'} hover:underline flex items-center gap-1`}
                       >
                         <FileText className="w-3 h-3" />
                         הורד קובץ לוג שגיאות
@@ -2832,7 +3337,7 @@ function App() {
                 <div className="flex gap-3">
                   <button
                     onClick={() => {
-                      setIsUsdaImportOpen(false);
+                      setImportSource(null);
                       setUsdaFile(null);
                       setUsdaSuccess(0);
                       setUsdaErrors(0);
@@ -2845,7 +3350,7 @@ function App() {
                   <button
                     onClick={startUsdaImport}
                     disabled={!usdaFile || isProcessingUsda || isFixingUsda}
-                    className="px-8 py-3 bg-blue-600 text-white font-bold rounded-2xl hover:bg-blue-700 transition-all disabled:opacity-50 disabled:cursor-not-allowed shadow-lg shadow-blue-200"
+                    className={`px-8 py-3 ${importSource === 'ISR' ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-blue-600 hover:bg-blue-700'} text-white font-bold rounded-2xl transition-all disabled:opacity-50 disabled:cursor-not-allowed shadow-lg ${importSource === 'ISR' ? 'shadow-emerald-200' : 'shadow-blue-200'}`}
                   >
                     {isProcessingUsda ? 'מייבא...' : 'התחל ייבוא'}
                   </button>
@@ -2976,11 +3481,18 @@ function App() {
         onClose={() => setIsRecipeModalOpen(false)}
         onSave={handleSaveRecipe}
         foods={foods}
+        additives={foodAdditives}
+        foodCategories={foodCategories}
+        additiveLimits={additiveLimits}
         initialRecipe={editingRecipe}
         userId={user?.uid || ''}
+        cookingFactors={cookingFactors}
         onAddNewIngredient={() => {
           setIsRecipeModalOpen(false);
           openModal();
+        }}
+        onViewFood={(food) => {
+          openModal(food); // Open in view mode (default when food is provided)
         }}
       />
 
@@ -3021,7 +3533,7 @@ function App() {
       {/* Modal */}
       <AnimatePresence>
         {isModalOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4" dir="rtl">
+          <div className="fixed inset-0 z-[60] flex items-center justify-center p-4" dir="rtl">
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
@@ -3124,7 +3636,7 @@ function App() {
                               className="w-full px-5 py-4 bg-stone-50 border-2 border-transparent rounded-[1.25rem] focus:bg-white focus:border-emerald-500/20 focus:ring-4 focus:ring-emerald-500/5 outline-none transition-all font-bold text-stone-800 appearance-none cursor-pointer"
                             >
                               {CATEGORIES.map(cat => (
-                                <option key={cat} value={cat}>{cat}</option>
+                                <option key={cat.id} value={cat.id}>{cat.he}</option>
                               ))}
                             </select>
                             <ChevronDown className="absolute left-5 top-1/2 -translate-y-1/2 w-5 h-5 text-stone-400 pointer-events-none" />
@@ -3144,6 +3656,101 @@ function App() {
                       </div>
                     </div>
 
+                    {/* Sub-ingredients Section */}
+                    <div className="space-y-6">
+                      <div className="flex items-center justify-between mb-4">
+                        <div className="flex items-center gap-2">
+                          <div className="w-1.5 h-6 bg-orange-500 rounded-full" />
+                          <h3 className="text-lg font-black text-stone-900">רכיבים (תתי רכיבים)</h3>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-bold text-stone-500">חשב ערכים מתתי רכיבים</span>
+                          <button
+                            type="button"
+                            onClick={() => setFormData({ ...formData, calculateNutrientsFromSubIngredients: !formData.calculateNutrientsFromSubIngredients })}
+                            className={`w-12 h-6 rounded-full transition-all relative ${formData.calculateNutrientsFromSubIngredients ? 'bg-emerald-500' : 'bg-stone-200'}`}
+                          >
+                            <div className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-all ${formData.calculateNutrientsFromSubIngredients ? 'left-1' : 'left-7'}`} />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="relative">
+                        <Search className="absolute right-4 top-1/2 -translate-y-1/2 w-5 h-5 text-stone-400" />
+                        <input
+                          type="text"
+                          value={subIngredientSearch}
+                          onChange={e => setSubIngredientSearch(e.target.value)}
+                          className="w-full pr-12 pl-4 py-4 bg-stone-50 border-2 border-transparent rounded-[1.25rem] focus:bg-white focus:border-orange-500/20 focus:ring-4 focus:ring-orange-500/5 outline-none transition-all font-bold text-stone-800 placeholder:text-stone-300"
+                          placeholder="חפש רכיב להוספה כתת-רכיב..."
+                        />
+                        
+                        {subIngredientSearch && (
+                          <div className="absolute top-full left-0 right-0 mt-2 bg-white border border-stone-200 rounded-2xl shadow-xl z-50 max-h-60 overflow-y-auto">
+                            {foods.filter(f => (f.nameHe || '').includes(subIngredientSearch) || (f.nameEn || '').includes(subIngredientSearch)).slice(0, 5).map(f => (
+                              <button
+                                key={f.id}
+                                type="button"
+                                onClick={() => addSubIngredient(f)}
+                                className="w-full px-4 py-3 text-right hover:bg-orange-50 transition-colors border-b border-stone-100 last:border-0"
+                              >
+                                <p className="font-bold text-stone-900">{f.nameHe}</p>
+                                <p className="text-[10px] text-stone-400">{f.category}</p>
+                              </button>
+                            ))}
+                            <button
+                              type="button"
+                              onClick={() => addSubIngredient({ id: `custom-${Date.now()}`, nameHe: subIngredientSearch })}
+                              className="w-full px-4 py-3 text-right hover:bg-blue-50 transition-colors text-blue-600 font-bold flex items-center gap-2"
+                            >
+                              <Plus className="w-4 h-4" />
+                              הוסף "{subIngredientSearch}" כרכיב מותאם אישית
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="space-y-3">
+                        {formData.subIngredients.map((sub, idx) => (
+                          <div key={idx} className="flex items-center gap-4 p-4 bg-stone-50 rounded-2xl border border-stone-100">
+                            <div className="flex-1">
+                              <p className="font-bold text-stone-900">{sub.nameHe}</p>
+                              <p className="text-[10px] text-stone-400">תת-רכיב</p>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <div className="flex flex-col items-center">
+                                <label className="text-[10px] font-bold text-stone-400 mb-1">גרם ל-100ג</label>
+                                <input
+                                  type="number"
+                                  step="any"
+                                  value={sub.weightPer100g}
+                                  onChange={e => updateSubIngredient(idx, 'weightPer100g', parseFloat(e.target.value) || 0)}
+                                  className="w-20 px-2 py-1 bg-white border border-stone-200 rounded-lg text-center font-bold outline-none focus:ring-2 focus:ring-orange-500"
+                                />
+                              </div>
+                              <div className="flex flex-col items-center">
+                                <label className="text-[10px] font-bold text-stone-400 mb-1">אחוז (%)</label>
+                                <input
+                                  type="number"
+                                  step="any"
+                                  value={sub.percentage}
+                                  onChange={e => updateSubIngredient(idx, 'percentage', parseFloat(e.target.value) || 0)}
+                                  className="w-20 px-2 py-1 bg-white border border-stone-200 rounded-lg text-center font-bold outline-none focus:ring-2 focus:ring-orange-500"
+                                />
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => removeSubIngredient(idx)}
+                                className="p-2 text-stone-400 hover:text-red-500 transition-colors"
+                              >
+                                <Trash2 className="w-5 h-5" />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
                     {/* Nutrients Section */}
                     <div className="space-y-6">
                       <div className="flex items-center justify-between mb-4">
@@ -3151,9 +3758,16 @@ function App() {
                           <div className="w-1.5 h-6 bg-blue-500 rounded-full" />
                           <h3 className="text-lg font-black text-stone-900">ערכים תזונתיים (ל-100 גרם)</h3>
                         </div>
-                        <span className="text-[10px] font-black text-stone-400 uppercase tracking-widest bg-stone-100 px-3 py-1 rounded-full">
-                          חובה למלא את כל הערכים
-                        </span>
+                        {formData.calculateNutrientsFromSubIngredients ? (
+                          <span className="text-[10px] font-black text-emerald-600 uppercase tracking-widest bg-emerald-50 px-3 py-1 rounded-full flex items-center gap-1">
+                            <Calculator className="w-3 h-3" />
+                            מחושב אוטומטית מתתי-רכיבים
+                          </span>
+                        ) : (
+                          <span className="text-[10px] font-black text-stone-400 uppercase tracking-widest bg-stone-100 px-3 py-1 rounded-full">
+                            חובה למלא את כל הערכים
+                          </span>
+                        )}
                       </div>
 
                       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
@@ -3166,12 +3780,15 @@ function App() {
                               <input
                                 type="number"
                                 step="any"
-                                value={formData.nutrients[nutrient.id] || ''}
+                                disabled={formData.calculateNutrientsFromSubIngredients}
+                                value={formData.calculateNutrientsFromSubIngredients && calculatedSubNutrients 
+                                  ? calculatedSubNutrients[nutrient.id]?.toFixed(1) 
+                                  : (formData.nutrients[nutrient.id] || '')}
                                 onChange={e => setFormData({
                                   ...formData,
                                   nutrients: { ...formData.nutrients, [nutrient.id]: parseFloat(e.target.value) || 0 }
                                 })}
-                                className="w-full px-4 py-4 bg-stone-50 border-2 border-transparent rounded-2xl focus:bg-white focus:border-blue-500/20 focus:ring-4 focus:ring-blue-500/5 outline-none transition-all font-black text-stone-900 text-center"
+                                className={`w-full px-4 py-4 ${formData.calculateNutrientsFromSubIngredients ? 'bg-emerald-50/50 text-emerald-700' : 'bg-stone-50 text-stone-900'} border-2 border-transparent rounded-2xl focus:bg-white focus:border-blue-500/20 focus:ring-4 focus:ring-blue-500/5 outline-none transition-all font-black text-center`}
                               />
                               <span className="absolute left-3 bottom-1 text-[8px] font-black text-stone-300 uppercase">{nutrient.unitHe}</span>
                             </div>
@@ -3266,7 +3883,7 @@ function App() {
 
                         <div className="flex flex-wrap gap-2">
                           <span className="px-4 py-2 bg-emerald-50 text-emerald-700 rounded-xl text-xs font-black uppercase tracking-widest border border-emerald-100">
-                            {editingFood?.category}
+                            {getCategoryHebrew(editingFood?.category)}
                           </span>
                           {editingFood?.brand && (
                             <span className="px-4 py-2 bg-blue-50 text-blue-700 rounded-xl text-xs font-black uppercase tracking-widest border border-blue-100">
@@ -3323,11 +3940,11 @@ function App() {
                         <h3 className="text-lg font-black text-stone-900">פירוט רכיבים מלא</h3>
                       </div>
                       <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
-                        {ALL_NUTRIENTS.filter(n => (editingFood?.nutrientsSummary?.[n.id] || 0) > 0).map(nutrient => (
+                        {ALL_NUTRIENTS.filter(n => (editingFood?.nutrientsSummary?.[n.id] || 0) > 0 || n.id === 'water_g').map(nutrient => (
                           <div key={nutrient.id} className="p-4 bg-stone-50 rounded-2xl border border-stone-100 hover:bg-white hover:shadow-md transition-all">
                             <p className="text-[10px] text-stone-400 uppercase font-black tracking-widest mb-1">{nutrient.labelHe}</p>
                             <p className="text-lg font-black text-stone-900">
-                              {editingFood?.nutrientsSummary?.[nutrient.id]}
+                              {editingFood?.nutrientsSummary?.[nutrient.id] || 0}
                               <span className="text-[10px] font-bold text-stone-400 mr-2">{nutrient.unitHe}</span>
                             </p>
                           </div>
@@ -3420,17 +4037,33 @@ function App() {
 
       {/* Debug Status Bar (Visible only to Admin) */}
       {isAdmin && (
-        <div className="fixed bottom-4 right-4 bg-black/80 text-white p-3 rounded-lg text-xs font-mono z-[110] border border-white/20 shadow-xl" dir="ltr">
-          <div className="flex items-center gap-2 mb-1">
-            <div className={`w-2 h-2 rounded-full ${isOffline ? 'bg-red-500' : 'bg-green-500'}`} />
-            <span>Firestore: {isOffline ? 'OFFLINE' : 'ONLINE'}</span>
+        <div 
+          className={`fixed bottom-4 right-4 bg-black/80 text-white rounded-lg text-xs font-mono z-[110] border border-white/20 shadow-xl transition-all duration-300 ${isDebugMinimized ? 'p-2' : 'p-3'}`} 
+          dir="ltr"
+        >
+          <div className="flex items-center justify-between gap-4 mb-1">
+            <div className="flex items-center gap-2">
+              <div className={`w-2 h-2 rounded-full ${isOffline ? 'bg-red-500' : 'bg-green-500'}`} />
+              <span className="font-bold">Firestore: {isOffline ? 'OFFLINE' : 'ONLINE'}</span>
+            </div>
+            <button 
+              onClick={() => setIsDebugMinimized(!isDebugMinimized)}
+              className="p-1 hover:bg-white/10 rounded-md transition-colors"
+              title={isDebugMinimized ? "Expand" : "Minimize"}
+            >
+              {isDebugMinimized ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            </button>
           </div>
-          <div className="space-y-0.5 opacity-80">
-            <div>Users: {users.length}</div>
-            <div>Foods: {foods.length}</div>
-            <div>Recipes: {recipes.length}</div>
-            <div className="text-[10px] mt-1 text-gray-400">DB: {localConfig.firestoreDatabaseId || '(default)'}</div>
-          </div>
+          
+          {!isDebugMinimized && (
+            <div className="space-y-0.5 opacity-80 mt-2 pt-2 border-t border-white/10">
+              <div>Users: {users.length}</div>
+              <div>Foods: {foods.length}</div>
+              <div>Recipes: {recipes.length}</div>
+              <div>Cooking Factors: {cookingFactors.length}</div>
+              <div className="text-[10px] mt-1 text-gray-400">DB: {localConfig.firestoreDatabaseId || '(default)'}</div>
+            </div>
+          )}
         </div>
       )}
     </div>

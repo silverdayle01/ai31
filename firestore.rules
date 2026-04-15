@@ -62,8 +62,49 @@ service cloud.firestore {
         data.keys().hasAll(['name', 'totalWeight', 'ingredients', 'userId']) &&
         data.name is string && data.name.size() > 0 && data.name.size() < 200 &&
         data.totalWeight is number && data.totalWeight >= 0 &&
+        (!('netWeight' in data) || data.netWeight == null || (data.netWeight is number && data.netWeight >= 0)) &&
+        (!('cooking_factor_id' in data) || data.cooking_factor_id == null || (data.cooking_factor_id is string && data.cooking_factor_id.size() < 100)) &&
+        (!('food_category_id' in data) || data.food_category_id == null || (data.food_category_id is string && data.food_category_id.size() < 100)) &&
         data.ingredients is list && data.ingredients.size() < 100 &&
         data.userId == request.auth.uid;
+    }
+
+    function isValidCookingFactor(data) {
+      return isAuthenticated() &&
+        data.keys().hasAll(['process_name_he', 'yield_factor']) &&
+        data.process_name_he is string && data.process_name_he.size() > 0 && data.process_name_he.size() < 200 &&
+        data.yield_factor is number && data.yield_factor >= 0 && data.yield_factor <= 10 &&
+        (!('process_name_en' in data) || data.process_name_en == null || (data.process_name_en is string && data.process_name_en.size() < 200)) &&
+        (!('category' in data) || data.category == null || (data.category is string && data.category.size() < 200)) &&
+        (!('description' in data) || data.description == null || (data.description is string && data.description.size() < 1000));
+    }
+
+    function isValidFoodAdditive(data) {
+      return isAuthenticated() &&
+        data.keys().hasAll(['e_number', 'name_he', 'is_allergen']) &&
+        data.e_number is string && data.e_number.size() > 0 && data.e_number.size() < 20 &&
+        data.name_he is string && data.name_he.size() > 0 && data.name_he.size() < 500 &&
+        data.is_allergen is bool &&
+        (!('name_en' in data) || data.name_en == null || (data.name_en is string && data.name_en.size() < 500)) &&
+        (!('category_he' in data) || data.category_he == null || (data.category_he is string && data.category_he.size() < 500)) &&
+        (!('ins_number' in data) || data.ins_number == null || (data.ins_number is string && data.ins_number.size() < 20)) &&
+        (!('notes_he' in data) || data.notes_he == null || (data.notes_he is string && data.notes_he.size() < 2000));
+    }
+
+    function isValidFoodCategory(data) {
+      return isAuthenticated() &&
+        data.keys().hasAll(['category_name_he']) &&
+        data.category_name_he is string && data.category_name_he.size() > 0 && data.category_name_he.size() < 200 &&
+        (!('description' in data) || data.description == null || (data.description is string && data.description.size() < 1000));
+    }
+
+    function isValidAdditiveLimit(data) {
+      return isAuthenticated() &&
+        data.keys().hasAll(['additive_id', 'category_id', 'is_gmp']) &&
+        data.additive_id is string && data.additive_id.size() > 0 &&
+        data.category_id is string && data.category_id.size() > 0 &&
+        data.is_gmp is bool &&
+        (!('max_level_mg_kg' in data) || data.max_level_mg_kg == null || data.max_level_mg_kg is number);
     }
 
     match /foods/{foodId} {
@@ -98,6 +139,26 @@ service cloud.firestore {
     match /users/{userId} {
       allow read: if isOwner(userId) || isAdmin();
       allow write: if isOwner(userId) || isAdmin();
+    }
+
+    match /cooking_factors/{factorId} {
+      allow read: if isAuthenticated();
+      allow create, update, delete: if isAuthenticated(); // Allowing any auth user for now as per request "option to update and delete via UI"
+    }
+
+    match /additive_limits/{document=**} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+
+    match /food_additives/{additiveId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+
+    match /food_categories/{categoryId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
     }
     
     // Legacy support (optional, but user said "delete old")

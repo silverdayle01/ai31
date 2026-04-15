@@ -1,4 +1,5 @@
 export const MANDATORY_NUTRIENTS = [
+  { id: 'water_g', label: 'מים', unit: 'גרם', labelHe: 'מים', labelEn: 'Water', unitHe: 'גרם', unitEn: 'g' },
   { id: 'energy_kcal', label: 'אנרגיה (קלוריות)', unit: 'קק"ל', labelHe: 'אנרגיה (קלוריות)', labelEn: 'Energy', unitHe: 'קק"ל', unitEn: 'kcal' },
   { id: 'protein_g', label: 'חלבונים', unit: 'גרם', labelHe: 'חלבונים', labelEn: 'Protein', unitHe: 'גרם', unitEn: 'g' },
   { id: 'carbs_g', label: 'פחמימות', unit: 'גרם', labelHe: 'פחמימות', labelEn: 'Carbohydrate', unitHe: 'גרם', unitEn: 'g' },
@@ -48,11 +49,11 @@ export const OPTIONAL_NUTRIENTS = [
   { id: 'lactose_g', label: 'לקטוז', unit: 'גרם', labelHe: 'לקטוז', labelEn: 'Lactose', unitHe: 'גרם', unitEn: 'g' },
   { id: 'maltose_g', label: 'מלטוז', unit: 'גרם', labelHe: 'מלטוז', labelEn: 'Maltose', unitHe: 'גרם', unitEn: 'g' },
   { id: 'galactose_g', label: 'גלקטוז', unit: 'גרם', labelHe: 'גלקטוז', labelEn: 'Galactose', unitHe: 'גרם', unitEn: 'g' },
+  { id: 'starch_g', label: 'עמילנים', unit: 'גרם', labelHe: 'עמילנים', labelEn: 'Starches', unitHe: 'גרם', unitEn: 'g' },
   { id: 'beta_cryptoxanthin_mcg', label: 'בטא-קריפטוקסנטין', unit: 'מיקרוגרם', labelHe: 'בטא-קריפטוקסנטין', labelEn: 'Beta-cryptoxanthin', unitHe: 'מיקרוגרם', unitEn: 'mcg' },
   { id: 'vitamin_k1_mcg', label: 'ויטמין K1', unit: 'מיקרוגרם', labelHe: 'ויטמין K1', labelEn: 'Vitamin K1', unitHe: 'מיקרוגרם', unitEn: 'mcg' },
   { id: 'vitamin_k2_mcg', label: 'ויטמין K2', unit: 'מיקרוגרם', labelHe: 'ויטמין K2', labelEn: 'Vitamin K2', unitHe: 'מיקרוגרם', unitEn: 'mcg' },
   { id: 'alcohol_g', label: 'אלכוהול', unit: 'גרם', labelHe: 'אלכוהול', labelEn: 'Alcohol', unitHe: 'גרם', unitEn: 'g' },
-  { id: 'water_g', label: 'מים', unit: 'גרם', labelHe: 'מים', labelEn: 'Water', unitHe: 'גרם', unitEn: 'g' },
   { id: 'caffeine_mg', label: 'קפאין', unit: 'מיליגרם', labelHe: 'קפאין', labelEn: 'Caffeine', unitHe: 'מיליגרם', unitEn: 'mg' },
   { id: 'theobromine_mg', label: 'תיאוברומין', unit: 'מיליגרם', labelHe: 'תיאוברומין', labelEn: 'Theobromine', unitHe: 'מיליגרם', unitEn: 'mg' },
   { id: 'betaine_mg', label: 'בטאין', unit: 'מיליגרם', labelHe: 'בטאין', labelEn: 'Betaine', unitHe: 'מיליגרם', unitEn: 'mg' },
@@ -151,6 +152,7 @@ export const translateNutrientId = (id: string): { label: string; unit: string; 
       'lycopene': 'ליקופן',
       'lutein_zeaxanthin': 'לוטאין וזאקסנטין',
       'beta_cryptoxanthin': 'בטא-קריפטוקסנטין',
+      'water': 'מים',
     };
 
     const translatedName = nameMap[namePart];

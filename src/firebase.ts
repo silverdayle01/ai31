@@ -40,6 +40,7 @@ const dbId = (firestoreDatabaseId && firestoreDatabaseId !== "" && firestoreData
 const firestoreSettings = { 
   experimentalForceLongPolling: true,
   experimentalAutoDetectLongPolling: false,
+  useFetchStreams: false, // Can help in some restricted environments
 } as any;
 
 console.log("Initializing Firestore with dbId:", dbId || "(default)", "and settings:", firestoreSettings);
@@ -48,19 +49,29 @@ console.log("Full Firebase Config being used:", { ...firebaseConfig, apiKey: fir
 let dbInstance;
 try {
   // Try with settings first
-  dbInstance = dbId 
-    ? initializeFirestore(app, firestoreSettings, dbId)
-    : initializeFirestore(app, firestoreSettings);
+  // Signature: initializeFirestore(app, settings, databaseId?)
+  if (dbId) {
+    dbInstance = initializeFirestore(app, firestoreSettings, dbId);
+  } else {
+    dbInstance = initializeFirestore(app, firestoreSettings);
+  }
   console.log("Firestore initialized successfully with settings.");
-} catch (error) {
+} catch (error: any) {
   console.error("Error initializing Firestore with settings:", error);
-  // Fallback to basic initialization
-  try {
+  
+  // If it's already initialized, just get the existing instance
+  if (error?.code === 'failed-precondition') {
+    console.log("Firestore already initialized, getting existing instance.");
     dbInstance = dbId ? getFirestore(app, dbId) : getFirestore(app);
-    console.log("Firestore initialized with fallback (no settings).");
-  } catch (fallbackError) {
-    console.error("Critical error: Firestore failed to initialize even with fallback:", fallbackError);
-    throw fallbackError;
+  } else {
+    // Fallback to basic initialization
+    try {
+      dbInstance = dbId ? getFirestore(app, dbId) : getFirestore(app);
+      console.log("Firestore initialized with fallback (no settings).");
+    } catch (fallbackError) {
+      console.error("Critical error: Firestore failed to initialize even with fallback:", fallbackError);
+      throw fallbackError;
+    }
   }
 }
 

@@ -75,6 +75,7 @@
         "id": { "type": "string" },
         "name": { "type": "string" },
         "totalWeight": { "type": "number", "description": "Total weight of the final recipe in grams" },
+        "netWeight": { "type": "number", "description": "Optional net weight of the final recipe in grams" },
         "ingredients": {
           "type": "array",
           "items": {
@@ -91,7 +92,8 @@
         "nutrientsSummary": { "type": "object", "description": "Calculated total nutrients for the recipe" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" },
-        "userId": { "type": "string" }
+        "userId": { "type": "string" },
+        "cooking_factor_id": { "type": "string", "description": "Reference to a cooking factor ID" }
       },
       "required": ["name", "totalWeight", "ingredients", "userId"]
     },
@@ -109,6 +111,62 @@
         "lastLogin": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "email", "role"]
+    },
+    "CookingFactor": {
+      "title": "Cooking Factor",
+      "description": "Factors used to calculate yield after cooking processes.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "process_name_he": { "type": "string", "description": "Hebrew name for the process" },
+        "process_name_en": { "type": "string", "description": "English name for the process" },
+        "yield_factor": { "type": "number", "description": "The factor (e.g., 0.80 for 20% loss)" },
+        "category": { "type": "string", "description": "Category (bakery, meat, jams)" },
+        "description": { "type": "string", "description": "Short explanation" },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["process_name_he", "yield_factor"]
+    },
+    "FoodAdditive": {
+      "title": "Food Additive",
+      "description": "Information about food additives (E-numbers).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "e_number": { "type": "string", "description": "International E-number" },
+        "name_he": { "type": "string", "description": "Hebrew name" },
+        "name_en": { "type": "string", "description": "English name" },
+        "category_he": { "type": "string", "description": "Category (preservative, stabilizer, etc.)" },
+        "ins_number": { "type": "string", "description": "INS number" },
+        "notes_he": { "type": "string", "description": "Regulatory notes" },
+        "is_allergen": { "type": "boolean", "description": "Whether it's a mandatory allergen" },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["e_number", "name_he"]
+    },
+    "FoodCategory": {
+      "title": "Food Category",
+      "description": "Ministry of Health food categories for regulatory classification.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "category_name_he": { "type": "string", "description": "Hebrew name of the category" },
+        "description": { "type": "string", "description": "Description of the category" }
+      },
+      "required": ["category_name_he"]
+    },
+    "AdditiveLimit": {
+      "title": "Additive Limit",
+      "description": "Regulatory limits for food additives per food category (ML - Maximum Level).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "additive_id": { "type": "string", "description": "Reference to food_additives document ID" },
+        "category_id": { "type": "string", "description": "Reference to food_categories document ID" },
+        "max_level_mg_kg": { "type": "number", "description": "Maximum allowed level in mg/kg" },
+        "is_gmp": { "type": "boolean", "description": "Good Manufacturing Practice (no numerical limit)" }
+      },
+      "required": ["additive_id", "category_id"]
     }
   },
   "firestore": {
@@ -135,6 +193,22 @@
     "/users/{userId}": {
       "schema": "User",
       "description": "User profiles."
+    },
+    "/cooking_factors/{factorId}": {
+      "schema": "CookingFactor",
+      "description": "Collection of cooking yield factors."
+    },
+    "/food_additives/{additiveId}": {
+      "schema": "FoodAdditive",
+      "description": "Collection of food additives (E-numbers)."
+    },
+    "/food_categories/{categoryId}": {
+      "schema": "FoodCategory",
+      "description": "Collection of food categories."
+    },
+    "/additive_limits/{limitId}": {
+      "schema": "AdditiveLimit",
+      "description": "Collection of regulatory limits for additives."
     }
   }
 }
