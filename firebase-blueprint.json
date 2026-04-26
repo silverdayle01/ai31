@@ -167,6 +167,48 @@
         "is_gmp": { "type": "boolean", "description": "Good Manufacturing Practice (no numerical limit)" }
       },
       "required": ["additive_id", "category_id"]
+    },
+    "AllergenMaster": {
+      "title": "Allergen Master",
+      "description": "Primary allergen categories according to Annex II.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name_he": { "type": "string", "description": "Hebrew name" },
+        "name_en": { "type": "string", "description": "English name (Annex II)" },
+        "eu_ref_code": { "type": "string", "description": "Reference code, default 'Annex II 1169/2011'" },
+        "is_active": { "type": "boolean", "description": "Whether the allergen category is active" }
+      },
+      "required": ["name_he", "name_en"]
+    },
+    "AllergenKeyword": {
+      "title": "Allergen Keyword",
+      "description": "Keywords for automatic identification of allergens in recipes.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "allergen_id": { "type": "string", "description": "Reference to allergen_master document ID" },
+        "keyword": { "type": "string", "description": "The search keyword (e.g., 'Casein')" },
+        "is_exemption": { "type": "boolean", "description": "Whether this is a labeling exemption" },
+        "notes": { "type": "string", "description": "Explanation or clarification" }
+      },
+      "required": ["allergen_id", "keyword"]
+    },
+    "LabelVersion": {
+      "title": "Label Version",
+      "description": "A saved version of a nutrition label for a recipe.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "recipeId": { "type": "string", "description": "The target recipe" },
+        "title": { "type": "string", "description": "Short title for this version" },
+        "servingSizes": { "type": "array", "items": { "type": "number" } },
+        "selectedNutrients": { "type": "array", "items": { "type": "string" } },
+        "config": { "type": "object", "description": "Any additional UI config for the label" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "userId": { "type": "string" }
+      },
+      "required": ["recipeId", "title", "servingSizes", "selectedNutrients", "userId"]
     }
   },
   "firestore": {
@@ -209,6 +251,18 @@
     "/additive_limits/{limitId}": {
       "schema": "AdditiveLimit",
       "description": "Collection of regulatory limits for additives."
+    },
+    "/allergens_master/{allergenId}": {
+      "schema": "AllergenMaster",
+      "description": "Master list of allergen categories."
+    },
+    "/allergen_keywords/{keywordId}": {
+      "schema": "AllergenKeyword",
+      "description": "Keywords for allergen detection."
+    },
+    "/label_versions/{versionId}": {
+      "schema": "LabelVersion",
+      "description": "Saved versions of nutrition labels."
     }
   }
 }

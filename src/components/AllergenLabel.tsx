@@ -1,0 +1,398 @@
+import React, { useState, useRef } from 'react';
+import { motion, AnimatePresence } from 'motion/react';
+import { 
+  Printer, 
+  Save, 
+  History, 
+  FileText, 
+  Maximize2, 
+  Minimize2, 
+  X, 
+  Settings2, 
+  Layers, 
+  Palette,
+  AlertTriangle,
+  ChevronLeft
+} from 'lucide-react';
+import { AllergenMaster, LabelVersion } from '../types';
+
+interface PrinterPreset {
+  id: string;
+  name: string;
+  width: string;
+  height: string;
+  dpi: number;
+}
+
+const PRINTER_PRESETS: PrinterPreset[] = [
+  { id: 'zebra-standard', name: 'סטנדרט (100x150mm)', width: '100mm', height: '150mm', dpi: 203 },
+  { id: 'zebra-small', name: 'קטן (50x70mm)', width: '50mm', height: '70mm', dpi: 203 },
+  { id: 'brother-dk', name: 'Brother DK (29x90mm)', width: '29mm', height: '90mm', dpi: 300 },
+  { id: 'custom', name: 'הגדרה ידנית', width: '100mm', height: '150mm', dpi: 300 },
+];
+
+interface AllergenLabelProps {
+  recipeName: string;
+  contains: string[];
+  mayContain: string[];
+  allergensMaster: any[]; // Changed to any[] to avoid strict type mismatch during development
+  onSaveVersion?: (title: string) => Promise<void>;
+  labelVersions?: LabelVersion[];
+  onLoadVersion?: (version: any) => void;
+  isArabicEnabledProp?: boolean;
+}
+
+export const AllergenLabel: React.FC<AllergenLabelProps> = ({
+  recipeName,
+  contains,
+  mayContain,
+  allergensMaster,
+  onSaveVersion,
+  labelVersions = [],
+  onLoadVersion,
+  isArabicEnabledProp = false
+}) => {
+  const [showPrintOptions, setShowPrintOptions] = useState(false);
+  const [showSaveDialog, setShowSaveDialog] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
+  const [versionTitle, setVersionTitle] = useState('');
+  const [isSaving, setIsSaving] = useState(false);
+  const [isZoomed, setIsZoomed] = useState(false);
+  const [selectedPreset, setSelectedPreset] = useState<PrinterPreset>(PRINTER_PRESETS[0]);
+  const [printQuantity, setPrintQuantity] = useState(1);
+  const [printColor, setPrintColor] = useState<'bw' | 'color'>('bw');
+  const [showBorder, setShowBorder] = useState(true);
+  const printRef = useRef<HTMLDivElement>(null);
+
+  const getAllergenNamesHe = (ids: string[]) => {
+    return ids.map(id => {
+      const allergen = allergensMaster.find(a => a.id === id);
+      return allergen?.name_he || allergen?.nameHe || id;
+    });
+  };
+
+  const getAllergenNamesAr = (ids: string[]) => {
+    return ids.map(id => {
+      const allergen = allergensMaster.find(a => a.id === id);
+      return allergen?.name_ar || allergen?.nameAr || allergen?.name_he || allergen?.nameHe || id;
+    });
+  };
+
+  const containsNamesHe = getAllergenNamesHe(contains);
+  const mayContainNamesHe = getAllergenNamesHe(mayContain);
+  
+  const containsNamesAr = getAllergenNamesAr(contains);
+  const mayContainNamesAr = getAllergenNamesAr(mayContain);
+
+  const handlePrint = () => {
+    const printContent = printRef.current;
+    if (!printContent) return;
+
+    const iframe = document.createElement('iframe');
+    iframe.style.display = 'none';
+    document.body.appendChild(iframe);
+
+    const doc = iframe.contentWindow?.document;
+    if (!doc) return;
+
+    const quantityHTML = Array(printQuantity).fill(0).map(() => `
+      <div class="print-page">
+        ${printContent.innerHTML}
+      </div>
+    `).join('');
+
+    doc.open();
+    doc.write(`
+      <html>
+        <head>
+          <title>הדפסת תווית אלרגנים</title>
+          <style>
+            @page {
+              size: ${selectedPreset.width} ${selectedPreset.height};
+              margin: 0;
+            }
+            body {
+              margin: 0;
+              padding: 0;
+              background: white;
+              direction: rtl;
+              font-family: Arial, sans-serif;
+            }
+            .print-page {
+              width: ${selectedPreset.width};
+              height: ${selectedPreset.height};
+              overflow: hidden;
+              page-break-after: always;
+              display: flex;
+              flex-direction: column;
+              padding: 5mm;
+              box-sizing: border-box;
+              ${showBorder ? 'border: 0.5mm solid black;' : ''}
+              ${printColor === 'bw' ? 'filter: grayscale(100%) contrast(200%);' : ''}
+            }
+            .header { text-align: center; margin-bottom: 3mm; border-bottom: 1mm solid black; padding-bottom: 2mm; }
+            .title { font-weight: 900; font-size: 14pt; }
+            .section { margin-top: 4mm; }
+            .section-title { font-weight: 900; font-size: 11pt; border-bottom: 0.5mm solid #000; display: inline-block; margin-bottom: 2mm; }
+            .allergen-list { font-size: 10pt; line-height: 1.4; color: #000; }
+            .warning-icon { color: #dc2626; display: inline-block; margin-left: 2mm; }
+            .footer { font-size: 7pt; font-style: italic; margin-top: auto; padding-top: 2mm; text-align: center; color: #666; }
+          </style>
+        </head>
+        <body>
+          ${quantityHTML}
+          <script>
+            window.onload = () => {
+              window.print();
+              setTimeout(() => {
+                window.frameElement.remove();
+              }, 1000);
+            };
+          </script>
+        </body>
+      </html>
+    `);
+    doc.close();
+  };
+
+  const handleSave = async () => {
+    if (!versionTitle.trim() || !onSaveVersion) return;
+    setIsSaving(true);
+    try {
+      await onSaveVersion(versionTitle);
+      setShowSaveDialog(false);
+      setVersionTitle('');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const LabelContent = () => (
+    <div className="bg-white p-6 sm:p-8 rounded-2xl border-4 border-stone-900 shadow-2xl relative overflow-hidden h-full flex flex-col">
+      <div className="absolute top-0 right-0 w-24 h-24 bg-amber-500/10 rounded-full blur-3xl -translate-y-1/2 translate-x-1/2" />
+      
+      <div className="text-center mb-6 relative z-10">
+        <div className="inline-flex items-center justify-center w-12 h-12 bg-amber-100 rounded-xl text-amber-600 mb-3">
+          <AlertTriangle className="w-8 h-8" />
+        </div>
+        <div className="flex flex-col items-center">
+          <h3 className="font-black text-2xl sm:text-3xl text-stone-900 tracking-tighter uppercase mb-1">הצהרת אלרגנים</h3>
+          {isArabicEnabledProp && (
+            <h3 className="font-black text-lg sm:text-xl text-stone-400 tracking-tight mb-1 font-sans" dir="rtl">إعلان مسببات الحساسية</h3>
+          )}
+        </div>
+        <div className="h-1.5 w-24 bg-stone-900 mx-auto rounded-full mb-4" />
+        <p className="text-xl font-bold text-stone-600 italic tracking-tight">{recipeName}</p>
+      </div>
+
+      <div className="space-y-6 flex-1">
+        <div className="bg-stone-50 p-4 rounded-xl border border-stone-200">
+          <div className="flex items-center justify-between gap-4 mb-3 border-b border-stone-200 pb-1">
+            <h4 className="text-[10px] sm:text-xs font-black text-stone-400 uppercase tracking-widest">מכיל אלרגנים:</h4>
+            {isArabicEnabledProp && (
+              <h4 className="text-[10px] sm:text-xs font-bold text-stone-300" dir="rtl">يحتوي على مسببات الحساسية:</h4>
+            )}
+          </div>
+          {containsNamesHe.length > 0 ? (
+            <div className="space-y-2">
+              <p className="text-lg sm:text-xl font-black text-stone-900 leading-tight">
+                {containsNamesHe.join(', ')}
+              </p>
+              {isArabicEnabledProp && (
+                <p className="text-sm sm:text-base font-bold text-stone-400 leading-tight" dir="rtl">
+                  {containsNamesAr.join('، ')}
+                </p>
+              )}
+            </div>
+          ) : (
+            <p className="text-sm font-bold text-stone-400 italic">לא צוינו אלרגנים</p>
+          )}
+        </div>
+
+        <div className="bg-amber-50 p-4 rounded-xl border border-amber-100">
+          <div className="flex items-center justify-between gap-4 mb-3 border-b border-amber-200 pb-1">
+            <h4 className="text-[10px] sm:text-xs font-black text-amber-600 uppercase tracking-widest">עלול להכיל:</h4>
+            {isArabicEnabledProp && (
+              <h4 className="text-[10px] sm:text-xs font-bold text-amber-400" dir="rtl">قد يحتوي على:</h4>
+            )}
+          </div>
+          {mayContainNamesHe.length > 0 ? (
+            <div className="space-y-2">
+              <p className="text-lg sm:text-xl font-black text-amber-900 leading-tight">
+                {mayContainNamesHe.join(', ')}
+              </p>
+              {isArabicEnabledProp && (
+                <p className="text-sm sm:text-base font-bold text-amber-500/60 leading-tight" dir="rtl">
+                  {mayContainNamesAr.join('، ')}
+                </p>
+              )}
+            </div>
+          ) : (
+            <p className="text-sm font-bold text-amber-400 italic">לא צוינו אלרגנים</p>
+          )}
+        </div>
+      </div>
+
+      <div className="mt-8 pt-4 border-t border-stone-100 flex flex-col items-center gap-1">
+        <div className="text-[10px] font-bold text-stone-400 text-center uppercase tracking-widest">
+          * מיוצר בסביבת עבודה המטפלת במגוון אלרגנים
+        </div>
+        {isArabicEnabledProp && (
+          <div className="text-[9px] font-bold text-stone-300 text-center" dir="rtl">
+            * تم إنتاجه في بيئة تتعامل مع مسببات حساسية متنوعة
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="flex flex-col gap-6 sm:gap-8 w-full max-w-full mx-auto" dir="rtl">
+      {/* Management Toolbar */}
+      <div className="bg-white rounded-3xl border border-stone-200 shadow-xl overflow-hidden">
+        <div className="px-6 py-6 bg-stone-50/50 border-b border-stone-100 flex flex-col lg:flex-row items-center justify-between gap-6">
+          <div className="flex items-center gap-4">
+            <div className="w-16 h-16 bg-amber-600 rounded-2xl flex items-center justify-center text-white shadow-lg shadow-amber-200 shrink-0 transform -rotate-3">
+              <AlertTriangle className="w-8 h-8" />
+            </div>
+            <div>
+              <h4 className="text-xl font-black text-stone-900 tracking-tighter">ניהול תווית אלרגנים</h4>
+              <p className="text-[10px] text-stone-400 font-bold uppercase tracking-widest">הפקה, הדפסה וניהול היסטוריית אלרגנים</p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 lg:flex lg:flex-row gap-3 w-full lg:w-auto">
+            <button
+              onClick={() => setShowPrintOptions(!showPrintOptions)}
+              className={`flex items-center justify-center gap-2 px-6 py-3 rounded-xl text-xs font-black border transition-all ${
+                showPrintOptions ? 'bg-amber-600 border-amber-600 text-white shadow-lg' : 'bg-white border-stone-200 text-stone-600 hover:border-amber-600 hover:text-amber-600'
+              }`}
+            >
+              <Printer className="w-4 h-4" />
+              <span>הדפסה</span>
+            </button>
+            <button
+              onClick={() => setShowSaveDialog(!showSaveDialog)}
+              className={`flex items-center justify-center gap-2 px-6 py-3 rounded-xl text-xs font-black border transition-all ${
+                showSaveDialog ? 'bg-black border-black text-white shadow-lg' : 'bg-white border-stone-200 text-stone-600 hover:border-black hover:text-black'
+              }`}
+            >
+              <Save className="w-4 h-4" />
+              <span>שמור גרסה</span>
+            </button>
+            <button
+              onClick={() => setShowHistory(!showHistory)}
+              className={`flex items-center justify-center gap-2 px-6 py-3 rounded-xl text-xs font-black border transition-all col-span-2 lg:col-span-1 ${
+                showHistory ? 'bg-stone-800 border-stone-800 text-white shadow-lg' : 'bg-white border-stone-200 text-stone-600 hover:border-stone-800 hover:text-stone-800'
+              }`}
+            >
+              <History className="w-4 h-4" />
+              <span>היסטוריה</span>
+            </button>
+          </div>
+        </div>
+
+        <AnimatePresence>
+          {showPrintOptions && (
+            <motion.div
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: 'auto', opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              className="bg-amber-50/30 border-b border-stone-100 p-6 overflow-hidden"
+            >
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
+                <div className="space-y-2">
+                  <label className="text-[10px] font-black text-amber-700 uppercase tracking-widest">סוג מדבקה</label>
+                  <select 
+                    value={selectedPreset.id}
+                    onChange={(e) => setSelectedPreset(PRINTER_PRESETS.find(p => p.id === e.target.value) || PRINTER_PRESETS[0])}
+                    className="w-full bg-white border border-stone-200 rounded-xl px-4 py-2 text-xs font-bold"
+                  >
+                    {PRINTER_PRESETS.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+                  </select>
+                </div>
+                <div className="space-y-2">
+                  <label className="text-[10px] font-black text-amber-700 uppercase tracking-widest">כמות</label>
+                  <input 
+                    type="number"
+                    value={printQuantity}
+                    onChange={(e) => setPrintQuantity(Math.max(1, parseInt(e.target.value) || 1))}
+                    className="w-full bg-white border border-stone-200 rounded-xl px-4 py-2 text-xs font-bold"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <label className="text-[10px] font-black text-amber-700 uppercase tracking-widest">הגדרות צבע</label>
+                  <div className="flex gap-2 bg-white p-1 rounded-xl border border-stone-200">
+                    <button onClick={() => setPrintColor('bw')} className={`flex-1 py-1 rounded-lg text-[9px] font-black ${printColor === 'bw' ? 'bg-amber-600 text-white' : 'text-stone-400'}`}>שחור לבן</button>
+                    <button onClick={() => setPrintColor('color')} className={`flex-1 py-1 rounded-lg text-[9px] font-black ${printColor === 'color' ? 'bg-amber-600 text-white' : 'text-stone-400'}`}>צבעוני</button>
+                  </div>
+                </div>
+                <div className="flex items-end">
+                  <button onClick={handlePrint} className="w-full bg-amber-600 text-white py-2 rounded-xl text-xs font-black hover:bg-amber-700 shadow-lg shadow-amber-100 flex items-center justify-center gap-2">
+                    <Printer className="w-4 h-4" />
+                    הדפס
+                  </button>
+                </div>
+              </div>
+            </motion.div>
+          )}
+
+          {showSaveDialog && (
+            <motion.div
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: 'auto', opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              className="bg-white border-b border-stone-100 p-6 overflow-hidden"
+            >
+              <div className="flex flex-col sm:flex-row gap-4 items-end">
+                <div className="flex-1 space-y-2">
+                  <label className="text-[10px] font-black text-stone-400 uppercase tracking-widest">כותרת גרסה</label>
+                  <input 
+                    type="text"
+                    value={versionTitle}
+                    onChange={(e) => setVersionTitle(e.target.value)}
+                    placeholder="למשל: תווית אלרגנים מעודכנת..."
+                    className="w-full bg-stone-50 border border-stone-200 rounded-xl px-4 py-3 text-sm"
+                  />
+                </div>
+                <div className="flex gap-2">
+                  <button disabled={isSaving || !versionTitle} onClick={handleSave} className="px-8 py-3 bg-black text-white font-black text-sm rounded-xl disabled:opacity-30">
+                    {isSaving ? 'שומר...' : 'שמור גרסה'}
+                  </button>
+                </div>
+              </div>
+            </motion.div>
+          )}
+
+          {showHistory && (
+            <motion.div
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: 'auto', opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              className="bg-stone-50 border-b border-stone-100 p-6 overflow-hidden text-right"
+            >
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {labelVersions.filter(v => v.type === 'allergen').map((v, idx) => (
+                  <button key={idx} onClick={() => onLoadVersion?.(v)} className="bg-white p-4 rounded-xl border border-stone-200 hover:border-amber-600 transition-all flex items-center justify-between">
+                    <div className="text-right">
+                      <span className="text-sm font-black text-stone-900 block">{v.title}</span>
+                      <span className="text-[10px] text-stone-400 font-bold">{new Date(v.createdAt?.toDate?.() || v.createdAt).toLocaleDateString('he-IL')}</span>
+                    </div>
+                    <ChevronLeft className="w-4 h-4 text-stone-300" />
+                  </button>
+                ))}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+
+      {/* Label Preview */}
+      <div className="flex flex-col items-center">
+        <div ref={printRef} className="w-full max-w-sm aspect-[2/3]">
+          <LabelContent />
+        </div>
+      </div>
+    </div>
+  );
+};

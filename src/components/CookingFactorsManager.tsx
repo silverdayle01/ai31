@@ -31,6 +31,7 @@ import {
 } from 'firebase/firestore';
 import { db, auth } from '../firebase';
 import { CookingFactor } from '../types';
+import DEFAULT_COOKING_FACTORS from '../constants/cooking_factors.json';
 
 enum OperationType {
   CREATE = 'create',
@@ -89,8 +90,6 @@ export const CookingFactorsManager: React.FC<CookingFactorsManagerProps> = ({ is
   });
 
   useEffect(() => {
-    if (!isOpen) return;
-    
     const testConnection = async () => {
       try {
         await getDocFromServer(doc(db, '_connection_test_', 'ping'));
@@ -108,12 +107,23 @@ export const CookingFactorsManager: React.FC<CookingFactorsManagerProps> = ({ is
     const q = query(collection(db, 'cooking_factors'), orderBy('process_name_he'));
     const unsubscribe = onSnapshot(q, (snapshot) => {
       const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as CookingFactor));
-      setFactors(data);
+      
+      const uniqueFactors: CookingFactor[] = [];
+      const seenNames = new Set<string>();
+      
+      data.forEach(factor => {
+        if (!seenNames.has(factor.process_name_he)) {
+          seenNames.add(factor.process_name_he);
+          uniqueFactors.push(factor);
+        }
+      });
+      
+      setFactors(uniqueFactors);
     }, (err) => {
       handleFirestoreError(err, OperationType.LIST, 'cooking_factors');
     });
     return () => unsubscribe();
-  }, [isOpen]);
+  }, []);
 
   const handleOpenModal = (factor?: CookingFactor) => {
     setError(null);
@@ -201,36 +211,8 @@ export const CookingFactorsManager: React.FC<CookingFactorsManagerProps> = ({ is
     setIsSeeding(true);
     try {
       const batch = writeBatch(db);
-      const DEFAULT_FACTORS = [
-        { process_name_he: 'ללא בישול (מוצר קר)', process_name_en: 'Raw / No Cook', yield_factor: 1.00, category: 'General', description: 'אין שינוי במשקל' },
-        { process_name_he: 'אפייה (לחם/לחמניות)', process_name_en: 'Baking - Bread', yield_factor: 0.90, category: 'Bakery', description: 'אובדן נוזלים סטנדרטי' },
-        { process_name_he: 'אפייה (עוגות/עוגיות)', process_name_en: 'Baking - Cakes', yield_factor: 0.92, category: 'Bakery', description: 'אובדן נוזלים קל' },
-        { process_name_he: 'אפייה ממושכת (קרקרים)', process_name_en: 'Baking - Crackers', yield_factor: 0.85, category: 'Bakery', description: 'ייבוש משמעותי' },
-        { process_name_he: 'צלייה בתנור (עוף/בשר)', process_name_en: 'Roasting', yield_factor: 0.75, category: 'Meat', description: 'איבוד נוזלים ושומן משמעותי' },
-        { process_name_he: 'בישול ארוך ברוטב', process_name_en: 'Braising', yield_factor: 0.80, category: 'Meat', description: 'שמירה יחסית על נוזלים' },
-        { process_name_he: 'טיגון במחבת', process_name_en: 'Pan Frying', yield_factor: 0.85, category: 'Meat/Fish', description: 'טיגון מהיר' },
-        { process_name_he: 'צלייה על הגריל', process_name_en: 'Grilling', yield_factor: 0.72, category: 'Meat', description: 'חום ישיר גבוה' },
-        { process_name_he: 'ריבה מסורתית (צמצום עמוק)', process_name_en: 'Jam - Heavy Reduction', yield_factor: 0.60, category: 'Preserves', description: 'צמצום של 40% מהמשקל' },
-        { process_name_he: 'קונפיטורה (צמצום קל)', process_name_en: 'Preserves - Light', yield_factor: 0.80, category: 'Preserves', description: 'שמירה על פרי ונוזלים' },
-        { process_name_he: 'צמצום רוטב עגבניות', process_name_en: 'Tomato Sauce Reduction', yield_factor: 0.75, category: 'Sauces', description: 'ריכוז טעמים' },
-        { process_name_he: 'צמצום יין / בלסמי', process_name_en: 'Reduction - Intense', yield_factor: 0.30, category: 'Sauces', description: 'איבוד נוזלים מסיבי לקבלת סירופ' },
-        { process_name_he: 'בישול אורז', process_name_en: 'Cooking - Rice', yield_factor: 2.50, category: 'Grains', description: 'ספיגת מים (פי 2.5)' },
-        { process_name_he: 'בישול פסטה', process_name_en: 'Cooking - Pasta', yield_factor: 2.10, category: 'Grains', description: 'הכפלת משקל' },
-        { process_name_he: 'בישול קטניות יבשות', process_name_en: 'Cooking - Legumes', yield_factor: 2.20, category: 'Grains', description: 'ספיגת מים גבוהה' },
-        { process_name_he: 'אידוי ירקות/דגים', process_name_en: 'Steaming', yield_factor: 0.95, category: 'Vegetables/Fish', description: 'איבוד משקל מינימלי, שמירה על נוזלים' },
-        { process_name_he: 'טחינת חומרי גלם יבשים', process_name_en: 'Grinding/Milling', yield_factor: 0.98, category: 'Processing', description: 'אובדן מזערי של אבק/שאריות במכונה' },
-        { process_name_he: 'סחיטת פרי למיץ (פרי הדר)', process_name_en: 'Juicing', yield_factor: 0.45, category: 'Processing', description: 'הפרדת הנוזל מהציפה (אובדן משקל משמעותי)' },
-        { process_name_he: 'חימום קל / המסה (שוקולד/חמאה)', process_name_en: 'Melting/Warming', yield_factor: 0.99, category: 'General', description: 'כמעט ללא איבוד משקל' },
-        { process_name_he: 'ייבוש פירות (דיכאציה)', process_name_en: 'Dehydration', yield_factor: 0.25, category: 'Dried Fruit', description: 'איבוד מים מאסיבי (ריכוז ערכים גבוה מאוד)' },
-        { process_name_he: 'קלייה יבשה (פיצוחים/קפה)', process_name_en: 'Dry Roasting', yield_factor: 0.85, category: 'Nuts/Seeds', description: 'איבוד לחות פנימית וריכוז שומנים וחלבונים' },
-        { process_name_he: 'קלייה קלה (גרנולה/זרעים)', process_name_en: 'Light Toasting', yield_factor: 0.92, category: 'Cereals', description: 'ייבוש חלקי לקבלת פריכות' },
-        { process_name_he: 'קליית קמח / קטניות יבשות', process_name_en: 'Grain Roasting', yield_factor: 0.94, category: 'Processing', description: 'שינוי מרקם ואיבוד נוזלים מזערי' },
-        { process_name_he: 'קלייה עמוקה (פולי קפה)', process_name_en: 'Dark Roast', yield_factor: 0.80, category: 'Coffee', description: 'איבוד משקל משמעותי עקב פירוק כימי ואידוי' },
-        { process_name_he: 'בישול בתוך נוזל (פירות/ירקות)', process_name_en: 'Boiling', yield_factor: 0.90, category: 'Vegetables', description: 'איבוד ויטמינים ומעט נוזלים למים' },
-        { process_name_he: 'בישול צמצום (רטבים עשירים)', process_name_en: 'Simmering/Reduction', yield_factor: 0.70, category: 'Sauces', description: 'צמצום נוזלים לריכוז טעמים' },
-      ];
+      const DEFAULT_FACTORS = DEFAULT_COOKING_FACTORS;
 
-      // Only add factors that don't already exist by name
       const existingNames = new Set(factors.map(f => f.process_name_he));
       const factorsToAdd = DEFAULT_FACTORS.filter(f => !existingNames.has(f.process_name_he));
 
@@ -280,205 +262,140 @@ export const CookingFactorsManager: React.FC<CookingFactorsManagerProps> = ({ is
     f.category?.toLowerCase().includes(searchTerm.toLowerCase())
   );
 
-  if (!isOpen) return null;
-
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4" dir="rtl">
-      <motion.div
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        exit={{ opacity: 0 }}
-        onClick={onClose}
-        className="absolute inset-0 bg-stone-900/40 backdrop-blur-sm"
-      />
-      <motion.div
-        initial={{ opacity: 0, scale: 0.95, y: 20 }}
-        animate={{ opacity: 1, scale: 1, y: 0 }}
-        exit={{ opacity: 0, scale: 0.95, y: 20 }}
-        className="relative w-full max-w-4xl bg-white rounded-[2.5rem] shadow-2xl overflow-hidden max-h-[90vh] flex flex-col"
-      >
-        <div className="p-8 border-b border-stone-100 flex items-center justify-between shrink-0 bg-white">
-          <div className="flex items-center gap-4">
-            <div className="w-12 h-12 bg-amber-50 rounded-2xl flex items-center justify-center text-amber-600">
-              <Scale className="w-6 h-6" />
-            </div>
-            <div>
-              <h2 className="text-2xl font-black text-stone-900 tracking-tight leading-none">ניהול מקדמי בישול</h2>
-              <div className="flex items-center gap-3 mt-1.5">
-                <p className="text-sm text-stone-400 font-medium">ניהול מקדמי יבול עבור תהליכי בישול</p>
-                <div className="w-px h-3 bg-stone-200" />
-                <div className="flex items-center gap-1.5">
-                  <div className={`w-2 h-2 rounded-full ${isOffline ? 'bg-red-500 animate-pulse' : 'bg-emerald-500'}`} />
-                  <span className="text-[10px] font-black text-stone-400 uppercase tracking-widest">
-                    {isOffline ? 'מצב לא מקוון' : 'מחובר ל-Firestore'}
-                  </span>
-                </div>
-              </div>
-            </div>
+    <div className="flex flex-col h-full bg-white" dir="rtl">
+      {/* Header Controls */}
+      <div className="p-6 border-b border-stone-100 flex flex-col md:flex-row justify-between items-start md:items-center gap-6 bg-stone-50/30">
+        <div className="flex items-center gap-4">
+          <div className="w-10 h-10 bg-amber-50 rounded-xl flex items-center justify-center text-amber-600">
+            <Scale className="w-5 h-5" />
           </div>
-          <div className="flex items-center gap-3">
-            <div className="bg-stone-50 px-4 py-2 rounded-xl border border-stone-100 flex items-center gap-3 ml-4">
-              <Database className="w-4 h-4 text-stone-400" />
-              <div className="text-right">
-                <p className="text-[9px] font-black text-stone-400 uppercase tracking-widest leading-none">סה"כ סוגים</p>
-                <p className="text-sm font-black text-stone-900 mt-0.5">{factors.length}</p>
-              </div>
+          <div>
+            <h2 className="text-xl font-black text-stone-900 tracking-tight">מקדמי בישול ויבול</h2>
+            <div className="flex items-center gap-1.5 mt-0.5">
+              <div className={`w-1.5 h-1.5 rounded-full ${isOffline ? 'bg-red-500' : 'bg-emerald-500'}`} />
+              <span className="text-[10px] font-black text-stone-400 uppercase tracking-widest">
+                {isOffline ? 'Offline' : 'Connected to Firestore'}
+              </span>
             </div>
-            {(() => {
-              const DEFAULT_FACTORS_NAMES = [
-                'ללא בישול (מוצר קר)', 'אפייה (לחם/לחמניות)', 'אפייה (עוגות/עוגיות)', 'אפייה ממושכת (קרקרים)',
-                'צלייה בתנור (עוף/בשר)', 'בישול ארוך ברוטב', 'טיגון במחבת', 'צלייה על הגריל',
-                'ריבה מסורתית (צמצום עמוק)', 'קונפיטורה (צמצום קל)', 'צמצום רוטב עגבניות', 'צמצום יין / בלסמי',
-                'בישול אורז', 'בישול פסטה', 'בישול קטניות יבשות', 'אידוי ירקות/דגים',
-                'טחינת חומרי גלם יבשים', 'סחיטת פרי למיץ (פרי הדר)', 'חימום קל / המסה (שוקולד/חמאה)', 'ייבוש פירות (דיכאציה)',
-                'קלייה יבשה (פיצוחים/קפה)', 'קלייה קלה (גרנולה/זרעים)', 'קליית קמח / קטניות יבשות', 'קלייה עמוקה (פולי קפה)',
-                'בישול בתוך נוזל (פירות/ירקות)', 'בישול צמצום (רטבים עשירים)'
-              ];
-              const existingNames = new Set(factors.map(f => f.process_name_he));
-              const hasMissing = DEFAULT_FACTORS_NAMES.some(name => !existingNames.has(name));
-              
-              if (!hasMissing && factors.length > 0) return null;
-
-              return (
-                <button 
-                  onClick={seedDefaultFactors}
-                  disabled={isSeeding}
-                  className="flex items-center gap-2 bg-blue-600 text-white px-6 py-3 rounded-2xl font-bold hover:bg-blue-700 transition-all text-sm disabled:opacity-50 shadow-lg shadow-blue-100"
-                >
-                  {isSeeding ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Database className="w-4 h-4" />}
-                  {factors.length === 0 ? 'טען מקדמי ברירת מחדל' : 'השלם מקדמים חסרים'}
-                </button>
-              );
-            })()}
-            {factors.length > 0 && (
-              <button 
-                onClick={clearAllFactors}
-                disabled={isDeleting}
-                className="p-3 text-stone-400 hover:text-red-600 hover:bg-red-50 rounded-2xl transition-all border border-transparent hover:border-red-100"
-                title="מחק הכל וטען מחדש"
-              >
-                <Trash2 className="w-5 h-5" />
-              </button>
-            )}
-            <button 
-              onClick={() => handleOpenModal()}
-              className="flex items-center gap-2 bg-stone-900 text-white px-6 py-3 rounded-2xl font-bold hover:bg-stone-800 transition-all text-sm"
-            >
-              <Plus className="w-4 h-4" />
-              הוסף מקדם חדש
-            </button>
-            <button 
-              onClick={onClose} 
-              className="p-3 hover:bg-stone-50 text-stone-400 hover:text-stone-900 rounded-2xl transition-all border border-transparent hover:border-stone-100"
-            >
-              <X className="w-6 h-6" />
-            </button>
           </div>
         </div>
 
-        <div className="p-8 bg-stone-50 border-b border-stone-100 shrink-0">
-          <div className="relative">
-            <Search className="absolute right-4 top-1/2 -translate-y-1/2 w-5 h-5 text-stone-400" />
+        <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
+          <div className="flex-1 md:flex-none relative h-11 min-w-[240px]">
+            <Search className="absolute right-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-stone-400" />
             <input 
               type="text" 
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full pr-12 pl-4 py-4 bg-white border-2 border-transparent rounded-2xl focus:border-amber-500/20 focus:ring-4 focus:ring-amber-500/5 outline-none transition-all font-bold text-stone-900 shadow-sm"
-              placeholder="חפש לפי שם תהליך או קטגוריה..."
+              className="w-full h-full pr-10 pl-4 bg-white border border-stone-200 rounded-xl focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500 outline-none transition-all font-bold text-sm shadow-sm"
+              placeholder="חפש תהליך..."
             />
           </div>
-        </div>
+          
+          <button 
+            onClick={() => handleOpenModal()}
+            className="h-11 px-6 bg-stone-900 text-white rounded-xl font-bold hover:bg-stone-800 transition-all text-sm flex items-center gap-2 shadow-lg shadow-stone-200"
+          >
+            <Plus className="w-4 h-4" />
+            הוסף מקדם
+          </button>
 
-        <div className="flex-1 overflow-y-auto p-8">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <div className="flex items-center gap-2 border-r border-stone-200 pr-3 mr-1">
+            <button
+              onClick={seedDefaultFactors}
+              disabled={isSeeding}
+              className="p-2.5 text-blue-600 hover:bg-blue-50 rounded-xl transition-all border border-transparent hover:border-blue-100"
+              title="טען מקדמי ברירת מחדל"
+            >
+              <Database className="w-4 h-4" />
+            </button>
+            <button
+              onClick={clearAllFactors}
+              disabled={isDeleting}
+              className="p-2.5 text-stone-400 hover:text-red-600 hover:bg-red-50 rounded-xl transition-all border border-transparent hover:border-red-100"
+              title="מחק הכל"
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Main Table Content */}
+      <div className="flex-1 overflow-x-auto">
+        <table className="w-full text-right border-collapse min-w-[800px]">
+          <thead className="sticky top-0 bg-white z-10">
+            <tr className="border-b border-stone-100">
+              <th className="px-6 py-4 text-[11px] font-black text-stone-400 uppercase tracking-widest">שם תהליך</th>
+              <th className="px-6 py-4 text-[11px] font-black text-stone-400 uppercase tracking-widest text-center">מקדם יבול</th>
+              <th className="px-6 py-4 text-[11px] font-black text-stone-400 uppercase tracking-widest">קטגוריה</th>
+              <th className="px-6 py-4 text-[11px] font-black text-stone-400 uppercase tracking-widest">תיאור</th>
+              <th className="px-6 py-4 text-[11px] font-black text-stone-400 uppercase tracking-widest text-left">פעולות</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-stone-50">
             {filteredFactors.map((factor) => (
-              <motion.div
-                key={factor.id}
-                layout
-                className="bg-white border border-stone-200 rounded-3xl p-6 shadow-sm hover:shadow-md transition-all group"
-              >
-                <div className="flex justify-between items-start mb-4">
-                  <div>
-                    <h3 className="text-xl font-black text-stone-900">{factor.process_name_he}</h3>
-                    {factor.process_name_en && (
-                      <p className="text-sm text-stone-400 font-medium italic">{factor.process_name_en}</p>
-                    )}
+              <tr key={factor.id} className="hover:bg-stone-50/50 transition-colors group">
+                <td className="px-6 py-4">
+                  <p className="font-bold text-stone-900">{factor.process_name_he}</p>
+                  <p className="text-[10px] text-stone-400 font-bold uppercase tracking-wide mt-0.5">{factor.process_name_en}</p>
+                </td>
+                <td className="px-6 py-4">
+                  <div className="w-20 mx-auto px-3 py-1.5 bg-amber-50 text-amber-900 rounded-lg font-black text-center border border-amber-100 shadow-sm">
+                    {factor.yield_factor.toFixed(2)}
                   </div>
-                  <div className="flex gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                </td>
+                <td className="px-6 py-4">
+                  <span className="px-2.5 py-1 bg-stone-100 text-stone-600 rounded-md text-[10px] font-black uppercase tracking-tight">
+                    {factor.category || 'כללי'}
+                  </span>
+                </td>
+                <td className="px-6 py-4">
+                  <p className="text-xs text-stone-500 font-medium max-w-xs line-clamp-2">
+                    {factor.description || '-'}
+                  </p>
+                </td>
+                <td className="px-6 py-4">
+                  <div className="flex justify-end gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
                     <button 
                       onClick={() => handleOpenModal(factor)}
-                      className="p-2 text-stone-400 hover:text-amber-600 hover:bg-amber-50 rounded-xl transition-all"
+                      className="p-2 text-stone-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-all"
                     >
                       <Edit2 className="w-4 h-4" />
                     </button>
                     <button 
                       onClick={() => setFactorToDelete(factor)}
-                      className="p-2 text-stone-400 hover:text-red-600 hover:bg-red-50 rounded-xl transition-all"
+                      className="p-2 text-stone-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-all"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
                   </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="bg-amber-50 rounded-2xl p-4 border border-amber-100">
-                    <p className="text-[10px] font-black text-amber-600 uppercase tracking-widest mb-1">מקדם יבול</p>
-                    <p className="text-2xl font-black text-amber-900">{factor.yield_factor.toFixed(2)}</p>
-                  </div>
-                  <div className="bg-stone-50 rounded-2xl p-4 border border-stone-100">
-                    <p className="text-[10px] font-black text-stone-400 uppercase tracking-widest mb-1">קטגוריה</p>
-                    <p className="text-sm font-bold text-stone-700">{factor.category || 'כללי'}</p>
-                  </div>
-                </div>
-
-                {factor.description && (
-                  <div className="mt-4 flex items-start gap-2 text-stone-500 bg-stone-50/50 p-3 rounded-xl border border-stone-100">
-                    <Info className="w-4 h-4 shrink-0 mt-0.5" />
-                    <p className="text-xs font-medium leading-relaxed">{factor.description}</p>
-                  </div>
-                )}
-              </motion.div>
+                </td>
+              </tr>
             ))}
-          </div>
+          </tbody>
+        </table>
 
-          {filteredFactors.length === 0 && (
-            <div className="text-center py-20">
-              <div className="w-20 h-20 bg-stone-50 rounded-3xl flex items-center justify-center mx-auto mb-6">
-                <Scale className="w-10 h-10 text-stone-200" />
-              </div>
-              <h3 className="text-xl font-black text-stone-900 mb-2">לא נמצאו מקדמים</h3>
-              <p className="text-stone-500 font-medium">נסה לשנות את מונחי החיפוש או הוסף מקדם חדש</p>
+        {filteredFactors.length === 0 && (
+          <div className="p-20 text-center">
+            <div className="w-16 h-16 bg-stone-50 rounded-2xl flex items-center justify-center mx-auto mb-4">
+              <Database className="w-8 h-8 text-stone-200" />
             </div>
-          )}
-        </div>
-      </motion.div>
+            <p className="text-stone-500 font-bold">לא נמצאו מקדמים העונים לחיפוש</p>
+          </div>
+        )}
+      </div>
 
       {/* Add/Edit Modal */}
       <AnimatePresence>
         {isModalOpen && (
-          <div 
-            className="fixed inset-0 z-[100] flex items-center justify-center p-4 overflow-y-auto" 
-            dir="rtl"
-          >
+          <div className="fixed inset-0 z-[100] bg-stone-900/40 backdrop-blur-sm overflow-hidden flex items-center justify-center p-4" dir="rtl">
             <motion.div
-              key="modal-backdrop"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                setIsModalOpen(false);
-              }}
-              className="fixed inset-0 bg-stone-900/80 backdrop-blur-md cursor-pointer"
-            />
-            <motion.div
-              key="modal-content"
-              initial={{ opacity: 0, scale: 0.9, y: 20 }}
+              initial={{ opacity: 0, scale: 0.95, y: 20 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.9, y: 20 }}
-              onClick={(e) => e.stopPropagation()}
-              className="relative w-full max-w-lg bg-white rounded-[2.5rem] shadow-2xl overflow-hidden my-auto"
+              exit={{ opacity: 0, scale: 0.95, y: 20 }}
+              className="relative w-full max-w-lg bg-white rounded-[2.5rem] shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
             >
               <div className="p-8 border-b border-stone-100 flex items-center justify-between shrink-0 bg-white">
                 <h3 className="text-xl font-black text-stone-900">
@@ -597,12 +514,12 @@ export const CookingFactorsManager: React.FC<CookingFactorsManagerProps> = ({ is
       {/* Delete Confirmation */}
       <AnimatePresence>
         {factorToDelete && (
-          <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-stone-900/40 backdrop-blur-sm" dir="rtl">
+          <div className="fixed inset-0 z-[70] bg-stone-900/40 backdrop-blur-sm overflow-hidden flex items-center justify-center p-4" dir="rtl">
             <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              className="w-full max-w-md bg-white rounded-3xl shadow-2xl p-8 text-center"
+              initial={{ opacity: 0, scale: 0.95, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 10 }}
+              className="relative w-full max-w-md bg-white rounded-3xl shadow-2xl p-8 text-center"
             >
               <div className="w-16 h-16 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-6">
                 <Trash2 className="w-8 h-8 text-red-600" />

@@ -4,6 +4,14 @@
 @theme {
   --font-sans: "Assistant", "Inter", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-primary: #2563EB;
+  --color-stone-900: #1E293B;
+  --color-bg-light: #F8FAFC;
+  --color-emerald-600: #2563EB; /* Overriding emerald with brand blue for consistency if classes are used */
+
+  --radius-2xl: 24px;
+  --radius-xl: 12px;
 }
 
 @layer base {

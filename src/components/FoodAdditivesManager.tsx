@@ -221,210 +221,214 @@ export const FoodAdditivesManager: React.FC<FoodAdditivesManagerProps> = ({
   };
 
   return (
-    <div className="space-y-12" dir="rtl">
-      {/* Header */}
-      <div className="flex flex-col lg:flex-row justify-between items-start lg:items-end gap-8 border-b border-stone-200 pb-12">
-        <div className="space-y-4 max-w-2xl">
-          <div className="inline-flex items-center gap-2 px-3 py-1 bg-blue-50 text-blue-700 rounded-full text-xs font-bold uppercase tracking-wider">
-            <Info className="w-3.5 h-3.5" />
-            מילון תוספי מזון
+    <div className="flex flex-col h-full bg-white" dir="rtl">
+      {/* Header Controls */}
+      <div className="p-6 border-b border-stone-100 flex flex-col md:flex-row justify-between items-start md:items-center gap-6 bg-stone-50/30">
+        <div className="flex items-center gap-4">
+          <div className="w-10 h-10 bg-blue-50 rounded-xl flex items-center justify-center text-blue-600">
+            <Info className="w-5 h-5" />
           </div>
-          <h2 className="text-5xl font-black text-stone-900 tracking-tight leading-none">תוספי מזון (E-Numbers)</h2>
-          <p className="text-xl text-stone-500 font-medium leading-relaxed">
-            מאגר מידע על תוספי מזון נפוצים, תפקידם הטכנולוגי והערות רגולטוריות.
-          </p>
+          <div>
+            <h2 className="text-xl font-black text-stone-900 tracking-tight">מילון תוספי מזון (E-Numbers)</h2>
+            <p className="text-xs text-stone-400 font-bold uppercase tracking-widest mt-0.5">ניהול הגבלות מינון וסימון</p>
+          </div>
         </div>
 
-        <div className="flex flex-wrap gap-4 w-full lg:w-auto items-center">
-          <div className="flex-1 lg:flex-none bg-white border border-stone-200 p-4 rounded-[1.5rem] shadow-sm flex items-center gap-4 min-w-[160px]">
-            <div className="w-12 h-12 bg-blue-50 rounded-2xl flex items-center justify-center shrink-0">
-              <Info className="w-6 h-6 text-blue-600" />
-            </div>
-            <div>
-              <p className="text-[10px] font-black text-stone-400 uppercase tracking-widest">סה"כ תוספים</p>
-              <p className="text-2xl font-black text-stone-900 leading-none mt-1">{additives.length}</p>
-            </div>
+        <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
+          <div className="flex-1 md:flex-none relative h-11 min-w-[240px]">
+            <Search className="absolute right-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-stone-400" />
+            <input 
+              type="text" 
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              className="w-full h-full pr-10 pl-4 bg-white border border-stone-200 rounded-xl focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 outline-none transition-all font-bold text-sm shadow-sm"
+              placeholder="חפש תוסף..."
+            />
           </div>
+
+          <div className="relative h-11 min-w-[200px]">
+            <Filter className="absolute right-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-stone-400" />
+            <select 
+              value={filterCategory}
+              onChange={(e) => setFilterCategory(e.target.value)}
+              className="w-full h-full pr-10 pl-4 bg-white border border-stone-200 rounded-xl focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 outline-none transition-all font-bold text-sm appearance-none cursor-pointer"
+            >
+              <option value="all">כל הקטגוריות</option>
+              {additiveCategories.map(cat => (
+                <option key={cat} value={cat}>{cat}</option>
+              ))}
+            </select>
+          </div>
+          
           {isAdmin && (
             <button 
               onClick={() => handleOpenModal()}
-              className="flex items-center gap-2 bg-stone-900 text-white px-8 py-4 rounded-2xl font-bold hover:bg-stone-800 transition-all shadow-lg shadow-stone-100"
+              className="h-11 px-6 bg-stone-900 text-white rounded-xl font-bold hover:bg-stone-800 transition-all text-sm flex items-center gap-2 shadow-lg shadow-stone-200"
             >
-              <Plus className="w-5 h-5" />
-              הוסף תוסף חדש
+              <Plus className="w-4 h-4" />
+              הוסף תוסף
             </button>
           )}
         </div>
       </div>
 
-      {/* Filters */}
-      <div className="flex flex-col md:flex-row gap-4">
-        <div className="flex-1 relative">
-          <Search className="absolute right-4 top-1/2 -translate-y-1/2 w-5 h-5 text-stone-400" />
-          <input 
-            type="text" 
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder="חפש לפי מספר E או שם..."
-            className="w-full pr-12 pl-4 py-4 bg-white border border-stone-200 rounded-2xl focus:ring-2 focus:ring-blue-500 outline-none transition-all shadow-sm font-bold"
-          />
-        </div>
-        <div className="relative min-w-[200px]">
-          <Filter className="absolute right-4 top-1/2 -translate-y-1/2 w-5 h-5 text-stone-400" />
-          <select 
-            value={filterCategory}
-            onChange={(e) => setFilterCategory(e.target.value)}
-            className="w-full pr-12 pl-4 py-4 bg-white border border-stone-200 rounded-2xl focus:ring-2 focus:ring-blue-500 outline-none transition-all shadow-sm font-bold appearance-none"
-          >
-            <option value="all">כל הקטגוריות</option>
-            {additiveCategories.map(cat => (
-              <option key={cat} value={cat}>{cat}</option>
-            ))}
-          </select>
-        </div>
-      </div>
-
-      {/* List */}
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
-        <AnimatePresence mode="popLayout">
-          {filteredAdditives.map((additive) => (
-            <motion.div
-              layout
-              key={additive.id}
-              initial={{ opacity: 0, scale: 0.9 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.9 }}
-              className={`bg-white border rounded-[2rem] overflow-hidden transition-all duration-300 group ${
-                expandedId === additive.id ? 'ring-2 ring-blue-500 shadow-xl' : 'border-stone-200 shadow-sm hover:shadow-md'
-              }`}
-            >
-              <div 
-                className="p-6 cursor-pointer"
-                onClick={() => setExpandedId(expandedId === additive.id ? null : additive.id)}
-              >
-                <div className="flex justify-between items-start mb-4">
-                  <div className="flex items-center gap-3">
-                    <div className="px-3 py-1 bg-stone-900 text-white rounded-lg font-black text-sm">
+      {/* Main Table Content */}
+      <div className="flex-1 overflow-x-auto">
+        <table className="w-full text-right border-collapse min-w-[1000px]">
+          <thead className="sticky top-0 bg-white z-10">
+            <tr className="border-b border-stone-100">
+              <th className="px-6 py-4 text-[11px] font-black text-stone-400 uppercase tracking-widest">מספר E</th>
+              <th className="px-6 py-4 text-[11px] font-black text-stone-400 uppercase tracking-widest">שם התוסף</th>
+              <th className="px-6 py-4 text-[11px] font-black text-stone-400 uppercase tracking-widest">קטגוריה</th>
+              <th className="px-6 py-4 text-[11px] font-black text-stone-400 uppercase tracking-widest text-center">אלרגן</th>
+              <th className="px-6 py-4 text-[11px] font-black text-stone-400 uppercase tracking-widest text-center">מגבלות</th>
+              <th className="px-6 py-4 text-[11px] font-black text-stone-400 uppercase tracking-widest text-left">פעולות</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-stone-50">
+            {filteredAdditives.map((additive) => (
+              <React.Fragment key={additive.id}>
+                <tr 
+                  className={`hover:bg-stone-50/50 transition-colors group cursor-pointer ${expandedId === additive.id ? 'bg-blue-50/30' : ''}`}
+                  onClick={() => setExpandedId(expandedId === additive.id ? null : additive.id)}
+                >
+                  <td className="px-6 py-4">
+                    <div className="px-2 py-1 bg-stone-900 text-white rounded font-black text-xs inline-block">
                       {additive.e_number}
                     </div>
-                    {additive.is_allergen && (
-                      <div className="flex items-center gap-1 px-2 py-0.5 bg-red-50 text-red-600 rounded-md text-[10px] font-black uppercase border border-red-100">
+                  </td>
+                  <td className="px-6 py-4">
+                    <p className="font-bold text-stone-900">{additive.name_he}</p>
+                    <p className="text-[10px] text-stone-400 font-bold uppercase tracking-wide">{additive.name_en}</p>
+                  </td>
+                  <td className="px-6 py-4">
+                    <span className="px-2.5 py-1 bg-blue-50 text-blue-700 rounded-md text-[10px] font-black uppercase tracking-tight">
+                      {additive.category_he}
+                    </span>
+                  </td>
+                  <td className="px-6 py-4 text-center">
+                    {additive.is_allergen ? (
+                      <div className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-red-50 text-red-700 rounded-full text-[10px] font-black border border-red-100">
                         <AlertTriangle className="w-3 h-3" />
-                        אלרגן
+                        כן
                       </div>
+                    ) : (
+                      <span className="text-stone-300">-</span>
                     )}
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {isAdmin && (
-                      <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                        <button 
-                          onClick={(e) => { e.stopPropagation(); handleOpenModal(additive); }}
-                          className="p-2 text-stone-400 hover:text-blue-600 hover:bg-blue-50 rounded-xl transition-all"
-                        >
-                          <Edit2 className="w-4 h-4" />
-                        </button>
-                        <button 
-                          onClick={(e) => { e.stopPropagation(); setAdditiveToDelete(additive); }}
-                          className="p-2 text-stone-400 hover:text-red-600 hover:bg-red-50 rounded-xl transition-all"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    )}
-                    {expandedId === additive.id ? <ChevronUp className="text-stone-400" /> : <ChevronDown className="text-stone-400" />}
-                  </div>
-                </div>
-
-                <h3 className="text-xl font-black text-stone-900 mb-1">{additive.name_he}</h3>
-                <p className="text-sm text-stone-400 font-bold mb-4">{additive.name_en}</p>
-
-                <div className="flex flex-wrap gap-2">
-                  <span className="px-3 py-1 bg-blue-50 text-blue-700 rounded-full text-[10px] font-black uppercase tracking-wider">
-                    {additive.category_he}
-                  </span>
-                </div>
-              </div>
-
-              <AnimatePresence>
-                {expandedId === additive.id && (
-                  <motion.div
-                    initial={{ height: 0 }}
-                    animate={{ height: 'auto' }}
-                    exit={{ height: 0 }}
-                    className="overflow-hidden bg-stone-50 border-t border-stone-100"
-                  >
-                    <div className="p-6 space-y-4">
-                      {additive.notes_he && (
-                        <div className="space-y-2">
-                          <p className="text-[10px] font-black text-stone-400 uppercase tracking-widest">הערות רגולטוריות</p>
-                          <p className="text-sm text-stone-700 font-medium leading-relaxed bg-white p-3 rounded-xl border border-stone-200">
-                            {additive.notes_he}
-                          </p>
+                  </td>
+                  <td className="px-6 py-4 text-center">
+                    <div className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-stone-100 text-stone-600 rounded-full text-xs font-bold ring-1 ring-inset ring-stone-200/50">
+                      {limits.filter(l => l.additive_id === additive.id).length}
+                    </div>
+                  </td>
+                  <td className="px-6 py-4 text-left">
+                    <div className="flex justify-end items-center gap-3">
+                      {isAdmin && (
+                        <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                          <button 
+                            onClick={(e) => { e.stopPropagation(); handleOpenModal(additive); }}
+                            className="p-2 text-stone-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-all"
+                          >
+                            <Edit2 className="w-4 h-4" />
+                          </button>
+                          <button 
+                            onClick={(e) => { e.stopPropagation(); setAdditiveToDelete(additive); }}
+                            className="p-2 text-stone-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-all"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
                         </div>
                       )}
-                      
-                      <div className="grid grid-cols-2 gap-4">
-                        <div className="p-3 bg-white rounded-xl border border-stone-200">
-                          <p className="text-[10px] font-black text-stone-400 uppercase tracking-widest mb-1">מספר INS</p>
-                          <p className="font-bold text-stone-900">{additive.ins_number || additive.e_number.replace('E', '')}</p>
+                      <ChevronDown className={`w-4 h-4 text-stone-300 transition-transform duration-300 ${expandedId === additive.id ? 'rotate-180' : ''}`} />
+                    </div>
+                  </td>
+                </tr>
+                {expandedId === additive.id && (
+                  <tr>
+                    <td colSpan={6} className="px-12 py-8 bg-stone-50/50 border-b border-stone-100 shadow-inner">
+                      <div className="grid grid-cols-1 lg:grid-cols-2 gap-12">
+                        {/* Regulation Notes */}
+                        <div className="space-y-4">
+                          <h4 className="text-[10px] font-black text-stone-400 uppercase tracking-[0.2em] flex items-center gap-2">
+                            <Info className="w-3 h-3" />
+                            מידע רגולטורי
+                          </h4>
+                          <div className="bg-white p-4 rounded-2xl border border-stone-200 space-y-4">
+                            <div className="grid grid-cols-2 gap-4">
+                              <div className="p-3 bg-stone-50 rounded-xl">
+                                <p className="text-[9px] font-black text-stone-400 uppercase mb-1">מספר INS</p>
+                                <p className="font-bold text-stone-900">{additive.ins_number || additive.e_number.replace('E', '')}</p>
+                              </div>
+                              <div className="p-3 bg-stone-50 rounded-xl">
+                                <p className="text-[9px] font-black text-stone-400 uppercase mb-1">חובת סימון</p>
+                                <p className="font-bold text-stone-900">{additive.is_allergen ? 'כן' : 'לא'}</p>
+                              </div>
+                            </div>
+                            {additive.notes_he && (
+                              <div className="pt-2">
+                                <p className="text-[9px] font-black text-stone-400 uppercase mb-2">הערות שימוש</p>
+                                <p className="text-sm text-stone-700 font-medium leading-relaxed">{additive.notes_he}</p>
+                              </div>
+                            )}
+                          </div>
                         </div>
-                        <div className="p-3 bg-white rounded-xl border border-stone-200">
-                          <p className="text-[10px] font-black text-stone-400 uppercase tracking-widest mb-1">סטטוס אלרגן</p>
-                          <div className="flex items-center gap-2">
-                            {additive.is_allergen ? (
-                              <>
-                                <AlertCircle className="w-4 h-4 text-red-500" />
-                                <span className="text-xs font-bold text-red-600">חובת סימון</span>
-                              </>
+
+                        {/* Limits Table */}
+                        <div className="space-y-4">
+                          <h4 className="text-[10px] font-black text-stone-400 uppercase tracking-[0.2em] flex items-center gap-2">
+                            <AlertCircle className="w-3 h-3" />
+                            מגבלות מינון (ML)
+                          </h4>
+                          <div className="bg-white rounded-2xl border border-stone-200 overflow-hidden">
+                            {limits.filter(l => l.additive_id === additive.id).length > 0 ? (
+                              <table className="w-full text-right text-xs">
+                                <thead className="bg-stone-50 border-b border-stone-100">
+                                  <tr>
+                                    <th className="px-4 py-3 font-black text-stone-400 uppercase tracking-widest text-[9px]">קטגוריית מזון</th>
+                                    <th className="px-4 py-3 font-black text-stone-400 uppercase tracking-widest text-[9px] text-center">מינון מקסימלי</th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-stone-50">
+                                  {limits.filter(l => l.additive_id === additive.id).map(limit => (
+                                    <tr key={limit.id}>
+                                      <td className="px-4 py-3 font-bold text-stone-700">
+                                        {categories.find(c => c.id === limit.category_id)?.category_name_he || 'כללי'}
+                                      </td>
+                                      <td className="px-4 py-3 font-black text-stone-900 text-center">
+                                        {limit.is_gmp ? (
+                                          <span className="px-2 py-0.5 bg-emerald-50 text-emerald-600 rounded">Good Manufacturing Practice</span>
+                                        ) : (
+                                          `${limit.max_level_mg_kg} mg/kg`
+                                        )}
+                                      </td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
                             ) : (
-                              <>
-                                <CheckCircle2 className="w-4 h-4 text-emerald-500" />
-                                <span className="text-xs font-bold text-emerald-600">ללא חובת סימון</span>
-                              </>
+                              <div className="p-8 text-center text-xs text-stone-400 font-bold italic">
+                                לא נמצאו מגבלות ספציפיות במאגר
+                              </div>
                             )}
                           </div>
                         </div>
                       </div>
-
-                      {/* Additive Limits Display */}
-                      <div className="space-y-2">
-                        <p className="text-[10px] font-black text-stone-400 uppercase tracking-widest">מגבלות מינון (ML)</p>
-                        <div className="bg-white rounded-xl border border-stone-200 overflow-hidden">
-                          {limits.filter(l => l.additive_id === additive.id).length > 0 ? (
-                            <table className="w-full text-right text-sm">
-                              <thead className="bg-stone-50 border-b border-stone-100">
-                                <tr>
-                                  <th className="px-4 py-2 font-black text-stone-400 text-[10px]">קטגוריה</th>
-                                  <th className="px-4 py-2 font-black text-stone-400 text-[10px]">מינון מקסימלי</th>
-                                </tr>
-                              </thead>
-                              <tbody className="divide-y divide-stone-50">
-                                {limits.filter(l => l.additive_id === additive.id).map(limit => (
-                                  <tr key={limit.id}>
-                                    <td className="px-4 py-2 font-bold text-stone-700">
-                                      {categories.find(c => c.id === limit.category_id)?.category_name_he || 'קטגוריה לא ידועה'}
-                                    </td>
-                                    <td className="px-4 py-2 font-black text-stone-900">
-                                      {limit.is_gmp ? 'GMP' : `${limit.max_level_mg_kg} mg/kg`}
-                                    </td>
-                                  </tr>
-                                ))}
-                              </tbody>
-                            </table>
-                          ) : (
-                            <div className="p-4 text-center text-xs text-stone-400 font-bold">
-                              לא הוגדרו מגבלות מינון לתוסף זה
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  </motion.div>
+                    </td>
+                  </tr>
                 )}
-              </AnimatePresence>
-            </motion.div>
-          ))}
-        </AnimatePresence>
+              </React.Fragment>
+            ))}
+          </tbody>
+        </table>
+
+        {filteredAdditives.length === 0 && (
+          <div className="p-20 text-center">
+            <div className="w-16 h-16 bg-stone-50 rounded-2xl flex items-center justify-center mx-auto mb-4">
+              <Info className="w-8 h-8 text-stone-200" />
+            </div>
+            <p className="text-stone-500 font-bold">לא נמצאו תוספים העונים לחיפוש</p>
+          </div>
+        )}
       </div>
 
       {filteredAdditives.length === 0 && (
@@ -437,18 +441,11 @@ export const FoodAdditivesManager: React.FC<FoodAdditivesManagerProps> = ({
       {/* Add/Edit Modal */}
       <AnimatePresence>
         {isModalOpen && (
-          <div className="fixed inset-0 z-[100] flex items-center justify-center p-4" dir="rtl">
+          <div className="fixed inset-0 z-[100] bg-stone-900/40 backdrop-blur-sm overflow-hidden flex items-center justify-center p-4 outline-none" dir="rtl">
             <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setIsModalOpen(false)}
-              className="fixed inset-0 bg-stone-900/80 backdrop-blur-md"
-            />
-            <motion.div
-              initial={{ opacity: 0, scale: 0.9, y: 20 }}
+              initial={{ opacity: 0, scale: 0.95, y: 20 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.9, y: 20 }}
+              exit={{ opacity: 0, scale: 0.95, y: 20 }}
               className="relative w-full max-w-2xl bg-white rounded-[2.5rem] shadow-2xl overflow-hidden max-h-[90vh] flex flex-col"
             >
               <div className="p-8 border-b border-stone-100 flex items-center justify-between shrink-0 bg-white">
@@ -539,7 +536,7 @@ export const FoodAdditivesManager: React.FC<FoodAdditivesManagerProps> = ({
                 </div>
 
                 <div className="group">
-                  <label className="block text-xs font-black text-stone-400 uppercase tracking-widest mb-2 px-1">הערות רגולטוריות</label>
+                  <label className="block text-[11px] font-black text-stone-400 uppercase mb-2 px-1 leading-tight">הערות רגולטוריות</label>
                   <textarea
                     value={formData.notes_he}
                     onChange={e => setFormData({ ...formData, notes_he: e.target.value })}
@@ -651,12 +648,12 @@ export const FoodAdditivesManager: React.FC<FoodAdditivesManagerProps> = ({
       {/* Delete Confirmation */}
       <AnimatePresence>
         {additiveToDelete && (
-          <div className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-stone-900/40 backdrop-blur-sm" dir="rtl">
+          <div className="fixed inset-0 z-[110] bg-stone-900/40 backdrop-blur-sm overflow-hidden flex items-center justify-center p-4" dir="rtl">
             <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              className="w-full max-w-md bg-white rounded-3xl shadow-2xl p-8 text-center"
+              initial={{ opacity: 0, scale: 0.95, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 10 }}
+              className="relative w-full max-w-md bg-white rounded-3xl shadow-2xl p-8 text-center"
             >
               <div className="w-16 h-16 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-6">
                 <Trash2 className="w-8 h-8 text-red-600" />

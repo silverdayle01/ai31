@@ -18,7 +18,9 @@ export interface SubIngredient {
   foodId: string;
   nameHe: string;
   weightPer100g: number;
-  percentage: number;
+  percentage?: number;
+  QUIDString?: string;
+  subIngredients?: SubIngredient[];
 }
 
 export interface Food {
@@ -43,9 +45,13 @@ export interface Food {
   servings?: FoodServing[];
   subIngredients?: SubIngredient[];
   calculateNutrientsFromSubIngredients?: boolean;
+  recipeId?: string;
+  containsAllergens?: string[];
+  mayContainAllergens?: string[];
 }
 
 export interface RecipeIngredient {
+  instanceId: string;
   foodId: string;
   nameHe: string;
   weight: number;
@@ -53,6 +59,8 @@ export interface RecipeIngredient {
   water_100g?: number;
   solids?: number;
   subIngredients?: SubIngredient[];
+  percentage?: number;
+  QUIDString?: string;
 }
 
 export interface Recipe {
@@ -65,14 +73,24 @@ export interface Recipe {
   userId: string;
   cooking_factor_id?: string;
   food_category_id?: string;
+  isCompositeIngredient?: boolean;
+  linkedFoodId?: string;
   labelConfig?: {
     selectedNutrients: string[];
     servingSize: number;
     servingSizes?: number[];
     showLabel: boolean;
+    arabicEnabled?: boolean;
   };
   createdAt?: any;
   updatedAt?: any;
+  containsAllergens?: string[];
+  mayContainAllergens?: string[];
+  status: 'draft' | 'active';
+  allergenExplanations?: Record<string, {
+    source: 'manual' | 'ai' | 'keyword' | 'ingredient' | 'environment';
+    explanation: string;
+  }>;
 }
 
 export interface CookingFactor {
@@ -101,7 +119,10 @@ export interface FoodCategory {
   id?: string;
   category_name_he: string;
   description?: string;
+  evaporation_factor?: number; // Added for Water Loss calculation (0-1)
 }
+
+export type AppTab = 'dashboard' | 'recipes' | 'builder' | 'foods' | 'maintenance' | 'users' | 'settings';
 
 export interface AdditiveLimit {
   id?: string;
@@ -110,4 +131,34 @@ export interface AdditiveLimit {
   max_level_mg_kg?: number;
   is_gmp: boolean;
   created_at?: any;
+}
+
+export interface AllergenMaster {
+  id?: string;
+  name_he: string;
+  name_en: string;
+  name_ar?: string; // Added for Arabic support
+  eu_ref_code: string;
+  is_active: boolean;
+}
+
+export interface AllergenKeyword {
+  id?: string;
+  allergen_id: string;
+  keyword: string;
+  is_exemption: boolean;
+  notes?: string;
+}
+
+export interface LabelVersion {
+  id?: string;
+  recipeId: string;
+  title: string;
+  servingSizes?: number[];
+  selectedNutrients?: string[];
+  type?: 'nutrition' | 'allergen';
+  content?: any;
+  config?: any;
+  createdAt?: any;
+  userId: string;
 }
