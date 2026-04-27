@@ -1,242 +1,80 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // ===============================================================
-    // Assumed Data Model (Consolidated Structure)
-    // ===============================================================
-    //
-    // Collection: foods
-    // Fields: 
-    //   - id: string (required)
-    //   - source: string (required, e.g., 'USDA', 'USER', 'FILE')
-    //   - source_record_id: number/string (required)
-    //   - data_type: string (required)
-    //   - name_en: string (required)
-    //   - name_he: string (optional)
-    //   - description: string (optional)
-    //   - category: string (required)
-    //   - base_unit: string (required, e.g., '100g')
-    //   - ingredients_text: string (optional)
-    //   - brand: string (optional)
-    //   - barcode: string (optional)
-    //   - aliases: map { he: list<string> } (optional)
-    //   - publication_date: string (optional)
-    //   - last_synced_at: timestamp (required)
-    //   - nutrients: list<map> (required)
-    //   - servings: list<map> (required)
-    //
-    // ===============================================================
+    
+    match /{document=**} {
+      allow read, write: if false;
+    }
 
-    function isAuthenticated() {
+    function isSignedIn() {
       return request.auth != null;
     }
 
-    function isOwner(userId) {
-      return isAuthenticated() && request.auth.uid == userId;
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
     }
 
-    function isAdmin() {
-      let isVerifiedUser = isAuthenticated() && request.auth.token.email == "061albert@gmail.com";
-      let isDbAdmin = isAuthenticated() && exists(/databases/$(database)/documents/users/$(request.auth.uid)) && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
-      return isVerifiedUser || isDbAdmin;
+    function hasPermission(module, level) {
+      let user = get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+      return user.role == 'admin' || 
+             (user.permissions != null && 
+              user.permissions[module] != null && 
+              (user.permissions[module] == level || (level == 'read' && user.permissions[module] == 'write')));
     }
 
-    function isValidFood(data) {
-      let isCamel = data.keys().hasAll(['source', 'nameEn', 'nutrients']);
-      let isSnake = data.keys().hasAll(['source', 'name_en', 'nutrients']);
-
-      return isAuthenticated() && (isCamel || isSnake) &&
-        data.source is string && data.source.size() < 100 &&
-        (!('nameEn' in data) || (data.nameEn is string && data.nameEn.size() > 0 && data.nameEn.size() < 2000)) &&
-        (!('name_en' in data) || (data.name_en is string && data.name_en.size() > 0 && data.name_en.size() < 2000)) &&
-        data.nutrients is list && data.nutrients.size() < 500 &&
-        (!('id' in data) || data.id is string) &&
-        (!('userId' in data) || data.userId == request.auth.uid || isAdmin()) &&
-        (!('dataType' in data) || data.dataType is string) &&
-        (!('data_type' in data) || data.data_type is string) &&
-        (!('sourceRecordId' in data) || (data.sourceRecordId is string || data.sourceRecordId is number)) &&
-        (!('source_record_id' in data) || (data.source_record_id is string || data.source_record_id is number)) &&
-        (!('recipeId' in data) || data.recipeId is string) &&
-        (!('category' in data) || data.category == null || (data.category is string && data.category.size() < 500)) &&
-        (!('nameHe' in data) || data.nameHe == null || (data.nameHe is string && data.nameHe.size() < 2000)) &&
-        (!('name_he' in data) || data.name_he == null || (data.name_he is string && data.name_he.size() < 2000)) &&
-        (!('description' in data) || data.description == null || (data.description is string && data.description.size() < 10000)) &&
-        (!('descriptionHe' in data) || data.descriptionHe == null || (data.descriptionHe is string && data.descriptionHe.size() < 10000)) &&
-        (!('description_he' in data) || data.description_he == null || (data.description_he is string && data.description_he.size() < 10000)) &&
-        (!('baseUnit' in data) || data.baseUnit is string) &&
-        (!('base_unit' in data) || data.base_unit is string) &&
-        (!('servings' in data) || (data.servings is list && data.servings.size() < 100)) &&
-        (!('subIngredients' in data) || (data.subIngredients is list && data.subIngredients.size() < 200)) &&
-        (!('sub_ingredients' in data) || (data.sub_ingredients is list && data.sub_ingredients.size() < 200)) &&
-        (!('lastSyncedAt' in data) || data.lastSyncedAt is timestamp) &&
-        (!('last_synced_at' in data) || data.last_synced_at is timestamp) &&
-        (!('createdAt' in data) || data.createdAt is timestamp) &&
-        (!('created_at' in data) || data.created_at is timestamp) &&
-        (!('isCompositeIngredient' in data) || data.isCompositeIngredient is bool) &&
-        (!('aliases' in data) || (data.aliases is map && (!('he' in data.aliases) || (data.aliases.he is list && data.aliases.he.size() < 100))));
-    }
-
-    function isValidRecipe(data) {
-      return isAuthenticated() &&
-        data.keys().hasAll(['name', 'totalWeight', 'ingredients', 'userId']) &&
-        data.name is string && data.name.size() > 0 && data.name.size() < 1000 &&
-        data.totalWeight is number && data.totalWeight >= 0 &&
-        (!('netWeight' in data) || data.netWeight == null || (data.netWeight is number && data.netWeight >= 0)) &&
-        (!('cooking_factor_id' in data) || data.cooking_factor_id == null || (data.cooking_factor_id is string && data.cooking_factor_id.size() < 200)) &&
-        (!('food_category_id' in data) || data.food_category_id == null || (data.food_category_id is string && data.food_category_id.size() < 200)) &&
-        (!('isCompositeIngredient' in data) || data.isCompositeIngredient is bool) &&
-        (!('linkedFoodId' in data) || data.linkedFoodId == null || data.linkedFoodId is string) &&
-        (!('nutrientsSummary' in data) || data.nutrientsSummary is map) &&
-        (!('labelConfig' in data) || data.labelConfig is map) &&
-        (!('updatedAt' in data) || data.updatedAt is timestamp) &&
-        (!('createdAt' in data) || data.createdAt is timestamp) &&
-        data.ingredients is list && data.ingredients.size() < 200 &&
-        data.userId == request.auth.uid;
-    }
-
-    function isValidCookingFactor(data) {
-      return isAuthenticated() &&
-        data.keys().hasAll(['process_name_he', 'yield_factor']) &&
-        data.process_name_he is string && data.process_name_he.size() > 0 && data.process_name_he.size() < 200 &&
-        data.yield_factor is number && data.yield_factor >= 0 && data.yield_factor <= 10 &&
-        (!('process_name_en' in data) || data.process_name_en == null || (data.process_name_en is string && data.process_name_en.size() < 200)) &&
-        (!('category' in data) || data.category == null || (data.category is string && data.category.size() < 200)) &&
-        (!('description' in data) || data.description == null || (data.description is string && data.description.size() < 1000));
-    }
-
-    function isValidFoodAdditive(data) {
-      return isAuthenticated() &&
-        data.keys().hasAll(['e_number', 'name_he', 'is_allergen']) &&
-        data.e_number is string && data.e_number.size() > 0 && data.e_number.size() < 20 &&
-        data.name_he is string && data.name_he.size() > 0 && data.name_he.size() < 500 &&
-        data.is_allergen is bool &&
-        (!('name_en' in data) || data.name_en == null || (data.name_en is string && data.name_en.size() < 500)) &&
-        (!('category_he' in data) || data.category_he == null || (data.category_he is string && data.category_he.size() < 500)) &&
-        (!('ins_number' in data) || data.ins_number == null || (data.ins_number is string && data.ins_number.size() < 20)) &&
-        (!('notes_he' in data) || data.notes_he == null || (data.notes_he is string && data.notes_he.size() < 2000));
-    }
-
-    function isValidFoodCategory(data) {
-      return isAuthenticated() &&
-        data.keys().hasAll(['category_name_he']) &&
-        data.category_name_he is string && data.category_name_he.size() > 0 && data.category_name_he.size() < 200 &&
-        (!('description' in data) || data.description == null || (data.description is string && data.description.size() < 1000));
-    }
-
-    function isValidAdditiveLimit(data) {
-      return isAuthenticated() &&
-        data.keys().hasAll(['additive_id', 'category_id', 'is_gmp']) &&
-        data.additive_id is string && data.additive_id.size() > 0 &&
-        data.category_id is string && data.category_id.size() > 0 &&
-        data.is_gmp is bool &&
-        (!('max_level_mg_kg' in data) || data.max_level_mg_kg == null || data.max_level_mg_kg is number);
-    }
-
-    function isValidAllergenMaster(data) {
-      return isAuthenticated() &&
-        data.keys().hasAll(['name_he', 'name_en']) &&
-        data.name_he is string && data.name_he.size() > 0 && data.name_he.size() < 200 &&
-        data.name_en is string && data.name_en.size() > 0 && data.name_en.size() < 200 &&
-        (!('eu_ref_code' in data) || data.eu_ref_code is string) &&
-        (!('is_active' in data) || data.is_active is bool);
-    }
-
-    function isValidAllergenKeyword(data) {
-      return isAuthenticated() &&
-        data.keys().hasAll(['allergen_id', 'keyword']) &&
-        data.allergen_id is string && data.allergen_id.size() > 0 &&
-        data.keyword is string && data.keyword.size() > 0 && data.keyword.size() < 200 &&
-        (!('is_exemption' in data) || data.is_exemption is bool) &&
-        (!('notes' in data) || data.notes is string);
-    }
-
-    function isValidLabelVersion(data) {
-      return isAuthenticated() &&
-        data.keys().hasAll(['recipeId', 'title', 'servingSizes', 'selectedNutrients', 'userId']) &&
-        data.recipeId is string && data.recipeId.size() > 0 &&
-        data.title is string && data.title.size() > 0 && data.title.size() < 200 &&
-        data.servingSizes is list && data.servingSizes.size() < 20 &&
-        data.selectedNutrients is list && data.selectedNutrients.size() < 200 &&
-        data.userId == request.auth.uid &&
-        (!('config' in data) || data.config is map) &&
-        (!('createdAt' in data) || data.createdAt is timestamp);
-    }
-
-    match /foods/{foodId} {
-      allow read: if isAuthenticated();
-      allow create: if isAuthenticated() && (isAdmin() || isValidFood(request.resource.data));
-      allow update: if isAuthenticated() && (isAdmin() || (isValidFood(request.resource.data) && (!('userId' in resource.data) || resource.data.userId == request.auth.uid)));
-      allow delete: if isAdmin();
-    }
-
-    match /recipes/{recipeId} {
-      allow read: if isAuthenticated() && (isAdmin() || !('userId' in resource.data) || resource.data.userId == request.auth.uid);
-      allow create: if isAuthenticated() && (isAdmin() || isValidRecipe(request.resource.data));
-      allow update: if isAuthenticated() && (isAdmin() || (isValidRecipe(request.resource.data) && (!('userId' in resource.data) || resource.data.userId == request.auth.uid)));
-      allow delete: if isAuthenticated() && (isAdmin() || !('userId' in resource.data) || resource.data.userId == request.auth.uid);
-    }
-
-    match /food_servings/{servingId} {
-      allow read: if isAuthenticated();
-      allow create, update, delete: if isAdmin();
-    }
-
-    match /food_nutrients/{nutrientId} {
-      allow read: if isAuthenticated();
-      allow create, update, delete: if isAdmin();
-    }
-
-    match /food_raw_data/{docId} {
-      allow read: if isAuthenticated();
-      allow create, update, delete: if isAdmin();
+    function isGlobalAdmin() {
+      return request.auth.token.email == '061albert@gmail.com' || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
     }
 
     match /users/{userId} {
-      allow read: if isOwner(userId) || isAdmin();
-      allow write: if isOwner(userId) || isAdmin();
+      allow get: if isEmailVerified() && (request.auth.uid == userId || hasPermission('users', 'read'));
+      allow list: if isEmailVerified() && hasPermission('users', 'read');
+      allow create: if isEmailVerified() && (request.auth.uid == userId || hasPermission('users', 'write'));
+      allow update: if isEmailVerified() && (request.auth.uid == userId || hasPermission('users', 'write'));
     }
 
-    match /cooking_factors/{factorId} {
-      allow read: if isAuthenticated();
-      allow create, update, delete: if isAuthenticated(); // Allowing any auth user for now as per request "option to update and delete via UI"
+    match /foods/{foodId} {
+      allow read: if isEmailVerified() && hasPermission('foods', 'read');
+      allow write: if isEmailVerified() && hasPermission('foods', 'write');
     }
 
-    match /additive_limits/{document=**} {
-      allow read: if isAuthenticated();
-      allow write: if isAdmin();
+    match /recipes/{recipeId} {
+      allow read: if isEmailVerified() && hasPermission('recipes', 'read');
+      allow create: if isEmailVerified() && hasPermission('recipes', 'write');
+      allow update, delete: if isEmailVerified() && hasPermission('recipes', 'write');
     }
 
-    match /food_additives/{additiveId} {
-      allow read: if isAuthenticated();
-      allow write: if isAdmin();
+    match /cooking_factors/{id} {
+      allow read: if isEmailVerified() && hasPermission('maintenance', 'read');
+      allow write: if isEmailVerified() && hasPermission('maintenance', 'write');
     }
-
-    match /food_categories/{categoryId} {
-      allow read: if isAuthenticated();
-      allow write: if isAdmin();
+    match /food_additives/{id} {
+      allow read: if isEmailVerified() && hasPermission('maintenance', 'read');
+      allow write: if isEmailVerified() && hasPermission('maintenance', 'write');
     }
-    
-    match /allergens_master/{allergenId} {
-      allow read: if isAuthenticated();
-      allow write: if isAdmin();
+    match /additive_limits/{id} {
+      allow read: if isEmailVerified() && hasPermission('maintenance', 'read');
+      allow write: if isEmailVerified() && hasPermission('maintenance', 'write');
     }
-
-    match /allergen_keywords/{keywordId} {
-      allow read: if isAuthenticated();
-      allow write: if isAdmin();
+    match /allergens_master/{id} {
+      allow read: if isEmailVerified() && hasPermission('maintenance', 'read');
+      allow write: if isEmailVerified() && hasPermission('maintenance', 'write');
     }
-
-    match /label_versions/{versionId} {
-      allow read: if isAuthenticated() && (isAdmin() || !('userId' in resource.data) || resource.data.userId == request.auth.uid);
-      allow create: if isAuthenticated() && (isAdmin() || isValidLabelVersion(request.resource.data));
-      allow update: if isAuthenticated() && (isAdmin() || (isValidLabelVersion(request.resource.data) && (!('userId' in resource.data) || resource.data.userId == request.auth.uid)));
-      allow delete: if isAuthenticated() && (isAdmin() || !('userId' in resource.data) || resource.data.userId == request.auth.uid);
+    match /allergen_keywords/{id} {
+      allow read: if isEmailVerified() && hasPermission('maintenance', 'read');
+      allow write: if isEmailVerified() && hasPermission('maintenance', 'write');
     }
-    
-    // Legacy support (optional, but user said "delete old")
-    match /ingredients/{ingredientId} {
-      allow read: if isAuthenticated();
-      allow delete: if isAdmin();
+    match /food_categories/{id} {
+      allow read: if isEmailVerified() && hasPermission('maintenance', 'read');
+      allow write: if isEmailVerified() && hasPermission('maintenance', 'write');
+    }
+    match /declarations/{id} {
+      allow read: if isEmailVerified() && hasPermission('maintenance', 'read');
+      allow write: if isEmailVerified() && hasPermission('maintenance', 'write');
+    }
+    match /label_versions/{id} {
+      allow read: if isEmailVerified() && hasPermission('recipes', 'read');
+      allow write: if isEmailVerified() && hasPermission('recipes', 'write');
     }
   }
 }

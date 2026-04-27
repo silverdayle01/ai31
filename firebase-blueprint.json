@@ -107,10 +107,21 @@
         "displayName": { "type": "string" },
         "photoURL": { "type": "string" },
         "role": { "type": "string", "enum": ["admin", "user"] },
+        "permissions": {
+          "type": "object",
+          "properties": {
+            "dashboard": { "type": "string", "enum": ["none", "read", "write"] },
+            "recipes": { "type": "string", "enum": ["none", "read", "write"] },
+            "foods": { "type": "string", "enum": ["none", "read", "write"] },
+            "maintenance": { "type": "string", "enum": ["none", "read", "write"] },
+            "users": { "type": "string", "enum": ["none", "read", "write"] },
+            "settings": { "type": "string", "enum": ["none", "read", "write"] }
+          }
+        },
         "createdAt": { "type": "string", "format": "date-time" },
         "lastLogin": { "type": "string", "format": "date-time" }
       },
-      "required": ["uid", "email", "role"]
+      "required": ["email", "role"]
     },
     "CookingFactor": {
       "title": "Cooking Factor",
@@ -209,6 +220,17 @@
         "userId": { "type": "string" }
       },
       "required": ["recipeId", "title", "servingSizes", "selectedNutrients", "userId"]
+    },
+    "Declaration": {
+      "title": "Declaration",
+      "description": "Regulatory declarations, health claims, and warnings.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "text": { "type": "string", "description": "The declaration text in Hebrew" },
+        "category": { "type": "string", "description": "Optional category for grouping" }
+      },
+      "required": ["text"]
     }
   },
   "firestore": {
@@ -263,6 +285,10 @@
     "/label_versions/{versionId}": {
       "schema": "LabelVersion",
       "description": "Saved versions of nutrition labels."
+    },
+    "/declarations/{declarationId}": {
+      "schema": "Declaration",
+      "description": "Collection of regulatory declarations."
     }
   }
 }

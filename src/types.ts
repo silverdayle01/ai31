@@ -86,6 +86,7 @@ export interface Recipe {
   updatedAt?: any;
   containsAllergens?: string[];
   mayContainAllergens?: string[];
+  declarations?: string[]; // IDs of selected declarations
   status: 'draft' | 'active';
   allergenExplanations?: Record<string, {
     source: 'manual' | 'ai' | 'keyword' | 'ingredient' | 'environment';
@@ -124,6 +125,29 @@ export interface FoodCategory {
 
 export type AppTab = 'dashboard' | 'recipes' | 'builder' | 'foods' | 'maintenance' | 'users' | 'settings';
 
+export type PermissionType = 'none' | 'read' | 'write';
+
+export interface UserPermissions {
+  dashboard: PermissionType;
+  recipes: PermissionType;
+  foods: PermissionType;
+  maintenance: PermissionType;
+  users: PermissionType;
+  settings: PermissionType;
+}
+
+export interface SystemUser {
+  id: string;
+  uid?: string;
+  email: string;
+  displayName?: string;
+  photoURL?: string;
+  role: 'admin' | 'user';
+  permissions?: UserPermissions;
+  createdAt: any;
+  lastLogin: any;
+}
+
 export interface AdditiveLimit {
   id?: string;
   additive_id: string;
@@ -161,4 +185,10 @@ export interface LabelVersion {
   config?: any;
   createdAt?: any;
   userId: string;
+}
+
+export interface Declaration {
+  id?: string;
+  text: string;
+  category?: string;
 }

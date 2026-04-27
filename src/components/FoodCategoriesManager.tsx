@@ -63,9 +63,14 @@ function handleFirestoreError(error: unknown, operationType: OperationType, path
 interface FoodCategoriesManagerProps {
   isOpen: boolean;
   onClose: () => void;
+  readOnly?: boolean;
 }
 
-export const FoodCategoriesManager: React.FC<FoodCategoriesManagerProps> = ({ isOpen, onClose }) => {
+export const FoodCategoriesManager: React.FC<FoodCategoriesManagerProps> = ({ 
+  isOpen, 
+  onClose,
+  readOnly = false 
+}) => {
   const [categories, setCategories] = useState<FoodCategory[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);

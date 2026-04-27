@@ -32,13 +32,15 @@ interface FoodAdditivesManagerProps {
   limits: AdditiveLimit[];
   categories: FoodCategory[];
   isAdmin: boolean;
+  readOnly?: boolean;
 }
 
 export const FoodAdditivesManager: React.FC<FoodAdditivesManagerProps> = ({ 
   additives, 
   limits, 
   categories,
-  isAdmin 
+  isAdmin,
+  readOnly = false
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [filterCategory, setFilterCategory] = useState<string>('all');
@@ -260,7 +262,7 @@ export const FoodAdditivesManager: React.FC<FoodAdditivesManagerProps> = ({
             </select>
           </div>
           
-          {isAdmin && (
+          {!readOnly && (
             <button 
               onClick={() => handleOpenModal()}
               className="h-11 px-6 bg-stone-900 text-white rounded-xl font-bold hover:bg-stone-800 transition-all text-sm flex items-center gap-2 shadow-lg shadow-stone-200"
@@ -323,7 +325,7 @@ export const FoodAdditivesManager: React.FC<FoodAdditivesManagerProps> = ({
                   </td>
                   <td className="px-6 py-4 text-left">
                     <div className="flex justify-end items-center gap-3">
-                      {isAdmin && (
+                      {!readOnly && (
                         <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
                           <button 
                             onClick={(e) => { e.stopPropagation(); handleOpenModal(additive); }}

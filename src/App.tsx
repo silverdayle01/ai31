@@ -93,13 +93,18 @@ import {
   SubIngredient,
   AllergenMaster,
   AllergenKeyword,
-  AppTab
+  AppTab,
+  Declaration,
+  PermissionType,
+  UserPermissions,
+  SystemUser
 } from './types';
 import { RecipeBuilder } from './components/RecipeBuilder';
 import { CookingFactorsManager } from './components/CookingFactorsManager';
 import { FoodAdditivesManager } from './components/FoodAdditivesManager';
 import { FoodCategoriesManager } from './components/FoodCategoriesManager';
 import { AllergenManager } from './components/AllergenManager';
+import { DeclarationManager } from './components/DeclarationManager';
 
 // --- Error Handling ---
 enum OperationType {
@@ -245,6 +250,23 @@ export default function AppWithErrorBoundary() {
 function App() {
   const [user, setUser] = useState<User | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [currentUserPermissions, setCurrentUserPermissions] = useState<UserPermissions>({
+    dashboard: 'read',
+    recipes: 'read',
+    foods: 'read',
+    maintenance: 'read',
+    users: 'none',
+    settings: 'none'
+  });
+
+  const hasPermission = (module: keyof UserPermissions, type: 'read' | 'write' = 'read') => {
+    if (isAdmin) return true;
+    const perm = currentUserPermissions[module];
+    if (perm === 'none') return false;
+    if (type === 'write') return perm === 'write';
+    return true; // read or write
+  };
+
   const [isAuthReady, setIsAuthReady] = useState(false);
   const [foods, setFoods] = useState<Food[]>([]);
   const [users, setUsers] = useState<any[]>([]);
@@ -286,7 +308,7 @@ function App() {
   const [isLoading, setIsLoading] = useState(true);
   const [foodToDelete, setFoodToDelete] = useState<Food | null>(null);
   const [activeTab, setActiveTab] = useState<AppTab>('dashboard');
-  const [maintenanceTab, setMaintenanceTab] = useState<'cooking_factors' | 'food_additives' | 'allergens' | 'food_categories'>('cooking_factors');
+  const [maintenanceTab, setMaintenanceTab] = useState<'cooking_factors' | 'food_additives' | 'allergens' | 'food_categories' | 'declarations'>('cooking_factors');
   const [recipes, setRecipes] = useState<Recipe[]>([]);
   const [cookingFactors, setCookingFactors] = useState<CookingFactor[]>([]);
   const [foodAdditives, setFoodAdditives] = useState<FoodAdditive[]>([]);
@@ -294,11 +316,15 @@ function App() {
   const [additiveLimits, setAdditiveLimits] = useState<AdditiveLimit[]>([]);
   const [allergens, setAllergens] = useState<AllergenMaster[]>([]);
   const [allergenKeywords, setAllergenKeywords] = useState<AllergenKeyword[]>([]);
+  const [declarations, setDeclarations] = useState<Declaration[]>([]);
   const [isSeeding, setIsSeeding] = useState(false);
   const [isRecipeModalOpen, setIsRecipeModalOpen] = useState(false);
   const [editingRecipe, setEditingRecipe] = useState<Recipe | null>(null);
   const [newlyCreatedFoodForRecipe, setNewlyCreatedFoodForRecipe] = useState<Food | null>(null);
   const [recipeToDelete, setRecipeToDelete] = useState<Recipe | null>(null);
+  const [userToEditPermissions, setUserToEditPermissions] = useState<SystemUser | null>(null);
+  const [isAddUserModalOpen, setIsAddUserModalOpen] = useState(false);
+  const [newUserEmail, setNewUserEmail] = useState('');
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [recipeViewMode, setRecipeViewMode] = useState<'grid' | 'table'>('grid');
   const [recipeSortConfig, setRecipeSortConfig] = useState<{ key: string; direction: 'asc' | 'desc' }>({ key: 'name', direction: 'asc' });
@@ -512,23 +538,63 @@ function App() {
           }
 
           if (!userDoc.exists()) {
+            const initialPermissions: UserPermissions = isUserAdmin ? {
+              dashboard: 'write',
+              recipes: 'write',
+              foods: 'write',
+              maintenance: 'write',
+              users: 'write',
+              settings: 'write'
+            } : {
+              dashboard: 'read',
+              recipes: 'read',
+              foods: 'read',
+              maintenance: 'read',
+              users: 'none',
+              settings: 'read'
+            };
+
             await setDoc(userDocRef, {
               uid: user.uid,
               email: user.email,
               displayName: user.displayName,
               photoURL: user.photoURL,
               role: isUserAdmin ? 'admin' : 'user',
+              permissions: initialPermissions,
               createdAt: serverTimestamp(),
               lastLogin: serverTimestamp()
             });
+            setCurrentUserPermissions(initialPermissions);
           } else {
+            const data = userDoc.data();
             const updates: any = {
               lastLogin: serverTimestamp(),
               displayName: user.displayName,
               photoURL: user.photoURL
             };
-            if (isUserAdmin && userDoc.data().role !== 'admin') {
+            if (isUserAdmin && data.role !== 'admin') {
               updates.role = 'admin';
+            }
+            // Ensure permissions exist
+            if (!data.permissions) {
+              updates.permissions = isUserAdmin ? {
+                dashboard: 'write',
+                recipes: 'write',
+                foods: 'write',
+                maintenance: 'write',
+                users: 'write',
+                settings: 'write'
+              } : {
+                dashboard: 'read',
+                recipes: 'read',
+                foods: 'read',
+                maintenance: 'read',
+                users: 'none',
+                settings: 'read'
+              };
+              setCurrentUserPermissions(updates.permissions);
+            } else {
+              setCurrentUserPermissions(data.permissions);
             }
             await updateDoc(userDocRef, updates);
           }
@@ -560,6 +626,45 @@ function App() {
 
     return () => unsubscribe();
   }, [isAdmin]);
+
+  const handleAddUser = async (email: string) => {
+    try {
+      const q = query(collection(db, 'users'), where('email', '==', email.toLowerCase()));
+      const snap = await getDocs(q);
+      if (!snap.empty) {
+        alert('משתמש עם אימייל זה כבר קיים במערכת');
+        return;
+      }
+
+      await addDoc(collection(db, 'users'), {
+        email: email.toLowerCase(),
+        role: 'user',
+        permissions: {
+          dashboard: 'read',
+          recipes: 'read',
+          foods: 'read',
+          maintenance: 'read',
+          users: 'none',
+          settings: 'read'
+        },
+        createdAt: serverTimestamp(),
+        lastLogin: null
+      });
+      setIsAddUserModalOpen(false);
+      setNewUserEmail('');
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, 'users');
+    }
+  };
+
+  const handleUpdateUserPermissions = async (userId: string, permissions: UserPermissions) => {
+    try {
+      await updateDoc(doc(db, 'users', userId), { permissions });
+      setUserToEditPermissions(null);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `users/${userId}`);
+    }
+  };
 
   const handleLogin = async () => {
     setLoginError(null);
@@ -1096,9 +1201,18 @@ function App() {
       handleFirestoreError(error, OperationType.LIST, 'allergen_keywords');
     });
 
+    const qDeclarations = query(collection(db, 'declarations'), orderBy('text', 'asc'));
+    const unsubscribeDeclarations = onSnapshot(qDeclarations, (snapshot) => {
+      setDeclarations(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Declaration)));
+    }, (error) => {
+      console.error("Error in declarations snapshot:", error);
+      handleFirestoreError(error, OperationType.LIST, 'declarations');
+    });
+
     return () => {
       unsubscribeAllergens();
       unsubscribeKeywords();
+      unsubscribeDeclarations();
     };
   }, [isAuthReady, user]);
 
@@ -2737,7 +2851,7 @@ function App() {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             onClick={() => setIsMobileMenuOpen(false)}
-            className="fixed inset-0 bg-stone-900/40 backdrop-blur-sm z-[60] md:hidden"
+            className="fixed inset-0 bg-stone-900/40 backdrop-blur-sm z-[60] sm:hidden"
           />
         )}
       </AnimatePresence>
@@ -2746,13 +2860,13 @@ function App() {
       <aside className={`
         fixed inset-y-0 right-0 z-[70] w-72 h-full bg-white border-l border-stone-200 shadow-2xl flex flex-col shrink-0
         transform transition-transform duration-300 ease-in-out
-        md:relative md:translate-x-0 md:shadow-xl
-        ${isMobileMenuOpen ? 'translate-x-0' : 'translate-x-full md:translate-x-0'}
+        sm:relative sm:translate-x-0 sm:shadow-xl
+        ${isMobileMenuOpen ? 'translate-x-0' : 'translate-x-full sm:translate-x-0'}
       `}>
         <div className="p-8 relative">
           <button 
             onClick={() => setIsMobileMenuOpen(false)}
-            className="md:hidden absolute left-4 top-8 p-2 text-stone-400 hover:text-stone-600 rounded-xl"
+            className="sm:hidden absolute left-4 top-8 p-2 text-stone-400 hover:text-stone-600 rounded-xl"
           >
             <X className="w-5 h-5" />
           </button>
@@ -2768,7 +2882,10 @@ function App() {
         </div>
 
         <nav className="flex-1 px-4 space-y-1 overflow-y-auto">
-          {navItems.filter(item => item.id !== 'users' || isAdmin).map(item => (
+          {navItems.filter(item => {
+            const moduleKey = item.id === 'builder' ? 'recipes' : item.id as keyof UserPermissions;
+            return hasPermission(moduleKey);
+          }).map(item => (
             <button
               key={item.id}
               onClick={() => setActiveTab(item.id)}
@@ -2819,12 +2936,18 @@ function App() {
         <div className="p-6 border-t border-stone-100">
            <div className="flex items-center justify-between p-2 bg-stone-50 rounded-2xl">
               <div className="flex items-center gap-3">
-                <img 
-                  src={user.photoURL || ''} 
-                  alt={user.displayName || ''} 
-                  className="w-10 h-10 rounded-xl border-2 border-white shadow-sm"
-                  referrerPolicy="no-referrer"
-                />
+                {user.photoURL ? (
+                  <img 
+                    src={user.photoURL} 
+                    alt={user.displayName || ''} 
+                    className="w-10 h-10 rounded-xl border-2 border-white shadow-sm"
+                    referrerPolicy="no-referrer"
+                  />
+                ) : (
+                  <div className="w-10 h-10 rounded-xl bg-stone-200 flex items-center justify-center text-stone-400">
+                    <UserIcon className="w-5 h-5" />
+                  </div>
+                )}
                 <div className="text-right">
                   <p className="text-[11px] font-black leading-none text-stone-900">{user.displayName?.split(' ')[0]}</p>
                   <p className="text-[9px] text-stone-400 font-bold mt-1 max-w-[100px] truncate">{user.email}</p>
@@ -2844,11 +2967,11 @@ function App() {
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col h-full overflow-hidden relative">
         {/* Global Search Header */}
-        <header className="h-20 bg-white border-b border-stone-100 flex items-center px-4 md:px-10 justify-between shrink-0 sticky top-0 z-40">
+        <header className="h-20 bg-white border-b border-stone-100 flex items-center px-4 sm:px-10 justify-between shrink-0 sticky top-0 z-40">
            <div className="flex items-center gap-4 flex-1">
               <button 
                 onClick={() => setIsMobileMenuOpen(true)}
-                className="md:hidden p-2 text-stone-500 hover:bg-stone-100 rounded-xl transition-all"
+                className="sm:hidden p-2 text-stone-500 hover:bg-stone-100 rounded-xl transition-all"
               >
                 <List className="w-6 h-6" />
               </button>
@@ -2879,7 +3002,7 @@ function App() {
            </div>
         </header>
 
-        <div className="flex-1 overflow-y-auto p-4 md:p-10 bg-[#F8FAFC]">
+        <div className="flex-1 overflow-y-auto p-4 sm:p-10 bg-[#F8FAFC]">
           {activeTab === 'dashboard' && renderDashboard()}
           
           {activeTab === 'foods' && (
@@ -2937,13 +3060,15 @@ function App() {
                   </div>
                 </div>
                 
-                <button
-                  onClick={() => openModal()}
-                  className="flex-1 lg:flex-none flex items-center justify-center gap-3 bg-stone-900 text-white px-10 py-5 rounded-[1.5rem] font-black hover:bg-emerald-600 transition-all active:scale-95 shadow-2xl shadow-stone-200 group text-lg"
-                >
-                  <Plus className="w-6 h-6 group-hover:rotate-90 transition-transform" />
-                  הוסף רכיב חדש
-                </button>
+                {hasPermission('foods', 'write') && (
+                  <button
+                    onClick={() => openModal()}
+                    className="flex-1 lg:flex-none flex items-center justify-center gap-3 bg-stone-900 text-white px-10 py-5 rounded-[1.5rem] font-black hover:bg-emerald-600 transition-all active:scale-95 shadow-2xl shadow-stone-200 group text-lg"
+                  >
+                    <Plus className="w-6 h-6 group-hover:rotate-90 transition-transform" />
+                    הוסף רכיב חדש
+                  </button>
+                )}
               </div>
             </div>
 
@@ -3010,7 +3135,7 @@ function App() {
                 </div>
 
                 <div className="flex gap-2 items-center ml-auto">
-                  {isAdmin && (
+                  {(isAdmin || hasPermission('maintenance', 'write')) && (
                     <>
                       {showDeleteConfirm ? (
                         <div className="flex flex-col gap-2 bg-red-50 p-4 rounded-3xl border border-red-100 shadow-xl min-w-[300px]">
@@ -3076,31 +3201,37 @@ function App() {
                         </button>
                       )}
                       
-                      <button
-                        onClick={() => setImportSource('USDA')}
-                        className="flex items-center gap-2 bg-blue-600 text-white px-6 py-4 rounded-[1.25rem] font-bold hover:bg-blue-700 transition-all active:scale-95 shadow-xl shadow-blue-100"
-                      >
-                        <Database className="w-5 h-5" />
-                        <span className="hidden sm:inline">ייבוא USDA</span>
-                      </button>
-
-                      <button
-                        onClick={() => setImportSource('ISR')}
-                        className="flex items-center gap-2 bg-emerald-600 text-white px-6 py-4 rounded-[1.25rem] font-bold hover:bg-emerald-700 transition-all active:scale-95 shadow-xl shadow-emerald-100"
-                      >
-                        <Database className="w-5 h-5" />
-                        <span className="hidden sm:inline">ייבוא ישראלי</span>
-                      </button>
+                      {hasPermission('foods', 'write') && (
+                        <button
+                          onClick={() => setImportSource('USDA')}
+                          className="flex items-center gap-2 bg-blue-600 text-white px-6 py-4 rounded-[1.25rem] font-bold hover:bg-blue-700 transition-all active:scale-95 shadow-xl shadow-blue-100"
+                        >
+                          <Database className="w-5 h-5" />
+                          <span className="hidden sm:inline">ייבוא USDA</span>
+                        </button>
+                      )}
+                      
+                      {hasPermission('foods', 'write') && (
+                        <button
+                          onClick={() => setImportSource('ISR')}
+                          className="flex items-center gap-2 bg-emerald-600 text-white px-6 py-4 rounded-[1.25rem] font-bold hover:bg-emerald-700 transition-all active:scale-95 shadow-xl shadow-emerald-100"
+                        >
+                          <Database className="w-5 h-5" />
+                          <span className="hidden sm:inline">ייבוא ישראלי</span>
+                        </button>
+                      )}
                     </>
                   )}
                   
-                  <button
-                    onClick={() => openModal()}
-                    className="flex items-center gap-2 bg-emerald-600 text-white px-8 py-4 rounded-[1.25rem] font-bold hover:bg-emerald-700 transition-all active:scale-95 shadow-xl shadow-emerald-100"
-                  >
-                    <Plus className="w-5 h-5" />
-                    <span>הוסף רכיב</span>
-                  </button>
+                  {hasPermission('foods', 'write') && (
+                    <button
+                      onClick={() => openModal()}
+                      className="flex items-center gap-2 bg-emerald-600 text-white px-8 py-4 rounded-[1.25rem] font-bold hover:bg-emerald-700 transition-all active:scale-95 shadow-xl shadow-emerald-100"
+                    >
+                      <Plus className="w-5 h-5" />
+                      <span>הוסף רכיב</span>
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
@@ -3186,16 +3317,18 @@ function App() {
                               </span>
                             )}
                           </div>
-                          <button 
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleDelete(food);
-                            }}
-                            className="p-2.5 text-stone-300 hover:text-red-600 hover:bg-red-50 rounded-xl transition-all opacity-0 group-hover:opacity-100 border border-transparent hover:border-red-100"
-                            title="מחק רכיב"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
+                          {hasPermission('foods', 'write') && (
+                            <button 
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleDelete(food);
+                              }}
+                              className="p-2.5 text-stone-300 hover:text-red-600 hover:bg-red-50 rounded-xl transition-all opacity-0 group-hover:opacity-100 border border-transparent hover:border-red-100"
+                              title="מחק רכיב"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
                         </div>
 
                         <div className="space-y-2 mb-8">
@@ -3355,15 +3488,17 @@ function App() {
                               })}
                               <td className="px-6 py-4 text-right">
                                 <div className="flex gap-2 justify-end opacity-0 group-hover:opacity-100 transition-all">
-                                  <button
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      setFoodToDelete(food);
-                                    }}
-                                    className="p-2 text-stone-300 hover:text-red-500 hover:bg-red-50 rounded-xl"
-                                  >
-                                    <Trash2 className="w-4 h-4" />
-                                  </button>
+                                  {hasPermission('foods', 'write') && (
+                                    <button
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setFoodToDelete(food);
+                                      }}
+                                      className="p-2 text-stone-300 hover:text-red-500 hover:bg-red-50 rounded-xl"
+                                    >
+                                      <Trash2 className="w-4 h-4" />
+                                    </button>
+                                  )}
                                 </div>
                               </td>
                             </tr>
@@ -3450,16 +3585,18 @@ function App() {
                   </div>
                 </div>
                 
-                <button
-                  onClick={() => {
-                    setEditingRecipe(null);
-                    setIsRecipeModalOpen(true);
-                  }}
-                  className="flex-1 lg:flex-none flex items-center justify-center gap-3 bg-stone-900 text-white px-10 py-5 rounded-[1.5rem] font-black hover:bg-emerald-600 transition-all active:scale-95 shadow-2xl shadow-stone-200 group text-lg"
-                >
-                  <Plus className="w-6 h-6 group-hover:rotate-90 transition-transform" />
-                  צור מתכון חדש
-                </button>
+                {hasPermission('recipes', 'write') && (
+                  <button
+                    onClick={() => {
+                      setEditingRecipe(null);
+                      setIsRecipeModalOpen(true);
+                    }}
+                    className="flex-1 lg:flex-none flex items-center justify-center gap-3 bg-stone-900 text-white px-10 py-5 rounded-[1.5rem] font-black hover:bg-emerald-600 transition-all active:scale-95 shadow-2xl shadow-stone-200 group text-lg"
+                  >
+                    <Plus className="w-6 h-6 group-hover:rotate-90 transition-transform" />
+                    צור מתכון חדש
+                  </button>
+                )}
               </div>
             </div>
 
@@ -3477,12 +3614,14 @@ function App() {
                 <p className="text-xl text-stone-500 mb-12 max-w-lg mx-auto leading-relaxed font-medium">
                   התחל לבנות את המתכון הראשון שלך. תוכל לשלב רכיבים מהמאגר, לחשב ערכים תזונתיים ולשמור הכל במקום אחד מסודר.
                 </p>
-                <button
-                  onClick={() => setIsRecipeModalOpen(true)}
-                  className="bg-emerald-600 text-white px-12 py-5 rounded-[1.5rem] font-black hover:bg-emerald-700 transition-all shadow-2xl shadow-emerald-100 text-lg active:scale-95"
-                >
-                  צור מתכון ראשון עכשיו
-                </button>
+                {hasPermission('recipes', 'write') && (
+                  <button
+                    onClick={() => setIsRecipeModalOpen(true)}
+                    className="bg-emerald-600 text-white px-12 py-5 rounded-[1.5rem] font-black hover:bg-emerald-700 transition-all shadow-2xl shadow-emerald-100 text-lg active:scale-95"
+                  >
+                    צור מתכון ראשון עכשיו
+                  </button>
+                )}
               </motion.div>
             ) : recipeViewMode === 'grid' ? (
               <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-10">
@@ -3681,6 +3820,7 @@ function App() {
                           <ArrowUpDown className="w-3 h-3" />
                         </div>
                       </th>
+                      <th className="p-6 text-xs font-black text-stone-400 uppercase">רכיבים עיקריים</th>
                       <th className="p-6 text-xs font-black text-stone-400 uppercase cursor-pointer hover:bg-stone-100 transition-colors" onClick={() => toggleRecipeSort('status')}>
                         <div className="flex items-center gap-2">
                           סטטוס
@@ -3722,6 +3862,20 @@ function App() {
                           <span className="font-bold text-stone-900 group-hover:text-emerald-600 transition-colors leading-tight block">
                             {recipe.name}
                           </span>
+                        </td>
+                        <td className="p-6">
+                          <div className="flex flex-wrap gap-1 max-w-[200px]">
+                            {recipe.ingredients.slice(0, 3).map((ing, i) => (
+                              <span key={i} className="px-2 py-0.5 bg-stone-100 text-stone-600 rounded text-[9px] font-bold whitespace-nowrap">
+                                {ing.nameHe}
+                              </span>
+                            ))}
+                            {recipe.ingredients.length > 3 && (
+                              <span className="px-2 py-0.5 bg-stone-50 text-stone-400 rounded text-[9px] font-black">
+                                +{recipe.ingredients.length - 3}
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="p-6 text-sm">
                           <span className={`inline-flex items-center px-3 py-1 rounded-full text-[10px] font-black ${
@@ -3786,6 +3940,7 @@ function App() {
                 { id: 'food_additives', label: 'תוספי מזון', icon: Info },
                 { id: 'allergens', label: 'אלרגנים', icon: AlertTriangle },
                 { id: 'food_categories', label: 'קטגוריות מזון', icon: Filter },
+                { id: 'declarations', label: 'הצהרות וסימונים', icon: FileText },
               ].map(sub => (
                 <button
                   key={sub.id}
@@ -3803,13 +3958,14 @@ function App() {
             </div>
 
             <div className="bg-white rounded-[2.5rem] border border-stone-200 shadow-sm overflow-hidden min-h-[500px]">
-              {maintenanceTab === 'cooking_factors' && <CookingFactorsManager isOpen={true} onClose={() => {}} />}
+              {maintenanceTab === 'cooking_factors' && <CookingFactorsManager isOpen={true} onClose={() => {}} readOnly={!hasPermission('maintenance', 'write')} />}
               {maintenanceTab === 'food_additives' && (
                 <FoodAdditivesManager 
                   additives={foodAdditives} 
                   limits={additiveLimits}
                   categories={foodCategories}
                   isAdmin={isAdmin} 
+                  readOnly={!hasPermission('maintenance', 'write')}
                 />
               )}
               {maintenanceTab === 'allergens' && (
@@ -3817,9 +3973,11 @@ function App() {
                   allergens={allergens}
                   keywords={allergenKeywords}
                   isAdmin={isAdmin}
+                  readOnly={!hasPermission('maintenance', 'write')}
                 />
               )}
-              {maintenanceTab === 'food_categories' && <FoodCategoriesManager isOpen={true} onClose={() => {}} />}
+              {maintenanceTab === 'food_categories' && <FoodCategoriesManager isOpen={true} onClose={() => {}} readOnly={!hasPermission('maintenance', 'write')} />}
+              {maintenanceTab === 'declarations' && <DeclarationManager readOnly={!hasPermission('maintenance', 'write')} />}
             </div>
           </div>
         )}
@@ -3840,6 +3998,13 @@ function App() {
               </div>
               
               <div className="flex flex-wrap gap-4 w-full lg:w-auto">
+                <button 
+                  onClick={() => setIsAddUserModalOpen(true)}
+                  className="flex-1 lg:flex-none bg-blue-600 hover:bg-blue-700 text-white px-8 py-4 rounded-[1.5rem] font-bold transition-all shadow-lg shadow-blue-100 flex items-center justify-center gap-3"
+                >
+                  <Plus className="w-5 h-5" />
+                  הוסף משתמש
+                </button>
                 <div className="flex-1 lg:flex-none bg-white border border-stone-200 p-4 rounded-[1.5rem] shadow-sm flex items-center gap-4 min-w-[160px]">
                   <div className="w-12 h-12 bg-emerald-50 rounded-2xl flex items-center justify-center shrink-0">
                     <ChefHat className="w-6 h-6 text-emerald-600" />
@@ -3856,12 +4021,18 @@ function App() {
               {users.map((u) => (
                 <div key={u.id} className="bg-white border border-stone-200 rounded-[2rem] p-8 shadow-sm hover:shadow-xl transition-all duration-300">
                   <div className="flex items-center gap-6 mb-6">
-                    <img 
-                      src={u.photoURL || ''} 
-                      alt={u.displayName || ''} 
-                      className="w-16 h-16 rounded-2xl border-2 border-stone-50 shadow-sm"
-                      referrerPolicy="no-referrer"
-                    />
+                    {u.photoURL ? (
+                      <img 
+                        src={u.photoURL} 
+                        alt={u.displayName || ''} 
+                        className="w-16 h-16 rounded-2xl border-2 border-stone-50 shadow-sm"
+                        referrerPolicy="no-referrer"
+                      />
+                    ) : (
+                      <div className="w-16 h-16 rounded-2xl bg-stone-100 flex items-center justify-center text-stone-300">
+                        <UserIcon className="w-8 h-8" />
+                      </div>
+                    )}
                     <div>
                       <h3 className="text-xl font-black text-stone-900 leading-tight">{u.displayName}</h3>
                       <p className="text-sm text-stone-400 font-bold">{u.email}</p>
@@ -3888,6 +4059,16 @@ function App() {
                         {u.createdAt?.toDate ? u.createdAt.toDate().toLocaleDateString('he-IL') : 'לא ידוע'}
                       </span>
                     </div>
+
+                    <div className="pt-6 border-t border-stone-50">
+                      <button 
+                        onClick={() => setUserToEditPermissions(u)}
+                        className="w-full py-3 bg-stone-900 text-white rounded-xl font-bold text-sm hover:bg-stone-800 transition-all flex items-center justify-center gap-2"
+                      >
+                        <Settings className="w-4 h-4" />
+                        ניהול הרשאות
+                      </button>
+                    </div>
                   </div>
                 </div>
               ))}
@@ -3898,6 +4079,190 @@ function App() {
         </div>
       </div>
     </div>
+
+      {/* Add User Modal */}
+      <AnimatePresence>
+        {isAddUserModalOpen && (
+          <div className="fixed inset-0 z-[100] bg-stone-900/40 backdrop-blur-sm flex items-center justify-center p-4" dir="rtl">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.95 }}
+              className="bg-white rounded-[2.5rem] w-full max-w-md overflow-hidden shadow-2xl shadow-stone-900/20"
+            >
+              <div className="p-8 border-b border-stone-50 bg-stone-50/50">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-4">
+                    <div className="w-12 h-12 bg-blue-600 rounded-2xl flex items-center justify-center text-white shadow-lg shadow-blue-100">
+                      <Plus className="w-6 h-6" />
+                    </div>
+                    <div>
+                      <h3 className="text-xl font-black text-stone-900">הוספת משתמש חדש</h3>
+                      <p className="text-[10px] text-stone-400 font-bold uppercase tracking-widest mt-0.5">Invite Team Member</p>
+                    </div>
+                  </div>
+                  <button onClick={() => setIsAddUserModalOpen(false)} className="p-2 text-stone-400 hover:text-stone-600 transition-colors">
+                    <X className="w-6 h-6" />
+                  </button>
+                </div>
+              </div>
+              <div className="p-8 space-y-6">
+                <div>
+                  <label className="text-xs font-black text-stone-400 uppercase tracking-widest block mb-2">כתובת אימייל (Google)</label>
+                  <input 
+                    type="email"
+                    value={newUserEmail}
+                    onChange={(e) => setNewUserEmail(e.target.value)}
+                    placeholder="example@gmail.com"
+                    className="w-full p-4 bg-stone-50 border border-stone-100 rounded-2xl font-bold text-stone-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all"
+                  />
+                </div>
+                <div className="p-4 bg-blue-50 rounded-2xl border border-blue-100 flex items-start gap-3">
+                  <Info className="w-5 h-5 text-blue-600 shrink-0 mt-0.5" />
+                  <p className="text-xs text-blue-700 font-bold leading-relaxed">
+                    המשתמש יתווסף עם הרשאות קריאה בלבד כברירת מחדל. תוכל לערוך את הרשאותיו לאחר שיתווסף.
+                  </p>
+                </div>
+              </div>
+              <div className="p-8 bg-stone-50/50 border-t border-stone-50 flex gap-4">
+                <button 
+                  onClick={() => setIsAddUserModalOpen(false)}
+                  className="flex-1 py-4 text-stone-400 font-black uppercase tracking-wider hover:text-stone-600 transition-colors"
+                >
+                  ביטול
+                </button>
+                <button 
+                  onClick={() => handleAddUser(newUserEmail)}
+                  disabled={!newUserEmail || !newUserEmail.includes('@')}
+                  className="flex-[2] py-4 bg-blue-600 text-white rounded-2xl font-black uppercase tracking-wider shadow-lg shadow-blue-100 hover:bg-blue-700 transition-all disabled:opacity-50"
+                >
+                  הוסף משתמש
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Edit Permissions Modal */}
+      <AnimatePresence>
+        {userToEditPermissions && (
+          <div className="fixed inset-0 z-[100] bg-stone-900/40 backdrop-blur-sm flex items-center justify-center p-4" dir="rtl">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.95 }}
+              className="bg-white rounded-[2.5rem] w-full max-w-2xl overflow-hidden shadow-2xl shadow-stone-900/20 max-h-[90vh] flex flex-col"
+            >
+              <div className="p-8 border-b border-stone-100 bg-stone-900 text-white shrink-0">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-6">
+                    {userToEditPermissions.photoURL ? (
+                      <img 
+                        src={userToEditPermissions.photoURL} 
+                        alt={userToEditPermissions.displayName || ''} 
+                        className="w-16 h-16 rounded-2xl border-2 border-white/10 shadow-xl"
+                        referrerPolicy="no-referrer"
+                      />
+                    ) : (
+                      <div className="w-16 h-16 rounded-2xl bg-white/10 flex items-center justify-center">
+                        <UserIcon className="w-8 h-8 text-white/40" />
+                      </div>
+                    )}
+                    <div>
+                      <h3 className="text-2xl font-black">{userToEditPermissions.displayName || 'משתמש חדש'}</h3>
+                      <p className="text-sm font-bold text-stone-400">{userToEditPermissions.email}</p>
+                    </div>
+                  </div>
+                  <button onClick={() => setUserToEditPermissions(null)} className="p-2 text-stone-400 hover:text-white transition-colors">
+                    <X className="w-6 h-6" />
+                  </button>
+                </div>
+              </div>
+              
+              <div className="p-8 overflow-y-auto space-y-8 bg-stone-50/30">
+                <div className="grid grid-cols-1 gap-4">
+                  {[
+                    { id: 'dashboard', label: 'לוח בקרה', icon: LayoutDashboard },
+                    { id: 'recipes', label: 'מנהל מתכונים', icon: BookOpen },
+                    { id: 'foods', label: 'מאגר רכיבים', icon: Database },
+                    { id: 'maintenance', label: 'תחזוקה', icon: Wrench },
+                    { id: 'users', label: 'ניהול משתמשים', icon: Users },
+                    { id: 'settings', label: 'הגדרות', icon: Settings },
+                  ].map((module) => {
+                    const currentPerm = userToEditPermissions.permissions?.[module.id as keyof UserPermissions] || 'none';
+                    return (
+                      <div key={module.id} className="bg-white p-6 rounded-3xl border border-stone-100 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                        <div className="flex items-center gap-4">
+                          <div className={`w-12 h-12 rounded-2xl flex items-center justify-center ${
+                            currentPerm === 'write' ? 'bg-emerald-50 text-emerald-600' : 
+                            currentPerm === 'read' ? 'bg-blue-50 text-blue-600' : 
+                            'bg-stone-50 text-stone-400'
+                          }`}>
+                            <module.icon className="w-6 h-6" />
+                          </div>
+                          <div>
+                            <p className="text-lg font-black text-stone-900 leading-tight">{module.label}</p>
+                            <p className="text-[10px] text-stone-400 font-bold uppercase tracking-widest mt-0.5">
+                              {currentPerm === 'write' ? 'גישה מלאה' : currentPerm === 'read' ? 'צפייה בלבד' : 'אין גישה'}
+                            </p>
+                          </div>
+                        </div>
+                        
+                        <div className="flex p-1 bg-stone-100 rounded-2xl w-full sm:w-auto">
+                          {(['none', 'read', 'write'] as const).map((p) => (
+                            <button
+                              key={p}
+                              onClick={() => {
+                                const newPerms = { ...(userToEditPermissions.permissions || {}) } as UserPermissions;
+                                // ensure defaults if missing
+                                if (!newPerms.dashboard) {
+                                  newPerms.dashboard = newPerms.dashboard || 'read';
+                                  newPerms.recipes = newPerms.recipes || 'read';
+                                  newPerms.foods = newPerms.foods || 'read';
+                                  newPerms.maintenance = newPerms.maintenance || 'read';
+                                  newPerms.users = newPerms.users || 'none';
+                                  newPerms.settings = newPerms.settings || 'none';
+                                }
+                                newPerms[module.id as keyof UserPermissions] = p;
+                                setUserToEditPermissions({ ...userToEditPermissions, permissions: newPerms });
+                              }}
+                              className={`flex-1 px-4 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition-all ${
+                                currentPerm === p 
+                                  ? (p === 'write' ? 'bg-emerald-600 text-white shadow-lg' : 
+                                     p === 'read' ? 'bg-blue-600 text-white shadow-lg' : 
+                                     'bg-stone-400 text-white shadow-lg')
+                                  : 'text-stone-400 hover:text-stone-600'
+                              }`}
+                            >
+                              {p === 'none' ? 'ללא' : p === 'read' ? 'צפייה' : 'כתיבה'}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="p-8 bg-stone-50 border-t border-stone-100 flex gap-4 shrink-0">
+                <button 
+                  onClick={() => setUserToEditPermissions(null)}
+                  className="flex-1 py-4 text-stone-400 font-black uppercase tracking-wider hover:text-stone-600 transition-colors"
+                >
+                  ביטול
+                </button>
+                <button 
+                  onClick={() => handleUpdateUserPermissions(userToEditPermissions.id, userToEditPermissions.permissions!)}
+                  className="flex-[2] py-4 bg-emerald-600 text-white rounded-2xl font-black uppercase tracking-wider shadow-lg shadow-emerald-100 hover:bg-emerald-700 transition-all"
+                >
+                  עדכן הרשאות
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
 
       {/* USDA Import Modal */}
       <AnimatePresence>
@@ -4233,10 +4598,12 @@ function App() {
         cookingFactors={cookingFactors}
         allergens={allergens}
         allergenKeywords={allergenKeywords}
+        declarations={declarations}
         onAddNewIngredient={(name) => openModal(undefined, name)}
         onViewFood={(food) => openModal(food)}
         newlyCreatedIngredient={newlyCreatedFoodForRecipe}
         onClearNewlyCreatedIngredient={() => setNewlyCreatedFoodForRecipe(null)}
+        readOnly={!hasPermission('recipes', 'write')}
       />
 
       {/* Recipe Delete Confirmation */}
@@ -4853,13 +5220,15 @@ function App() {
                     >
                       סגור
                     </button>
-                    <button
-                      onClick={() => setIsEditMode(true)}
-                      className="px-12 py-4 bg-stone-900 text-white font-black rounded-[1.25rem] hover:bg-stone-800 transition-all shadow-xl shadow-stone-200 flex items-center gap-3 text-sm uppercase tracking-widest"
-                    >
-                      <Edit2 className="w-5 h-5" />
-                      ערוך רכיב
-                    </button>
+                    {hasPermission('foods', 'write') && (
+                      <button
+                        onClick={() => setIsEditMode(true)}
+                        className="px-12 py-4 bg-stone-900 text-white font-black rounded-[1.25rem] hover:bg-stone-800 transition-all shadow-xl shadow-stone-200 flex items-center gap-3 text-sm uppercase tracking-widest"
+                      >
+                        <Edit2 className="w-5 h-5" />
+                        ערוך רכיב
+                      </button>
+                    )}
                   </div>
                 </div>
               )}

@@ -40,7 +40,11 @@ interface AllergenLabelProps {
   labelVersions?: LabelVersion[];
   onLoadVersion?: (version: any) => void;
   isArabicEnabledProp?: boolean;
+  declarations?: string[];
+  declarationsMaster?: any[];
 }
+
+const CHOKING_WARNING_ID = 'decl_choking'; // Assuming this is consistent or we can identify it by text
 
 export const AllergenLabel: React.FC<AllergenLabelProps> = ({
   recipeName,
@@ -50,7 +54,9 @@ export const AllergenLabel: React.FC<AllergenLabelProps> = ({
   onSaveVersion,
   labelVersions = [],
   onLoadVersion,
-  isArabicEnabledProp = false
+  isArabicEnabledProp = false,
+  declarations = [],
+  declarationsMaster = []
 }) => {
   const [showPrintOptions, setShowPrintOptions] = useState(false);
   const [showSaveDialog, setShowSaveDialog] = useState(false);
@@ -62,6 +68,7 @@ export const AllergenLabel: React.FC<AllergenLabelProps> = ({
   const [printQuantity, setPrintQuantity] = useState(1);
   const [printColor, setPrintColor] = useState<'bw' | 'color'>('bw');
   const [showBorder, setShowBorder] = useState(true);
+  const [isTranslateDeclarationsEnabled, setIsTranslateDeclarationsEnabled] = useState(false);
   const printRef = useRef<HTMLDivElement>(null);
 
   const getAllergenNamesHe = (ids: string[]) => {
@@ -84,6 +91,8 @@ export const AllergenLabel: React.FC<AllergenLabelProps> = ({
   const containsNamesAr = getAllergenNamesAr(contains);
   const mayContainNamesAr = getAllergenNamesAr(mayContain);
 
+  const [printMode, setPrintMode] = useState<'all' | 'allergens' | 'declarations'>('all');
+
   const handlePrint = () => {
     const printContent = printRef.current;
     if (!printContent) return;
@@ -105,7 +114,7 @@ export const AllergenLabel: React.FC<AllergenLabelProps> = ({
     doc.write(`
       <html>
         <head>
-          <title>הדפסת תווית אלרגנים</title>
+          <title>${printMode === 'declarations' ? 'הדפסת הצהרות' : 'הדפסת תווית אלרגנים'}</title>
           <style>
             @page {
               size: ${selectedPreset.width} ${selectedPreset.height};
@@ -137,9 +146,12 @@ export const AllergenLabel: React.FC<AllergenLabelProps> = ({
             .allergen-list { font-size: 10pt; line-height: 1.4; color: #000; }
             .warning-icon { color: #dc2626; display: inline-block; margin-left: 2mm; }
             .footer { font-size: 7pt; font-style: italic; margin-top: auto; padding-top: 2mm; text-align: center; color: #666; }
+            .decl-badge { display: inline-block; padding: 1mm 2mm; border: 0.2mm solid #000; margin: 1mm; font-weight: bold; font-size: 9pt; }
+            .print-only-declarations .allergens-section { display: none; }
+            .print-only-allergens .declarations-section { display: none; }
           </style>
         </head>
-        <body>
+        <body class="${printMode === 'declarations' ? 'print-only-declarations' : printMode === 'allergens' ? 'print-only-allergens' : ''}">
           ${quantityHTML}
           <script>
             window.onload = () => {
@@ -176,9 +188,9 @@ export const AllergenLabel: React.FC<AllergenLabelProps> = ({
           <AlertTriangle className="w-8 h-8" />
         </div>
         <div className="flex flex-col items-center">
-          <h3 className="font-black text-2xl sm:text-3xl text-stone-900 tracking-tighter uppercase mb-1">הצהרת אלרגנים</h3>
+          <h3 className="font-black text-2xl sm:text-3xl text-stone-900 tracking-tighter uppercase mb-1">הצהרת אלרגנים והצהרות</h3>
           {isArabicEnabledProp && (
-            <h3 className="font-black text-lg sm:text-xl text-stone-400 tracking-tight mb-1 font-sans" dir="rtl">إعلان مسببات الحساسية</h3>
+            <h3 className="font-black text-lg sm:text-xl text-stone-400 tracking-tight mb-1 font-sans" dir="rtl">إعلان مسببات الحساسية والتصريحات</h3>
           )}
         </div>
         <div className="h-1.5 w-24 bg-stone-900 mx-auto rounded-full mb-4" />
@@ -186,60 +198,82 @@ export const AllergenLabel: React.FC<AllergenLabelProps> = ({
       </div>
 
       <div className="space-y-6 flex-1">
-        <div className="bg-stone-50 p-4 rounded-xl border border-stone-200">
-          <div className="flex items-center justify-between gap-4 mb-3 border-b border-stone-200 pb-1">
-            <h4 className="text-[10px] sm:text-xs font-black text-stone-400 uppercase tracking-widest">מכיל אלרגנים:</h4>
-            {isArabicEnabledProp && (
-              <h4 className="text-[10px] sm:text-xs font-bold text-stone-300" dir="rtl">يحتوي على مسببات الحساسية:</h4>
-            )}
-          </div>
-          {containsNamesHe.length > 0 ? (
-            <div className="space-y-2">
-              <p className="text-lg sm:text-xl font-black text-stone-900 leading-tight">
-                {containsNamesHe.join(', ')}
-              </p>
-              {isArabicEnabledProp && (
-                <p className="text-sm sm:text-base font-bold text-stone-400 leading-tight" dir="rtl">
-                  {containsNamesAr.join('، ')}
-                </p>
+        <div className="bg-stone-50 p-6 rounded-2xl border-2 border-stone-900/10 allergens-section">
+          {containsNamesHe.length > 0 || mayContainNamesHe.length > 0 ? (
+            <div className="space-y-4">
+              <div className="text-base sm:text-lg text-stone-900 leading-relaxed text-right">
+                {containsNamesHe.length > 0 && (
+                  <span>
+                    <span className="font-black">מכיל: </span>
+                    <span className="font-medium">{containsNamesHe.join(', ')}. </span>
+                  </span>
+                )}
+                {mayContainNamesHe.length > 0 && (
+                  <span>
+                    <span className="font-black">עלול להכיל: </span>
+                    <span className="font-medium">{mayContainNamesHe.join(', ')}</span>
+                  </span>
+                )}
+              </div>
+
+              {isArabicEnabledProp && (containsNamesAr.length > 0 || mayContainNamesAr.length > 0) && (
+                <div className="text-sm sm:text-base text-stone-900 leading-relaxed pt-3 border-t border-stone-200 mt-2" dir="rtl">
+                  {containsNamesAr.length > 0 && (
+                    <div className="mb-2">
+                      <span className="font-black">يحتوي على: </span>
+                      <span className="font-medium">{containsNamesAr.join('، ')}. </span>
+                    </div>
+                  )}
+                  {mayContainNamesAr.length > 0 && (
+                    <div>
+                      <span className="font-black">قد يحتوي على: </span>
+                      <span className="font-medium">{mayContainNamesAr.join('، ')}</span>
+                    </div>
+                  )}
+                </div>
               )}
             </div>
           ) : (
-            <p className="text-sm font-bold text-stone-400 italic">לא צוינו אלרגנים</p>
+            <p className="text-sm font-bold text-stone-400 italic text-center">לא צוינו אלרגנים</p>
           )}
         </div>
 
-        <div className="bg-amber-50 p-4 rounded-xl border border-amber-100">
-          <div className="flex items-center justify-between gap-4 mb-3 border-b border-amber-200 pb-1">
-            <h4 className="text-[10px] sm:text-xs font-black text-amber-600 uppercase tracking-widest">עלול להכיל:</h4>
-            {isArabicEnabledProp && (
-              <h4 className="text-[10px] sm:text-xs font-bold text-amber-400" dir="rtl">قد يحتوي على:</h4>
-            )}
-          </div>
-          {mayContainNamesHe.length > 0 ? (
-            <div className="space-y-2">
-              <p className="text-lg sm:text-xl font-black text-amber-900 leading-tight">
-                {mayContainNamesHe.join(', ')}
-              </p>
-              {isArabicEnabledProp && (
-                <p className="text-sm sm:text-base font-bold text-amber-500/60 leading-tight" dir="rtl">
-                  {mayContainNamesAr.join('، ')}
-                </p>
-              )}
+        {declarations.length > 0 && (
+          <div className="bg-stone-50 p-6 rounded-2xl border-2 border-stone-900/10 mt-4 declarations-section">
+            <div className="flex flex-wrap gap-2 justify-center">
+              {declarations.map(declId => {
+                const doc = declarationsMaster.find((d: any) => d.id === declId);
+                if (!doc) return null;
+                const isChoking = doc.text?.includes("חנק") || declId === CHOKING_WARNING_ID;
+                const showArabic = isTranslateDeclarationsEnabled || isChoking;
+
+                return (
+                  <div 
+                    key={declId}
+                    className="flex flex-col items-center gap-1 px-4 py-2 bg-white border border-stone-200 rounded-xl shadow-sm text-center"
+                  >
+                    <span className="text-sm font-black text-stone-900">{doc.text}</span>
+                    {showArabic && doc.text_ar && (
+                      <span className="text-[10px] font-bold text-stone-400 font-sans" dir="rtl">{doc.text_ar}</span>
+                    )}
+                    {showArabic && isChoking && !doc.text_ar && (
+                      <span className="text-[10px] font-bold text-stone-400 font-sans" dir="rtl">تحذير من الاختנהק</span>
+                    )}
+                  </div>
+                );
+              })}
             </div>
-          ) : (
-            <p className="text-sm font-bold text-amber-400 italic">לא צוינו אלרגנים</p>
-          )}
-        </div>
+          </div>
+        )}
       </div>
 
-      <div className="mt-8 pt-4 border-t border-stone-100 flex flex-col items-center gap-1">
+      <div className="mt-8 pt-4 border-t border-stone-100 flex flex-col items-center gap-1 allergens-section">
         <div className="text-[10px] font-bold text-stone-400 text-center uppercase tracking-widest">
           * מיוצר בסביבת עבודה המטפלת במגוון אלרגנים
         </div>
         {isArabicEnabledProp && (
-          <div className="text-[9px] font-bold text-stone-300 text-center" dir="rtl">
-            * تم إنتاجه في بيئة تتعامل مع مسببات حساسية متنوعة
+          <div className="text-[9px] font-bold text-stone-400 text-center" dir="rtl">
+            * تم إنتاجه في بيئة تتعامل مع מسببات حساسية متنوعة
           </div>
         )}
       </div>
@@ -256,7 +290,7 @@ export const AllergenLabel: React.FC<AllergenLabelProps> = ({
               <AlertTriangle className="w-8 h-8" />
             </div>
             <div>
-              <h4 className="text-xl font-black text-stone-900 tracking-tighter">ניהול תווית אלרגנים</h4>
+              <h4 className="text-xl font-black text-stone-900 tracking-tighter">ניהול תווית אלרגנים והצהרות</h4>
               <p className="text-[10px] text-stone-400 font-bold uppercase tracking-widest">הפקה, הדפסה וניהול היסטוריית אלרגנים</p>
             </div>
           </div>
@@ -300,7 +334,15 @@ export const AllergenLabel: React.FC<AllergenLabelProps> = ({
               exit={{ height: 0, opacity: 0 }}
               className="bg-amber-50/30 border-b border-stone-100 p-6 overflow-hidden"
             >
-              <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
+              <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
+                <div className="space-y-2">
+                  <label className="text-[10px] font-black text-amber-700 uppercase tracking-widest">מצב הדפסה</label>
+                  <div className="flex gap-1 bg-white p-1 rounded-xl border border-stone-200">
+                    <button onClick={() => setPrintMode('all')} className={`flex-1 py-1 rounded-lg text-[8px] font-black ${printMode === 'all' ? 'bg-amber-600 text-white' : 'text-stone-400'}`}>הכל</button>
+                    <button onClick={() => setPrintMode('allergens')} className={`flex-1 py-1 rounded-lg text-[8px] font-black ${printMode === 'allergens' ? 'bg-amber-600 text-white' : 'text-stone-400'}`}>אלרגנים</button>
+                    <button onClick={() => setPrintMode('declarations')} className={`flex-1 py-1 rounded-lg text-[8px] font-black ${printMode === 'declarations' ? 'bg-amber-600 text-white' : 'text-stone-400'}`}>הצהרות</button>
+                  </div>
+                </div>
                 <div className="space-y-2">
                   <label className="text-[10px] font-black text-amber-700 uppercase tracking-widest">סוג מדבקה</label>
                   <select 
@@ -372,8 +414,8 @@ export const AllergenLabel: React.FC<AllergenLabelProps> = ({
               className="bg-stone-50 border-b border-stone-100 p-6 overflow-hidden text-right"
             >
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {labelVersions.filter(v => v.type === 'allergen').map((v, idx) => (
-                  <button key={idx} onClick={() => onLoadVersion?.(v)} className="bg-white p-4 rounded-xl border border-stone-200 hover:border-amber-600 transition-all flex items-center justify-between">
+                {labelVersions.filter(v => v.type === 'allergen').map((v) => (
+                  <button key={v.id} onClick={() => onLoadVersion?.(v)} className="bg-white p-4 rounded-xl border border-stone-200 hover:border-amber-600 transition-all flex items-center justify-between">
                     <div className="text-right">
                       <span className="text-sm font-black text-stone-900 block">{v.title}</span>
                       <span className="text-[10px] text-stone-400 font-bold">{new Date(v.createdAt?.toDate?.() || v.createdAt).toLocaleDateString('he-IL')}</span>

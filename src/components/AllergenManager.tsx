@@ -31,12 +31,14 @@ interface AllergenManagerProps {
   allergens: AllergenMaster[];
   keywords: AllergenKeyword[];
   isAdmin: boolean;
+  readOnly?: boolean;
 }
 
 export const AllergenManager: React.FC<AllergenManagerProps> = ({ 
   allergens, 
   keywords, 
-  isAdmin 
+  isAdmin,
+  readOnly = false
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -189,7 +191,7 @@ export const AllergenManager: React.FC<AllergenManagerProps> = ({
             />
           </div>
           
-          {isAdmin && (
+          {!readOnly && (
             <button 
               onClick={() => handleOpenAllergenModal()}
               className="h-11 px-6 bg-stone-900 text-white rounded-xl font-bold hover:bg-stone-800 transition-all text-sm flex items-center gap-2 shadow-lg shadow-stone-200"
@@ -251,7 +253,7 @@ export const AllergenManager: React.FC<AllergenManagerProps> = ({
                   </td>
                   <td className="px-6 py-4">
                     <div className="flex justify-end items-center gap-3">
-                      {isAdmin && (
+                      {!readOnly && (
                         <div className="flex gap-1">
                           <button 
                             onClick={(e) => { e.stopPropagation(); handleOpenAllergenModal(allergen); }}
@@ -273,7 +275,7 @@ export const AllergenManager: React.FC<AllergenManagerProps> = ({
                           <Tag className="w-3 h-3" />
                           מילות מפתח לזיהוי אוטומטי
                         </h4>
-                        {isAdmin && (
+                        {!readOnly && (
                           <button 
                             onClick={() => handleOpenKeywordModal(allergen.id!)}
                             className="h-8 px-4 bg-white border border-stone-200 text-red-600 rounded-lg font-bold text-xs hover:bg-red-50 hover:border-red-100 transition-all flex items-center gap-1.5"
@@ -305,7 +307,7 @@ export const AllergenManager: React.FC<AllergenManagerProps> = ({
                                 <p className="text-[10px] text-stone-400 font-medium leading-tight line-clamp-1 italic">{keyword.notes}</p>
                               )}
                             </div>
-                            {isAdmin && (
+                            {!readOnly && (
                               <div className="flex gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
                                 <button 
                                   onClick={() => handleOpenKeywordModal(allergen.id!, keyword)}

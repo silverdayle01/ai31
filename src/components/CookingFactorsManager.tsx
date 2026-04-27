@@ -67,9 +67,14 @@ function handleFirestoreError(error: unknown, operationType: OperationType, path
 interface CookingFactorsManagerProps {
   isOpen: boolean;
   onClose: () => void;
+  readOnly?: boolean;
 }
 
-export const CookingFactorsManager: React.FC<CookingFactorsManagerProps> = ({ isOpen, onClose }) => {
+export const CookingFactorsManager: React.FC<CookingFactorsManagerProps> = ({ 
+  isOpen, 
+  onClose,
+  readOnly = false 
+}) => {
   const [factors, setFactors] = useState<CookingFactor[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -282,6 +287,30 @@ export const CookingFactorsManager: React.FC<CookingFactorsManagerProps> = ({ is
         </div>
 
         <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
+          {!readOnly && (
+            <div className="flex gap-2">
+              <button
+                onClick={seedDefaultFactors}
+                disabled={isSeeding}
+                className="h-11 px-4 bg-white border border-stone-200 text-stone-600 rounded-xl font-bold hover:bg-stone-50 transition-all text-xs flex items-center gap-2 disabled:opacity-50"
+                title="ייבוא הגדרות ברירת מחדל"
+              >
+                <Database className="w-4 h-4" />
+                {isSeeding ? 'מייבא...' : 'ייבוא ברירת מחדל'}
+              </button>
+              
+              <button
+                onClick={clearAllFactors}
+                disabled={isDeleting || factors.length === 0}
+                className="h-11 px-4 bg-white border border-red-100 text-red-600 rounded-xl font-bold hover:bg-red-50 transition-all text-xs flex items-center gap-2 disabled:opacity-50"
+                title="מחיקת כל המקדמים"
+              >
+                <Trash2 className="w-4 h-4" />
+                {isDeleting ? 'מוחק...' : 'מחק הכל'}
+              </button>
+            </div>
+          )}
+
           <div className="flex-1 md:flex-none relative h-11 min-w-[240px]">
             <Search className="absolute right-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-stone-400" />
             <input 
@@ -293,13 +322,15 @@ export const CookingFactorsManager: React.FC<CookingFactorsManagerProps> = ({ is
             />
           </div>
           
-          <button 
-            onClick={() => handleOpenModal()}
-            className="h-11 px-6 bg-stone-900 text-white rounded-xl font-bold hover:bg-stone-800 transition-all text-sm flex items-center gap-2 shadow-lg shadow-stone-200"
-          >
-            <Plus className="w-4 h-4" />
-            הוסף מקדם
-          </button>
+          {!readOnly && (
+            <button 
+              onClick={() => handleOpenModal()}
+              className="h-11 px-6 bg-stone-900 text-white rounded-xl font-bold hover:bg-stone-800 transition-all text-sm flex items-center gap-2 shadow-lg shadow-stone-200"
+            >
+              <Plus className="w-4 h-4" />
+              הוסף מקדם
+            </button>
+          )}
 
           <div className="flex items-center gap-2 border-r border-stone-200 pr-3 mr-1">
             <button
