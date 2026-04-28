@@ -1,9 +1,10 @@
 import React, { useState, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
-import { X, Plus, Info, ChevronDown, ChevronUp, Save, Clock, History, FileText, Maximize2, Minimize2, Printer, Settings2, Palette, Layers, ChevronLeft } from 'lucide-react';
+import { X, Plus, Info, ChevronDown, ChevronUp, Save, Clock, History, FileText, Maximize2, Minimize2, Printer, Settings2, Palette, Layers, ChevronLeft, LayoutGrid, ShieldAlert, Download } from 'lucide-react';
 import { ALL_NUTRIENTS } from '../constants/nutrients';
 import { NUTRITION_LABELING_REQUIREMENTS, LabelRequirement } from '../constants/labelingRequirements';
+import { RecipeIngredient } from '../types';
 
 interface PrinterPreset {
   id: string;
@@ -30,6 +31,23 @@ interface NutritionLabelProps {
   labelVersions?: any[];
   onLoadVersion?: (version: any) => void;
   isArabicEnabledProp?: boolean;
+  ingredients?: RecipeIngredient[];
+  totalWeight?: number;
+  isPrintIngredientsEnabled?: boolean;
+  setIsPrintIngredientsEnabled?: (enabled: boolean) => void;
+  isPrintLabelEnabled?: boolean;
+  setIsPrintLabelEnabled?: (enabled: boolean) => void;
+  isPrintAllergensEnabled?: boolean;
+  setIsPrintAllergensEnabled?: (enabled: boolean) => void;
+  isPrintDeclarationsEnabled?: boolean;
+  setIsPrintDeclarationsEnabled?: (enabled: boolean) => void;
+  allergenUsage?: Record<string, { contains: Set<string>, mayContain: Set<string> }>;
+  containsAllergens?: string[];
+  mayContainAllergens?: string[];
+  allergens?: any[];
+  selectedDeclarations?: string[];
+  declarations?: any[];
+  isIngredientInProductName?: (name: string) => boolean;
 }
 
 export const NutritionLabel: React.FC<NutritionLabelProps> = ({ 
@@ -40,7 +58,24 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
   onSaveVersion,
   labelVersions = [],
   onLoadVersion,
-  isArabicEnabledProp = false
+  isArabicEnabledProp = false,
+  ingredients = [],
+  totalWeight = 0,
+  isPrintIngredientsEnabled = true,
+  setIsPrintIngredientsEnabled,
+  isPrintLabelEnabled = true,
+  setIsPrintLabelEnabled,
+  isPrintAllergensEnabled = true,
+  setIsPrintAllergensEnabled,
+  isPrintDeclarationsEnabled = true,
+  setIsPrintDeclarationsEnabled,
+  allergenUsage = {},
+  containsAllergens = [],
+  mayContainAllergens = [],
+  allergens = [],
+  selectedDeclarations = [],
+  declarations = [],
+  isIngredientInProductName = (_name: string) => false
 }) => {
   const [showExplanation, setShowExplanation] = useState(false);
   const [showSaveDialog, setShowSaveDialog] = useState(false);
@@ -64,6 +99,86 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
   const [printColor, setPrintColor] = useState<'bw' | 'color'>('bw');
   const [showBorder, setShowBorder] = useState(true);
   const printRef = useRef<HTMLDivElement>(null);
+
+  const renderIngredientsList = (isForPrint: boolean = false) => {
+    if (!isPrintIngredientsEnabled) return null;
+    
+    const labelIngredients = ingredients.filter(ing => ing.showOnLabel !== false);
+    if (labelIngredients.length === 0) return null;
+
+    return (
+      <div className={`mt-4 text-right ${isForPrint ? 'text-[8pt] border-t border-black pt-2' : 'text-xs border-t border-stone-200 pt-3'}`} style={{ direction: 'rtl' }}>
+        <span className="font-bold">רכיבים: </span>
+        {labelIngredients.map((ing, idx) => {
+          const isAllergen = Object.values(allergenUsage).some((usage: any) => usage.contains?.has(ing.nameHe));
+          const needsQid = isIngredientInProductName(ing.nameHe);
+          const qidValue = needsQid ? ` (${((ing.weight / (totalWeight || 1)) * 100).toFixed(1)}%)` : '';
+          
+          let subText = '';
+          if (ing.subIngredients && ing.subIngredients.length > 0) {
+            subText = ` (${ing.subIngredients.map(s => s.nameHe).join(', ')})`;
+          }
+
+          return (
+            <React.Fragment key={ing.instanceId}>
+              <span className={isAllergen ? 'font-bold' : ''}>
+                {ing.nameHe}
+                {qidValue}
+                {subText}
+              </span>
+              {idx < labelIngredients.length - 1 ? ', ' : ''}
+            </React.Fragment>
+          );
+        })}
+      </div>
+    );
+  };
+  
+  const renderAllergensList = (isForPrint: boolean = false) => {
+    if (!isPrintAllergensEnabled) return null;
+    
+    if (containsAllergens.length === 0 && mayContainAllergens.length === 0) return null;
+
+    const getNames = (ids: string[]) => ids.map(id => allergens.find(a => a.id === id)?.name_he || id).join(', ');
+
+    return (
+      <div className={`mt-4 text-right space-y-2 ${isForPrint ? 'text-[8pt] border-t border-black pt-2' : 'text-xs border-t border-stone-200 pt-3'}`} style={{ direction: 'rtl' }}>
+        <p className="font-bold">מידע על אלרגנים</p>
+        <div className="space-y-0.5">
+          {containsAllergens.length > 0 && (
+            <p><span className="font-bold whitespace-nowrap">מכיל:</span> {getNames(containsAllergens)}</p>
+          )}
+          {mayContainAllergens.length > 0 && (
+            <p><span className="font-bold whitespace-nowrap">עלול להכיל:</span> {getNames(mayContainAllergens)}</p>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  const renderDeclarationsList = (isForPrint: boolean = false) => {
+    if (!isPrintDeclarationsEnabled || selectedDeclarations.length === 0) return null;
+
+    const CHOKING_HAZARD_HE = 'אזהרה: סכנת חנק לילדים מתחת לגיל 5';
+    const CHOKING_HAZARD_AR = 'تحذير: خطر الاختناق للأطفال دون سن 5 سنوات';
+
+    const getDeclarationNames = (ids: string[]) => 
+      ids.map(id => {
+        const decl = declarations.find(d => d.id === id);
+        const text = decl?.text || id;
+        if (text === CHOKING_HAZARD_HE) {
+          return `${text} / ${CHOKING_HAZARD_AR}`;
+        }
+        return text;
+      }).join(', ');
+
+    return (
+      <div className={`mt-2 text-right ${isForPrint ? 'text-[8pt] pt-1' : 'text-xs pt-2'}`} style={{ direction: 'rtl' }}>
+        <p className="font-bold">הצהרות:</p>
+        <p>{getDeclarationNames(selectedDeclarations)}</p>
+      </div>
+    );
+  };
 
   const requirements = NUTRITION_LABELING_REQUIREMENTS
     .filter(req => selectedNutrients.has(req.item_he))
@@ -155,6 +270,76 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
       </html>
     `);
     doc.close();
+  };
+
+  const handleDownloadPDF = async () => {
+    const printContent = printRef.current;
+    if (!printContent) return;
+
+    setIsSaving(true);
+    try {
+      // Dynamic imports to keep initial bundle size smaller
+      const html2canvas = (await import('html2canvas')).default;
+      const { jsPDF } = await import('jspdf');
+
+      // Create a temporary hidden container to render the label exactly as it would be printed
+      const container = document.createElement('div');
+      container.style.position = 'absolute';
+      container.style.left = '-9999px';
+      container.style.top = '0';
+      container.style.width = selectedPreset.width;
+      container.style.minHeight = selectedPreset.height;
+      container.style.direction = 'rtl';
+      container.style.padding = '5mm';
+      container.style.background = 'white';
+      container.style.fontFamily = 'Arial, sans-serif';
+      container.style.boxSizing = 'border-box';
+      if (showBorder) container.style.border = '0.5mm solid black';
+      
+      // Inject styles manually for html2canvas
+      const style = document.createElement('style');
+      style.innerHTML = `
+        table { width: 100%; border-collapse: collapse; }
+        th, td { border-bottom: 1px solid black; padding: 4px; text-align: right; font-size: 10pt; }
+        .header { text-align: center; margin-bottom: 5mm; }
+        .title { font-weight: 900; font-size: 14pt; border-bottom: 2mm solid black; padding-bottom: 2mm; margin-bottom: 2mm; }
+        .footer { font-size: 7pt; italic; margin-top: 10px; padding-top: 2mm; }
+      `;
+      container.appendChild(style);
+      
+      const content = document.createElement('div');
+      content.innerHTML = printContent.innerHTML;
+      container.appendChild(content);
+      document.body.appendChild(container);
+
+      const canvas = await html2canvas(container, {
+        scale: 3, // High quality
+        useCORS: true,
+        logging: false,
+        backgroundColor: '#ffffff'
+      });
+
+      const imgData = canvas.toDataURL('image/png');
+      
+      // Convert mm to points (1mm = 2.83465 pts)
+      const wPts = parseFloat(selectedPreset.width) * 2.83465;
+      const hPts = parseFloat(selectedPreset.height) * 2.83465;
+      
+      const pdf = new jsPDF({
+        orientation: wPts > hPts ? 'l' : 'p',
+        unit: 'pt',
+        format: [wPts, hPts]
+      });
+
+      pdf.addImage(imgData, 'PNG', 0, 0, wPts, hPts);
+      pdf.save(`תווית_מזון_${Date.now()}.pdf`);
+
+      document.body.removeChild(container);
+    } catch (error) {
+      console.error('Error generating PDF:', error);
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   const translateUnit = (unit: string) => {
@@ -389,31 +574,86 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                   </div>
 
                   {/* Visual Settings */}
-                  <div className="space-y-2">
-                    <label className="flex items-center gap-2 text-[10px] font-black text-emerald-700 uppercase tracking-widest">
-                      <Palette className="w-3 h-3" />
-                      צבע הדפסה
-                    </label>
-                    <div className="flex gap-2 bg-stone-50 p-1 rounded-xl border border-stone-200">
-                      <button 
-                        onClick={() => setPrintColor('bw')}
-                        className={`flex-1 py-1.5 rounded-lg text-[9px] font-black transition-all ${printColor === 'bw' ? 'bg-white text-emerald-600 shadow-sm border border-stone-100' : 'text-stone-400'}`}
-                      >שחור-לבן</button>
-                      <button 
-                        onClick={() => setPrintColor('color')}
-                        className={`flex-1 py-1.5 rounded-lg text-[9px] font-black transition-all ${printColor === 'color' ? 'bg-white text-emerald-600 shadow-sm border border-stone-100' : 'text-stone-400'}`}
-                      >צבעוני</button>
+                  <div className="space-y-4">
+                    <div className="space-y-2">
+                      <label className="flex items-center gap-2 text-[10px] font-black text-emerald-700 uppercase tracking-widest">
+                        <Palette className="w-3 h-3" />
+                        צבע הדפסה
+                      </label>
+                      <div className="flex gap-2 bg-stone-50 p-1 rounded-xl border border-stone-200">
+                        <button 
+                          onClick={() => setPrintColor('bw')}
+                          className={`flex-1 py-1.5 rounded-lg text-[9px] font-black transition-all ${printColor === 'bw' ? 'bg-white text-emerald-600 shadow-sm border border-stone-100' : 'text-stone-400'}`}
+                        >שחור-לבן</button>
+                        <button 
+                          onClick={() => setPrintColor('color')}
+                          className={`flex-1 py-1.5 rounded-lg text-[9px] font-black transition-all ${printColor === 'color' ? 'bg-white text-emerald-600 shadow-sm border border-stone-100' : 'text-stone-400'}`}
+                        >צבעוני</button>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-4">
+                      <label className="flex items-center gap-2 cursor-pointer group">
+                        <div className="relative">
+                          <input 
+                            type="checkbox" 
+                            checked={isPrintLabelEnabled} 
+                            onChange={(e) => setIsPrintLabelEnabled?.(e.target.checked)}
+                            className="sr-only peer"
+                          />
+                          <div className="w-8 h-4 bg-stone-100 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-0.5 after:left-[2px] after:bg-white after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:bg-emerald-600 shadow-inner"></div>
+                        </div>
+                        <span className="text-[10px] font-black text-stone-600 uppercase">הדפסת טבלת ערכים</span>
+                      </label>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-4">
+                      <label className="flex items-center gap-2 cursor-pointer group">
+                        <div className="relative">
+                          <input 
+                            type="checkbox" 
+                            checked={isPrintAllergensEnabled} 
+                            onChange={(e) => setIsPrintAllergensEnabled?.(e.target.checked)}
+                            className="sr-only peer"
+                          />
+                          <div className="w-8 h-4 bg-stone-100 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-0.5 after:left-[2px] after:bg-white after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:bg-emerald-600 shadow-inner"></div>
+                        </div>
+                        <span className="text-[10px] font-black text-stone-600 uppercase">הדפסת מידע אלרגנים</span>
+                      </label>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-4">
+                      <label className="flex items-center gap-2 cursor-pointer group">
+                        <div className="relative">
+                          <input 
+                            type="checkbox" 
+                            checked={isPrintDeclarationsEnabled} 
+                            onChange={(e) => setIsPrintDeclarationsEnabled?.(e.target.checked)}
+                            className="sr-only peer"
+                          />
+                          <div className="w-8 h-4 bg-stone-100 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-0.5 after:left-[2px] after:bg-white after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:bg-emerald-600 shadow-inner"></div>
+                        </div>
+                        <span className="text-[10px] font-black text-stone-600 uppercase">הדפסת הצהרות</span>
+                      </label>
                     </div>
                   </div>
 
                   {/* Actions */}
-                  <div className="flex items-end">
+                  <div className="flex flex-col gap-2">
                     <button 
                       onClick={handlePrint}
                       className="w-full bg-emerald-600 text-white px-6 py-2.5 rounded-xl text-xs font-black hover:bg-emerald-700 transition-all shadow-xl shadow-emerald-100 flex items-center justify-center gap-2 active:scale-95"
                     >
                       <Printer className="w-4 h-4" />
-                      הדפס עכשיו
+                      הדפס תווית
+                    </button>
+                    <button 
+                      onClick={handleDownloadPDF}
+                      disabled={isSaving}
+                      className="w-full bg-white text-stone-600 border border-stone-200 px-6 py-2.5 rounded-xl text-xs font-black hover:bg-stone-50 transition-all flex items-center justify-center gap-2 active:scale-95 disabled:opacity-50"
+                    >
+                      <Download className="w-4 h-4" />
+                      {isSaving ? 'מכין PDF...' : 'שמור כ-PDF'}
                     </button>
                   </div>
                 </div>
@@ -421,6 +661,153 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
             </motion.div>
           )}
         </AnimatePresence>
+      </div>
+
+      {/* Hidden Print Content */}
+      <div className="hidden">
+        <div ref={printRef}>
+          {isPrintLabelEnabled && (
+            <>
+              <div className="header">
+                <div className="title">סימון תזונתית</div>
+                <p className="text-sm">ערכים תזונתיים ל-100 גרם</p>
+              </div>
+              <table>
+                <thead>
+                  <tr>
+                    <th>רכיב תזונתי</th>
+                    <th className="text-center">ל-100 ג'</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {allDisplayItems.map((req, idx) => {
+                    const val = getLabelValue(req as LabelRequirement, 100);
+                    if (val === null) return null;
+                    return (
+                      <tr key={`${req.item_he}-${idx}`}>
+                        <td>{req.item_he} ({translateUnit(req.unit)})</td>
+                        <td className="text-center">{val}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </>
+          )}
+          {renderIngredientsList(true)}
+          {renderAllergensList(true)}
+          {renderDeclarationsList(true)}
+          {isPrintLabelEnabled && (
+            <div className="footer">
+              * הערכים המחושבים עשויים להשתנות בהתאם לתהליך הייצור.
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Ingredients List Preview - Separate from Label */}
+      <div className="mt-8 pt-8 border-t border-stone-100">
+        <div className="flex items-center justify-between mb-4">
+          <div className="flex items-center gap-2">
+            <FileText className="w-4 h-4 text-stone-400" />
+            <h5 className="text-[10px] font-black text-stone-400 uppercase tracking-widest">הדפסת רשימת רכיבים</h5>
+          </div>
+          <label className="flex items-center gap-2 cursor-pointer group">
+            <div className="relative">
+              <input 
+                type="checkbox" 
+                checked={isPrintIngredientsEnabled} 
+                onChange={(e) => setIsPrintIngredientsEnabled?.(e.target.checked)}
+                className="sr-only peer"
+              />
+              <div className="w-7 h-4 bg-stone-100 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-0.5 after:left-[2px] after:bg-white after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:bg-emerald-600 shadow-inner"></div>
+            </div>
+            <span className="text-[9px] font-black text-stone-400 uppercase">להדפסה</span>
+          </label>
+        </div>
+        
+        <div className="bg-white p-6 rounded-2xl border border-stone-100 shadow-sm">
+          {renderIngredientsList()}
+        </div>
+      </div>
+
+      {/* Allergens List Preview - Separate from Label */}
+      <div className="mt-8 pt-8 border-t border-stone-100">
+        <div className="flex items-center justify-between mb-4">
+          <div className="flex items-center gap-2">
+            <ShieldAlert className="w-4 h-4 text-stone-400" />
+            <h5 className="text-[10px] font-black text-stone-400 uppercase tracking-widest">הדפסת מידע אלרגנים</h5>
+          </div>
+          <label className="flex items-center gap-2 cursor-pointer group">
+            <div className="relative">
+              <input 
+                type="checkbox" 
+                checked={isPrintAllergensEnabled} 
+                onChange={(e) => setIsPrintAllergensEnabled?.(e.target.checked)}
+                className="sr-only peer"
+              />
+              <div className="w-7 h-4 bg-stone-100 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-0.5 after:left-[2px] after:bg-white after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:bg-emerald-600 shadow-inner"></div>
+            </div>
+            <span className="text-[9px] font-black text-stone-400 uppercase">להדפסה</span>
+          </label>
+        </div>
+        
+        <div className="bg-white p-6 rounded-2xl border border-stone-100 shadow-sm">
+          {renderAllergensList()}
+        </div>
+      </div>
+
+      {/* Declarations List Preview - Separate from Label */}
+      <div className="mt-8 pt-8 border-t border-stone-100">
+        <div className="flex items-center justify-between mb-4">
+          <div className="flex items-center gap-2">
+            <Layers className="w-4 h-4 text-stone-400" />
+            <h5 className="text-[10px] font-black text-stone-400 uppercase tracking-widest">הדפסת הצהרות</h5>
+          </div>
+          <label className="flex items-center gap-2 cursor-pointer group">
+            <div className="relative">
+              <input 
+                type="checkbox" 
+                checked={isPrintDeclarationsEnabled} 
+                onChange={(e) => setIsPrintDeclarationsEnabled?.(e.target.checked)}
+                className="sr-only peer"
+              />
+              <div className="w-7 h-4 bg-stone-100 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-0.5 after:left-[2px] after:bg-white after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:bg-emerald-600 shadow-inner"></div>
+            </div>
+            <span className="text-[9px] font-black text-stone-400 uppercase">להדפסה</span>
+          </label>
+        </div>
+        
+        <div className="bg-white p-6 rounded-2xl border border-stone-100 shadow-sm">
+          {renderDeclarationsList()}
+        </div>
+      </div>
+
+      {/* Nutrition Table Print Toggle - Matching Ingredients UI style */}
+      <div className="mt-8 pt-8 border-t border-stone-100">
+        <div className="flex items-center justify-between mb-4">
+          <div className="flex items-center gap-2">
+            <LayoutGrid className="w-4 h-4 text-stone-400" />
+            <h5 className="text-[10px] font-black text-stone-400 uppercase tracking-widest">הדפסת טבלת ערכים</h5>
+          </div>
+          <label className="flex items-center gap-2 cursor-pointer group">
+            <div className="relative">
+              <input 
+                type="checkbox" 
+                checked={isPrintLabelEnabled} 
+                onChange={(e) => setIsPrintLabelEnabled?.(e.target.checked)}
+                className="sr-only peer"
+              />
+              <div className="w-7 h-4 bg-stone-100 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-0.5 after:left-[2px] after:bg-white after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:bg-emerald-600 shadow-inner"></div>
+            </div>
+            <span className="text-[9px] font-black text-stone-400 uppercase">להדפסה</span>
+          </label>
+        </div>
+        <div className={`bg-white p-4 rounded-2xl border border-stone-100 shadow-sm transition-all ${!isPrintLabelEnabled ? 'opacity-40' : ''}`}>
+           <p className="text-[10px] font-bold text-stone-400 italic">
+             {isPrintLabelEnabled ? 'טבלת הערכים התזונתיים תצורף להדפסה' : 'טבלת הערכים התזונתיים לא תודפס (יוצגו רכיבים בלבד אם נבחרו)'}
+           </p>
+        </div>
       </div>
 
       <div className="flex flex-col xl:flex-row gap-8 items-start justify-center">
@@ -493,19 +880,30 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                         <div className="overflow-x-auto pb-10 no-scrollbar">
                           <div className="min-w-full inline-block align-middle">
                             <div className="text-center mb-10">
-                              <h3 className="font-black text-4xl sm:text-6xl lg:text-8xl tracking-tight mb-4">סימון תזונתי</h3>
+                              <h3 className="font-black text-4xl sm:text-6xl lg:text-8xl tracking-tight mb-4">בניית תווית</h3>
                               <div className="h-4 bg-black w-full mb-6" />
+                              {!isPrintLabelEnabled && <p className="text-amber-500 font-bold mb-4">הדפסת הטבלה כבויה - יוצג בתוצאה בלבד</p>}
                               <p className="text-stone-400 font-bold text-[10px] sm:text-sm uppercase tracking-[0.2em]">ערכים מחושבים ל-100 ג' ולמנות אישיות</p>
                             </div>
                             
-                            <table className="w-full border-collapse text-sm sm:text-base lg:text-xl" dir="rtl">
+                            <table className={`w-full border-collapse text-sm sm:text-base lg:text-xl ${!isPrintLabelEnabled ? 'opacity-30 grayscale' : ''}`} dir="rtl">
                             <thead>
                               <tr className="border-b-4 border-black">
                                 <th className="py-4 sm:py-6 text-right font-black px-2 sm:px-4 bg-stone-50/50">רכיב תזונתי</th>
-                                <th className="py-4 sm:py-6 text-center font-black border-l border-black/10 px-4 sm:px-8 min-w-[100px] sm:min-w-[140px] bg-emerald-50/50">ל-100 ג'</th>
                                 {servingSizes.map((size, idx) => (
-                                  <th key={`${size}-${idx}`} className="py-4 sm:py-6 text-center font-black border-l border-black/10 px-4 sm:px-8 min-w-[100px] sm:min-w-[140px]">
-                                    ל-{size} ג'
+                                  <th key={`${size}-${idx}`} className={`py-4 sm:py-6 text-center font-black border-l border-black/10 px-4 sm:px-8 min-w-[100px] sm:min-w-[140px] group relative ${size === 100 ? 'bg-emerald-50/50' : ''}`}>
+                                    <div className="flex flex-col items-center gap-1">
+                                      <span>ל-{size} ג'</span>
+                                      {size !== 100 && (
+                                        <button 
+                                          onClick={() => onRemoveServing(size)}
+                                          className="opacity-0 group-hover:opacity-100 absolute -top-1 -left-1 bg-red-100 text-red-600 rounded-full p-1 hover:bg-red-200 transition-all no-print"
+                                          title="הסר עמודה"
+                                        >
+                                          <X className="w-3 h-3" />
+                                        </button>
+                                      )}
+                                    </div>
                                   </th>
                                 ))}
                               </tr>
@@ -521,7 +919,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                                 const labelAr = nutrient?.labelAr;
 
                                 return (
-                                  <tr key={`${req.item_he}-${idx}`} className={`border-b border-black/10 hover:bg-stone-50 transition-colors ${req.is_child ? 'bg-stone-50/30' : 'font-bold'}`}>
+                                  <tr key={`full-nutr-${req.item_he}-${req.unit}-${idx}`} className={`border-b border-black/10 hover:bg-stone-50 transition-colors ${req.is_child ? 'bg-stone-50/30' : 'font-bold'}`}>
                                     <td className={`py-4 sm:py-5 px-2 sm:px-4 ${req.is_child ? 'pr-8 sm:pr-12' : ''} ${!req.is_child ? 'text-stone-900' : 'text-stone-600'}`}>
                                       <div className="nutrient-row flex items-center justify-between gap-4">
                                         <span className="label-he flex-1">
@@ -534,14 +932,8 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                                         )}
                                       </div>
                                     </td>
-                                    <td className="py-4 sm:py-5 px-2 sm:px-4 text-center border-l border-black/5 whitespace-nowrap font-black" dir="ltr">
-                                      <div className="flex flex-col items-center">
-                                        <span>{val100 || '-'}</span>
-                                        <span className="text-[8px] sm:text-[10px] text-black/40 font-bold mt-0.5">{unitHe}</span>
-                                      </div>
-                                    </td>
                                     {servingSizes.map((size, sIdx) => (
-                                      <td key={`${size}-${sIdx}`} className="py-4 sm:py-5 px-2 sm:px-4 text-center border-l border-black/5 whitespace-nowrap" dir="ltr">
+                                      <td key={`${size}-${sIdx}`} className={`py-4 sm:py-5 px-2 sm:px-4 text-center border-l border-black/5 whitespace-nowrap ${size === 100 ? 'font-black' : ''}`} dir="ltr">
                                         <div className="flex flex-col items-center">
                                           <span>{getLabelValue(req as LabelRequirement, size) || '-'}</span>
                                           <span className="text-[8px] sm:text-[10px] text-black/40 font-bold mt-0.5">{unitHe}</span>
@@ -553,6 +945,9 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                               })}
                             </tbody>
                           </table>
+                          {renderIngredientsList()}
+                          {renderAllergensList()}
+                          {renderDeclarationsList()}
                         </div>
                       </div>
                         
@@ -727,19 +1122,19 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                         <div className="w-8 h-8 bg-emerald-500 rounded-lg flex items-center justify-center text-white">
                           <Maximize2 className="w-4 h-4" />
                         </div>
-                        <h3 className="font-black text-xl tracking-tight">סימון תזונתי</h3>
+                        <h3 className="font-black text-xl tracking-tight">בניית תווית</h3>
                       </div>
                       <ChevronUp className="w-5 h-5 text-stone-300 group-hover:text-emerald-500 group-hover:-translate-y-1 transition-all" />
                     </div>
                     
                     <div className="grid grid-cols-2 gap-3">
-                      {allDisplayItems.slice(0, 4).map((req, idx) => {
-                        const val = getLabelValue(req as LabelRequirement, 100);
-                        if (val === null) return null;
-                        return (
-                          <div key={`${req.item_he}-${idx}`} className="bg-stone-50 p-3 rounded-2xl border border-stone-100 hover:bg-white hover:border-emerald-200 transition-colors flex flex-col justify-between">
-                            <div className="flex items-start justify-between gap-1 mb-1">
-                              <p className="text-[10px] font-black text-stone-400 uppercase tracking-widest">{req.item_he}</p>
+                              {allDisplayItems.slice(0, 4).map((req, idx) => {
+                                const val = getLabelValue(req as LabelRequirement, 100);
+                                if (val === null) return null;
+                                return (
+                                  <div key={`preview-nutrient-${req.item_he}-${req.unit}-${idx}`} className="bg-stone-50 p-3 rounded-2xl border border-stone-100 hover:bg-white hover:border-emerald-200 transition-colors flex flex-col justify-between">
+                                    <div className="flex items-start justify-between gap-1 mb-1">
+                                      <p className="text-[10px] font-black text-stone-400 uppercase tracking-widest">{req.item_he}</p>
                               {isArabicEnabled && (
                                 <p className="text-[9px] font-bold text-stone-400 text-left" dir="rtl">
                                   {ALL_NUTRIENTS.find(n => n.labelHe === req.item_he)?.labelAr}
@@ -758,7 +1153,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                         );
                       })}
                     </div>
-                    
+
                     <div className="pt-4 border-t border-stone-100">
                       <button className="w-full py-3 bg-stone-900 text-white rounded-xl text-xs font-black flex items-center justify-center gap-2 group-hover:bg-emerald-600 transition-colors">
                         צפה בתווית המלאה

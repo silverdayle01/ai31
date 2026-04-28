@@ -1259,6 +1259,20 @@ function App() {
     e.preventDefault();
     if (!user) return;
 
+    // Validation
+    if (!formData.nameHe?.trim()) {
+      alert('נא להזין שם בעברית');
+      return;
+    }
+    if (!formData.nameEn?.trim()) {
+      alert('נא להזין שם באנגלית');
+      return;
+    }
+    if (!formData.category) {
+      alert('נא לבחור קטגוריה');
+      return;
+    }
+
     const foodId = formData.id || `user-${Date.now()}`;
     const foodRef = doc(db, 'foods', foodId);
 
@@ -1277,6 +1291,13 @@ function App() {
         }
       });
       finalNutrients = calculated;
+    }
+
+    // Nutrient validation: at least one nutrient must be > 0
+    const hasNutrient = Object.values(finalNutrients).some((val: any) => (Number(val) || 0) > 0);
+    if (!hasNutrient) {
+      alert('יש להזין לפחות ערך תזונתי אחד הגדול מ-0');
+      return;
     }
 
     try {
@@ -1497,7 +1518,7 @@ function App() {
         nameHe: initialName || '',
         description: '',
         descriptionHe: '',
-        category: 'Vegetables',
+        category: '',
         baseUnit: '100g',
         ingredientsText: '',
         brand: '',
@@ -4713,6 +4734,7 @@ function App() {
                         <div className="sm:col-span-2 group">
                           <label className="block text-xs font-black text-stone-400 uppercase tracking-widest mb-2 px-1">שם הרכיב (אנגלית)</label>
                           <input
+                            required
                             type="text"
                             value={formData.nameEn}
                             onChange={e => setFormData({ ...formData, nameEn: e.target.value })}
@@ -4745,14 +4767,16 @@ function App() {
                           />
                         </div>
 
-                        <div className="group">
+        <div className="group">
                           <label className="block text-xs font-black text-stone-400 uppercase tracking-widest mb-2 px-1">קטגוריה</label>
                           <div className="relative">
                             <select
+                              required
                               value={formData.category}
                               onChange={e => setFormData({ ...formData, category: e.target.value })}
                               className="w-full px-5 py-4 bg-stone-50 border-2 border-transparent rounded-[1.25rem] focus:bg-white focus:border-emerald-500/20 focus:ring-4 focus:ring-emerald-500/5 outline-none transition-all font-bold text-stone-800 appearance-none cursor-pointer"
                             >
+                              <option value="">בחר קטגוריה...</option>
                               {CATEGORIES.map(cat => (
                                 <option key={cat.id} value={cat.id}>{cat.he}</option>
                               ))}

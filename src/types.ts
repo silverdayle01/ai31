@@ -61,6 +61,7 @@ export interface RecipeIngredient {
   subIngredients?: SubIngredient[];
   percentage?: number;
   QUIDString?: string;
+  showOnLabel?: boolean;
 }
 
 export interface Recipe {
