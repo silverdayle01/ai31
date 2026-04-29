@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { 
   Info, 
   Search, 
@@ -65,18 +65,154 @@ export const FoodAdditivesManager: React.FC<FoodAdditivesManagerProps> = ({
 
   const [limitFormData, setLimitFormData] = useState<Partial<AdditiveLimit>[]>([]);
 
+  const [isCleaning, setIsCleaning] = useState(false);
+  const [isFixingRoles, setIsFixingRoles] = useState(false);
+
+  useEffect(() => {
+    // Automatic fix for roles: 'משמר' -> 'חומר משמר'
+    if (isAdmin && additives.length > 0) {
+      const needsFix = additives.filter(a => a.category_he === 'משמר');
+      if (needsFix.length > 0) {
+        const performAutoFix = async () => {
+          console.log(`Auto-fixing ${needsFix.length} roles...`);
+          for (const item of needsFix) {
+            if (item.id) {
+              await updateDoc(doc(db, 'food_additives', item.id), {
+                category_he: 'חומר משמר',
+                updated_at: serverTimestamp()
+              });
+            }
+          }
+        };
+        performAutoFix();
+      }
+    }
+  }, [additives, isAdmin]);
+
+  const handleFixRoles = async () => {
+    if (!isAdmin || isFixingRoles) return;
+    
+    const confirmFix = window.confirm('האם אתה בטוח שברצונך לשנות את כל התפקידים הטכנולוגיים מ-"משמר" ל-"חומר משמר"?');
+    if (!confirmFix) return;
+
+    setIsFixingRoles(true);
+    try {
+      const toUpdate = additives.filter(a => a.category_he === 'משמר');
+      let count = 0;
+      for (const item of toUpdate) {
+        if (item.id) {
+          await updateDoc(doc(db, 'food_additives', item.id), {
+            category_he: 'חומר משמר',
+            updated_at: serverTimestamp()
+          });
+          count++;
+        }
+      }
+      alert(`העדכון הסתיים. שונו ${count} רשומות.`);
+    } catch (err) {
+      console.error('Error fixing roles:', err);
+      alert('שגיאה בתהליך עדכון התפקידים.');
+    } finally {
+      setIsFixingRoles(false);
+    }
+  };
+
+  const handleCleanDuplicates = async () => {
+    if (!isAdmin || isCleaning) return;
+    
+    const confirmClean = window.confirm('האם אתה בטוח שברצונך למחוק תוספים כפולים? הפעולה תמחק רשומות בעלות מספר E זהה או שם זהה ותשאיר רק אחת לכל סוג.');
+    if (!confirmClean) return;
+
+    setIsCleaning(true);
+    try {
+      // Group by E-number and name
+      const groups: Record<string, FoodAdditive[]> = {};
+      
+      additives.forEach(a => {
+        const eKey = a.e_number?.trim().toUpperCase() || '';
+        const nameKey = a.name_he?.trim().toLowerCase() || '';
+        const key = `${eKey}|${nameKey}`;
+        if (!groups[key]) groups[key] = [];
+        groups[key].push(a);
+      });
+
+      let deletedCount = 0;
+      
+      for (const key in groups) {
+        const items = groups[key];
+        if (items.length > 1) {
+          // Sort items: best first (most limits, then most fields)
+          const sorted = [...items].sort((a, b) => {
+            const aLimits = limits.filter(l => l.additive_id === a.id).length;
+            const bLimits = limits.filter(l => l.additive_id === b.id).length;
+            if (aLimits !== bLimits) return bLimits - aLimits;
+            
+            const aScore = [a.name_en, a.notes_he, a.ins_number].filter(Boolean).length;
+            const bScore = [b.name_en, b.notes_he, b.ins_number].filter(Boolean).length;
+            return bScore - aScore;
+          });
+
+          // Survivor is index 0
+          const toDelete = sorted.slice(1);
+          for (const item of toDelete) {
+             if (item.id) {
+               await deleteDoc(doc(db, 'food_additives', item.id));
+               deletedCount++;
+             }
+          }
+        }
+      }
+
+      alert(`הניקוי הסתיים. נמחקו ${deletedCount} רשומות כפולות. המגבלות נשמרו.`);
+    } catch (err) {
+      console.error('Error cleaning duplicates:', err);
+      alert('שגיאה בתהליך הניקוי.');
+    } finally {
+      setIsCleaning(false);
+    }
+  };
+
   const additiveCategories = Array.from(new Set(additives.map(a => a.category_he).filter(Boolean))) as string[];
 
-  const filteredAdditives = additives.filter(a => {
-    const matchesSearch = 
-      a.e_number.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      a.name_he.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      a.name_en?.toLowerCase().includes(searchTerm.toLowerCase());
-    
-    const matchesCategory = filterCategory === 'all' || a.category_he === filterCategory;
-    
-    return matchesSearch && matchesCategory;
-  });
+  const uniqueFilteredAdditives = useMemo(() => {
+    // 1. First, search and filter by category
+    const matches = additives.filter(a => {
+      const matchesSearch = 
+        a.e_number.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        a.name_he.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        a.name_en?.toLowerCase().includes(searchTerm.toLowerCase());
+      
+      const matchesCategory = filterCategory === 'all' || a.category_he === filterCategory;
+      return matchesSearch && matchesCategory;
+    });
+
+    // 2. Group by E-number and Name to find duplicates
+    const groups: Record<string, FoodAdditive[]> = {};
+    matches.forEach(a => {
+      const eKey = a.e_number.trim().toUpperCase();
+      const nKey = a.name_he.trim().toLowerCase();
+      const iden = `${eKey}|${nKey}`;
+      if (!groups[iden]) groups[iden] = [];
+      groups[iden].push(a);
+    });
+
+    // 3. For each group, pick the "best" representative
+    // Best = has most limits, then has most fields filled
+    return Object.values(groups).map(group => {
+      if (group.length === 1) return group[0];
+      
+      return group.sort((a, b) => {
+        const aLimits = limits.filter(l => l.additive_id === a.id).length;
+        const bLimits = limits.filter(l => l.additive_id === b.id).length;
+        if (aLimits !== bLimits) return bLimits - aLimits;
+        
+        // Tie breaker: most fields
+        const aScore = [a.name_en, a.notes_he, a.ins_number].filter(Boolean).length;
+        const bScore = [b.name_en, b.notes_he, b.ins_number].filter(Boolean).length;
+        return bScore - aScore;
+      })[0];
+    }).sort((a, b) => a.e_number.localeCompare(b.e_number, undefined, { numeric: true }));
+  }, [additives, limits, searchTerm, filterCategory]);
 
   const handleOpenModal = (additive?: FoodAdditive) => {
     setError(null);
@@ -255,7 +391,7 @@ export const FoodAdditivesManager: React.FC<FoodAdditivesManagerProps> = ({
               onChange={(e) => setFilterCategory(e.target.value)}
               className="w-full h-full pr-10 pl-4 bg-white border border-stone-200 rounded-xl focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 outline-none transition-all font-bold text-sm appearance-none cursor-pointer"
             >
-              <option value="all">כל הקטגוריות</option>
+              <option value="all">כל התפקידים הטכנולוגיים</option>
               {additiveCategories.map(cat => (
                 <option key={cat} value={cat}>{cat}</option>
               ))}
@@ -263,13 +399,27 @@ export const FoodAdditivesManager: React.FC<FoodAdditivesManagerProps> = ({
           </div>
           
           {!readOnly && (
-            <button 
-              onClick={() => handleOpenModal()}
-              className="h-11 px-6 bg-stone-900 text-white rounded-xl font-bold hover:bg-stone-800 transition-all text-sm flex items-center gap-2 shadow-lg shadow-stone-200"
-            >
-              <Plus className="w-4 h-4" />
-              הוסף תוסף
-            </button>
+            <div className="flex items-center gap-2">
+              {isAdmin && (
+                <>
+                  <button 
+                    onClick={handleCleanDuplicates}
+                    disabled={isCleaning}
+                    title="נקה כפילויות"
+                    className="h-11 px-4 bg-white border border-stone-200 text-stone-600 rounded-xl font-bold hover:bg-stone-50 transition-all text-sm flex items-center justify-center shadow-sm disabled:opacity-50"
+                  >
+                    {isCleaning ? <RefreshCw className="w-4 h-4 animate-spin text-blue-600" /> : <RefreshCw className="w-4 h-4" />}
+                  </button>
+                </>
+              )}
+              <button 
+                onClick={() => handleOpenModal()}
+                className="h-11 px-6 bg-stone-900 text-white rounded-xl font-bold hover:bg-stone-800 transition-all text-sm flex items-center gap-2 shadow-lg shadow-stone-200"
+              >
+                <Plus className="w-4 h-4" />
+                הוסף תוסף
+              </button>
+            </div>
           )}
         </div>
       </div>
@@ -281,14 +431,14 @@ export const FoodAdditivesManager: React.FC<FoodAdditivesManagerProps> = ({
             <tr className="border-b border-stone-100">
               <th className="px-6 py-4 text-[11px] font-black text-stone-400 uppercase tracking-widest">מספר E</th>
               <th className="px-6 py-4 text-[11px] font-black text-stone-400 uppercase tracking-widest">שם התוסף</th>
-              <th className="px-6 py-4 text-[11px] font-black text-stone-400 uppercase tracking-widest">קטגוריה</th>
+              <th className="px-6 py-4 text-[11px] font-black text-stone-400 uppercase tracking-widest">תפקיד טכנולוגי</th>
               <th className="px-6 py-4 text-[11px] font-black text-stone-400 uppercase tracking-widest text-center">אלרגן</th>
               <th className="px-6 py-4 text-[11px] font-black text-stone-400 uppercase tracking-widest text-center">מגבלות</th>
               <th className="px-6 py-4 text-[11px] font-black text-stone-400 uppercase tracking-widest text-left">פעולות</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-stone-50">
-            {filteredAdditives.map((additive) => (
+            {uniqueFilteredAdditives.map((additive) => (
               <React.Fragment key={additive.id}>
                 <tr 
                   className={`hover:bg-stone-50/50 transition-colors group cursor-pointer ${expandedId === additive.id ? 'bg-blue-50/30' : ''}`}
@@ -320,7 +470,10 @@ export const FoodAdditivesManager: React.FC<FoodAdditivesManagerProps> = ({
                   </td>
                   <td className="px-6 py-4 text-center">
                     <div className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-stone-100 text-stone-600 rounded-full text-xs font-bold ring-1 ring-inset ring-stone-200/50">
-                      {limits.filter(l => l.additive_id === additive.id).length}
+                      {limits.filter(l => {
+                        const additiveRecord = additives.find(a => a.id === l.additive_id);
+                        return additiveRecord?.e_number === additive.e_number;
+                      }).length}
                     </div>
                   </td>
                   <td className="px-6 py-4 text-left">
@@ -382,36 +535,46 @@ export const FoodAdditivesManager: React.FC<FoodAdditivesManagerProps> = ({
                             מגבלות מינון (ML)
                           </h4>
                           <div className="bg-white rounded-2xl border border-stone-200 overflow-hidden">
-                            {limits.filter(l => l.additive_id === additive.id).length > 0 ? (
-                              <table className="w-full text-right text-xs">
-                                <thead className="bg-stone-50 border-b border-stone-100">
-                                  <tr>
-                                    <th className="px-4 py-3 font-black text-stone-400 uppercase tracking-widest text-[9px]">קטגוריית מזון</th>
-                                    <th className="px-4 py-3 font-black text-stone-400 uppercase tracking-widest text-[9px] text-center">מינון מקסימלי</th>
-                                  </tr>
-                                </thead>
-                                <tbody className="divide-y divide-stone-50">
-                                  {limits.filter(l => l.additive_id === additive.id).map(limit => (
-                                    <tr key={limit.id}>
-                                      <td className="px-4 py-3 font-bold text-stone-700">
-                                        {categories.find(c => c.id === limit.category_id)?.category_name_he || 'כללי'}
-                                      </td>
-                                      <td className="px-4 py-3 font-black text-stone-900 text-center">
-                                        {limit.is_gmp ? (
-                                          <span className="px-2 py-0.5 bg-emerald-50 text-emerald-600 rounded">Good Manufacturing Practice</span>
-                                        ) : (
-                                          `${limit.max_level_mg_kg} mg/kg`
-                                        )}
-                                      </td>
-                                    </tr>
-                                  ))}
-                                </tbody>
-                              </table>
-                            ) : (
-                              <div className="p-8 text-center text-xs text-stone-400 font-bold italic">
-                                לא נמצאו מגבלות ספציפיות במאגר
-                              </div>
-                            )}
+                            {(() => {
+                              const additiveLimits = limits.filter(l => {
+                                const additiveRecord = additives.find(a => a.id === l.additive_id);
+                                return additiveRecord?.e_number === additive.e_number;
+                              });
+
+                              if (additiveLimits.length > 0) {
+                                return (
+                                  <table className="w-full text-right text-xs">
+                                    <thead className="bg-stone-50 border-b border-stone-100">
+                                      <tr>
+                                        <th className="px-4 py-3 font-black text-stone-400 uppercase tracking-widest text-[9px]">קטגוריית מזון</th>
+                                        <th className="px-4 py-3 font-black text-stone-400 uppercase tracking-widest text-[9px] text-center">מינון מקסימלי</th>
+                                      </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-stone-50">
+                                      {additiveLimits.map(limit => (
+                                        <tr key={limit.id}>
+                                          <td className="px-4 py-3 font-bold text-stone-700">
+                                            {categories.find(c => c.id === limit.category_id)?.category_name_he || 'כללי'}
+                                          </td>
+                                          <td className="px-4 py-3 font-black text-stone-900 text-center">
+                                            {limit.is_gmp ? (
+                                              <span className="px-2 py-0.5 bg-emerald-50 text-emerald-600 rounded">Good Manufacturing Practice</span>
+                                            ) : (
+                                              `${limit.max_level_mg_kg} mg/kg`
+                                            )}
+                                          </td>
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                );
+                              }
+                              return (
+                                <div className="p-8 text-center text-xs text-stone-400 font-bold italic">
+                                  לא נמצאו מגבלות ספציפיות במאגר
+                                </div>
+                              );
+                            })()}
                           </div>
                         </div>
                       </div>
@@ -423,7 +586,7 @@ export const FoodAdditivesManager: React.FC<FoodAdditivesManagerProps> = ({
           </tbody>
         </table>
 
-        {filteredAdditives.length === 0 && (
+        {uniqueFilteredAdditives.length === 0 && (
           <div className="p-20 text-center">
             <div className="w-16 h-16 bg-stone-50 rounded-2xl flex items-center justify-center mx-auto mb-4">
               <Info className="w-8 h-8 text-stone-200" />
@@ -433,7 +596,7 @@ export const FoodAdditivesManager: React.FC<FoodAdditivesManagerProps> = ({
         )}
       </div>
 
-      {filteredAdditives.length === 0 && (
+      {uniqueFilteredAdditives.length === 0 && (
         <div className="text-center py-20 bg-stone-50 rounded-[3rem] border-2 border-dashed border-stone-200">
           <Info className="w-12 h-12 text-stone-300 mx-auto mb-4" />
           <p className="text-xl text-stone-500 font-bold">לא נמצאו תוספי מזון התואמים לחיפוש</p>
@@ -514,13 +677,13 @@ export const FoodAdditivesManager: React.FC<FoodAdditivesManagerProps> = ({
                     />
                   </div>
                   <div className="group">
-                    <label className="block text-xs font-black text-stone-400 uppercase tracking-widest mb-2 px-1">קטגוריה</label>
+                    <label className="block text-xs font-black text-stone-400 uppercase tracking-widest mb-2 px-1">תפקיד טכנולוגי</label>
                     <input
                       type="text"
                       value={formData.category_he}
                       onChange={e => setFormData({ ...formData, category_he: e.target.value })}
                       className="w-full px-5 py-4 bg-stone-50 border-2 border-transparent rounded-[1.25rem] focus:bg-white focus:border-blue-500/20 focus:ring-4 focus:ring-blue-500/5 outline-none transition-all font-bold text-stone-900"
-                      placeholder="לדוגמה: משמר, מייצב..."
+                      placeholder="לדוגמה: חומר משמר, ממתיק..."
                     />
                   </div>
                   <div className="flex items-center gap-3 pt-6 px-2">

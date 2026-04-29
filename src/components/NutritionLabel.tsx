@@ -1,7 +1,7 @@
 import React, { useState, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
-import { X, Plus, Info, ChevronDown, ChevronUp, Save, Clock, History, FileText, Maximize2, Minimize2, Printer, Settings2, Palette, Layers, ChevronLeft, LayoutGrid, ShieldAlert, Download } from 'lucide-react';
+import { X, Plus, Info, ChevronDown, ChevronUp, Save, Clock, History, FileText, Maximize2, Minimize2, Printer, Settings2, Palette, Layers, ChevronLeft, LayoutGrid, ShieldAlert, Download, Loader2 } from 'lucide-react';
 import { ALL_NUTRIENTS } from '../constants/nutrients';
 import { NUTRITION_LABELING_REQUIREMENTS, LabelRequirement } from '../constants/labelingRequirements';
 import { RecipeIngredient } from '../types';
@@ -106,30 +106,80 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
     const labelIngredients = ingredients.filter(ing => ing.showOnLabel !== false);
     if (labelIngredients.length === 0) return null;
 
+    // Process ingredients to group additives while preserving order by weight
+    const processedGroups: { 
+      id: string; 
+      text: string; 
+      isAllergen: boolean; 
+      weight: number; 
+      isAdditiveGroup: boolean;
+      role?: string;
+    }[] = [];
+
+    const additiveGroups: Record<string, RecipeIngredient[]> = {};
+    
+    labelIngredients.forEach(ing => {
+      if (ing.isAdditive) {
+        const role = ing.technologicalRole || 'תוסף מזון';
+        if (!additiveGroups[role]) {
+          additiveGroups[role] = [];
+        }
+        additiveGroups[role].push(ing);
+      } else {
+        const isAllergen = Object.values(allergenUsage).some((usage: any) => usage.contains?.has(ing.nameHe));
+        const needsQid = isIngredientInProductName(ing.nameHe);
+        const qidValue = needsQid ? ` (${((ing.weight / (totalWeight || 1)) * 100).toFixed(1)}%)` : '';
+        
+        let subText = '';
+        if (ing.subIngredients && ing.subIngredients.length > 0) {
+          subText = ` (${ing.subIngredients.map(s => s.nameHe).join(', ')})`;
+        }
+        
+        processedGroups.push({
+          id: ing.instanceId,
+          text: `${ing.nameHe}${qidValue}${subText}`,
+          isAllergen,
+          weight: ing.weight,
+          isAdditiveGroup: false
+        });
+      }
+    });
+
+    // Add grouped additives as single entries
+    Object.entries(additiveGroups).forEach(([role, group], idx) => {
+      const names = group.map(ing => {
+        const cleanName = ing.nameHe.includes(' - ') ? ing.nameHe.split(' - ')[1] : ing.nameHe;
+        const eNum = ing.eNumber ? ` ${ing.eNumber}` : '';
+        return `${cleanName}${eNum}`;
+      }).join(', ');
+      
+      const isAnyAllergen = group.some(ing => Object.values(allergenUsage).some((usage: any) => usage.contains?.has(ing.nameHe)));
+      const combinedWeight = group.reduce((sum, ing) => sum + ing.weight, 0);
+      
+      processedGroups.push({
+        id: `additive-group-${idx}`,
+        text: `${role} (${names})`,
+        isAllergen: isAnyAllergen,
+        weight: combinedWeight,
+        isAdditiveGroup: true,
+        role
+      });
+    });
+
+    // Sort everything together by weight (descending)
+    const displayItems = processedGroups.sort((a, b) => b.weight - a.weight);
+
     return (
       <div className={`mt-4 text-right ${isForPrint ? 'text-[8pt] border-t border-black pt-2' : 'text-xs border-t border-stone-200 pt-3'}`} style={{ direction: 'rtl' }}>
         <span className="font-bold">רכיבים: </span>
-        {labelIngredients.map((ing, idx) => {
-          const isAllergen = Object.values(allergenUsage).some((usage: any) => usage.contains?.has(ing.nameHe));
-          const needsQid = isIngredientInProductName(ing.nameHe);
-          const qidValue = needsQid ? ` (${((ing.weight / (totalWeight || 1)) * 100).toFixed(1)}%)` : '';
-          
-          let subText = '';
-          if (ing.subIngredients && ing.subIngredients.length > 0) {
-            subText = ` (${ing.subIngredients.map(s => s.nameHe).join(', ')})`;
-          }
-
-          return (
-            <React.Fragment key={ing.instanceId}>
-              <span className={isAllergen ? 'font-bold' : ''}>
-                {ing.nameHe}
-                {qidValue}
-                {subText}
-              </span>
-              {idx < labelIngredients.length - 1 ? ', ' : ''}
-            </React.Fragment>
-          );
-        })}
+        {displayItems.map((item, idx) => (
+          <React.Fragment key={item.id}>
+            <span className={item.isAllergen ? 'font-bold' : ''}>
+              {item.text}
+            </span>
+            {idx < displayItems.length - 1 ? ', ' : ''}
+          </React.Fragment>
+        ))}
       </div>
     );
   };
@@ -276,6 +326,13 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
     const printContent = printRef.current;
     if (!printContent) return;
 
+    const wmm = parseFloat(selectedPreset.width);
+    const hmm = parseFloat(selectedPreset.height);
+    
+    // For builder view export, if more than 2 columns, we might need more width if it's not and A4
+    const isA4 = selectedPreset.id === 'a4';
+    const finalWidth = servingSizes.length > 2 && !isA4 ? (servingSizes.length * 50 + 80) + 'mm' : selectedPreset.width;
+
     setIsSaving(true);
     try {
       // Dynamic imports to keep initial bundle size smaller
@@ -284,46 +341,164 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
 
       // Create a temporary hidden container to render the label exactly as it would be printed
       const container = document.createElement('div');
+      container.setAttribute('id', 'pdf-export-container');
       container.style.position = 'absolute';
       container.style.left = '-9999px';
       container.style.top = '0';
-      container.style.width = selectedPreset.width;
-      container.style.minHeight = selectedPreset.height;
-      container.style.direction = 'rtl';
-      container.style.padding = '5mm';
+      container.style.width = finalWidth;
+      container.style.padding = '15mm';
       container.style.background = 'white';
       container.style.fontFamily = 'Arial, sans-serif';
       container.style.boxSizing = 'border-box';
-      if (showBorder) container.style.border = '0.5mm solid black';
+      container.style.direction = 'rtl';
+      if (showBorder) container.style.border = '2mm solid black';
       
       // Inject styles manually for html2canvas
       const style = document.createElement('style');
       style.innerHTML = `
-        table { width: 100%; border-collapse: collapse; }
-        th, td { border-bottom: 1px solid black; padding: 4px; text-align: right; font-size: 10pt; }
-        .header { text-align: center; margin-bottom: 5mm; }
-        .title { font-weight: 900; font-size: 14pt; border-bottom: 2mm solid black; padding-bottom: 2mm; margin-bottom: 2mm; }
-        .footer { font-size: 7pt; italic; margin-top: 10px; padding-top: 2mm; }
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;700;900&display=swap');
+        
+        * { 
+          box-sizing: border-box !important;
+          font-family: 'Arial', sans-serif !important;
+        }
+        
+        .pdf-header { 
+          text-align: center !important; 
+          margin-bottom: 8mm !important; 
+          border-bottom: 5px solid black !important; 
+          padding-bottom: 5mm !important; 
+        }
+        
+        .pdf-title { 
+          font-weight: 900 !important; 
+          font-size: 24pt !important; 
+          margin-bottom: 2mm !important;
+          color: black !important;
+          letter-spacing: -1px !important;
+        }
+        
+        .pdf-subtitle { 
+          font-size: 11pt !important; 
+          color: #444 !important; 
+          font-weight: bold !important; 
+          text-transform: uppercase !important;
+          letter-spacing: 2px !important;
+        }
+        
+        .pdf-table { 
+          width: 100% !important; 
+          border-collapse: collapse !important; 
+          background-color: white !important; 
+          margin-bottom: 10mm !important;
+          table-layout: fixed !important;
+        }
+        
+        .pdf-th, .pdf-td { 
+          border-bottom: 1px solid #ddd !important; 
+          padding: 12px 8px !important; 
+          text-align: right !important; 
+          font-size: 11pt !important; 
+          background-color: white !important; 
+          color: black !important; 
+          line-height: 1.4 !important;
+        }
+        
+        .pdf-th { 
+          font-weight: 900 !important; 
+          background-color: #f8fafc !important;
+          border-bottom: 3px solid black !important;
+        }
+        
+        .pdf-row-bold { font-weight: 900 !important; color: #000 !important; }
+        .pdf-row-child { background-color: #fafaf9 !important; }
+        .pdf-row-child .pdf-td { padding-right: 25px !important; color: #444 !important; }
+        
+        .pdf-serving-col { text-align: center !important; border-left: 1px solid #f1f5f9 !important; }
+        .pdf-serving-val { font-weight: 900 !important; font-size: 12pt !important; }
+        .pdf-unit { font-size: 8pt !important; color: #666 !important; font-weight: bold !important; margin-top: 2px !important; }
+        
+        .pdf-section { margin-top: 8mm !important; border-top: 1px solid #eee !important; padding-top: 5mm !important; }
+        .pdf-section-title { font-weight: 900 !important; font-size: 10pt !important; color: #999 !important; text-transform: uppercase !important; letter-spacing: 2px !important; margin-bottom: 3mm !important; }
+        .pdf-section-content { font-size: 10pt !important; line-height: 1.6 !important; color: black !important; background: #fafafa !important; padding: 15px !important; border-radius: 10px !important; border: 1px solid #f0f0f0 !important; }
+        
+        .pdf-footer { 
+          font-size: 9pt !important; 
+          font-style: italic !important; 
+          margin-top: 10mm !important; 
+          padding-top: 5mm !important; 
+          border-top: 1px dashed #ccc !important;
+          color: #666 !important;
+          text-align: center !important;
+        }
+
+        .ar-text { color: #888 !important; font-size: 9pt !important; font-weight: normal !important; }
       `;
       container.appendChild(style);
       
       const content = document.createElement('div');
       content.innerHTML = printContent.innerHTML;
       container.appendChild(content);
+
+      // Deep sanitize to prevent oklch errors and force colors
+      const sanitize = (el: HTMLElement) => {
+        // Remove ALL tailwind classes that might use oklch
+        // Only keep our strictly defined pdf classes
+        if (el.className) {
+          const classes = el.className.split(' ');
+          const safeClasses = classes.filter(c => 
+            c.startsWith('pdf-') || 
+            c === 'ar-text' || 
+            c.includes('nutrient-row')
+          );
+          el.className = safeClasses.join(' ');
+        }
+
+        // Clear inline styles that might have oklch
+        const inlineStyle = el.getAttribute('style');
+        if (inlineStyle && inlineStyle.includes('oklch')) {
+          el.style.color = 'black';
+          el.style.backgroundColor = 'white';
+        }
+
+        Array.from(el.children).forEach(child => sanitize(child as HTMLElement));
+      };
+
       document.body.appendChild(container);
+      sanitize(container);
 
       const canvas = await html2canvas(container, {
-        scale: 3, // High quality
+        scale: 2,
         useCORS: true,
         logging: false,
-        backgroundColor: '#ffffff'
+        backgroundColor: '#ffffff',
+        onclone: (clonedDoc) => {
+          const el = clonedDoc.getElementById('pdf-export-container');
+          if (el) el.style.left = '0';
+
+          // CRITICAL: Remove all external style tags and link tags 
+          // that might contain oklch colors which html2canvas cannot parse.
+          const styles = clonedDoc.getElementsByTagName('style');
+          for (let i = styles.length - 1; i >= 0; i--) {
+            const s = styles[i];
+            if (s.innerHTML.includes('oklch') && !s.innerHTML.includes('.pdf-table')) {
+              s.remove();
+            }
+          }
+          const links = clonedDoc.getElementsByTagName('link');
+          for (let i = links.length - 1; i >= 0; i--) {
+            const l = links[i];
+            if (l.rel === 'stylesheet') {
+              l.remove();
+            }
+          }
+        }
       });
 
-      const imgData = canvas.toDataURL('image/png');
+      const imgData = canvas.toDataURL('image/jpeg', 0.95);
       
-      // Convert mm to points (1mm = 2.83465 pts)
-      const wPts = parseFloat(selectedPreset.width) * 2.83465;
-      const hPts = parseFloat(selectedPreset.height) * 2.83465;
+      const wPts = parseFloat(finalWidth) * 2.83465;
+      const hPts = (canvas.height * wPts) / canvas.width; // Maintain aspect ratio based on content
       
       const pdf = new jsPDF({
         orientation: wPts > hPts ? 'l' : 'p',
@@ -331,7 +506,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
         format: [wPts, hPts]
       });
 
-      pdf.addImage(imgData, 'PNG', 0, 0, wPts, hPts);
+      pdf.addImage(imgData, 'JPEG', 0, 0, wPts, hPts);
       pdf.save(`תווית_מזון_${Date.now()}.pdf`);
 
       document.body.removeChild(container);
@@ -365,8 +540,40 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
       await onSaveVersion(versionTitle);
       setShowSaveDialog(false);
       setVersionTitle('');
+      alert('הגרסה נשמרה בהצלחה בענן');
+    } catch (error) {
+      console.error('Save error:', error);
+      alert('שגיאה בשמירת הגרסה. נא לוודא חיבור לרשת.');
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  const handleDownloadLocal = () => {
+    try {
+      const data = {
+        title: versionTitle || 'תווית',
+        servingSizes,
+        selectedNutrients: Array.from(selectedNutrients),
+        timestamp: new Date().toISOString(),
+        type: 'nutrition_label_export'
+      };
+      
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `label_version_${new Date().getTime()}.json`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      
+      setShowSaveDialog(false);
+      setVersionTitle('');
+    } catch (error) {
+      console.error('Download error:', error);
+      alert('שגיאה בהורדת הקובץ המקומי');
     }
   };
 
@@ -405,6 +612,16 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
             >
               <Printer className="w-5 h-5 sm:w-6 sm:h-6" />
               <span className="whitespace-nowrap">הדפסת מדבקה</span>
+            </button>
+
+            <button
+              onClick={handleDownloadPDF}
+              disabled={isSaving}
+              className="flex items-center justify-center gap-2 px-6 py-4 rounded-2xl text-xs sm:text-sm font-black border border-stone-200 bg-white text-stone-600 hover:border-emerald-600 hover:text-emerald-600 transition-all duration-300 w-full lg:w-auto disabled:opacity-50"
+              title="הורד תיצוג תווית כקובץ PDF"
+            >
+              <Download className="w-5 h-5 sm:w-6 sm:h-6" />
+              <span className="whitespace-nowrap">{isSaving ? 'מכין PDF...' : 'ייצוא PDF'}</span>
             </button>
             
             {onSaveVersion && (
@@ -471,9 +688,19 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                       onClick={handleSave}
                       disabled={isSaving || !versionTitle}
                       className="flex-1 sm:flex-none px-8 py-3 bg-black text-white font-bold text-sm rounded-xl hover:bg-stone-800 transition-all disabled:opacity-30 flex items-center justify-center gap-2"
+                      title="שמור בענן"
                     >
-                      {isSaving ? <X className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
-                      שמור
+                      {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+                      שמור בענן
+                    </button>
+                    <button
+                      onClick={handleDownloadLocal}
+                      disabled={!versionTitle}
+                      className="flex-1 sm:flex-none px-8 py-3 bg-emerald-600 text-white font-bold text-sm rounded-xl hover:bg-emerald-700 transition-all disabled:opacity-30 flex items-center justify-center gap-2"
+                      title="הורד גרסה למחשב (קובץ מקומי)"
+                    >
+                      <Download className="w-4 h-4" />
+                      הורדה מקומית
                     </button>
                   </div>
                 </div>
@@ -639,10 +866,10 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                   </div>
 
                   {/* Actions */}
-                  <div className="flex flex-col gap-2">
+                  <div className="flex flex-row gap-3">
                     <button 
                       onClick={handlePrint}
-                      className="w-full bg-emerald-600 text-white px-6 py-2.5 rounded-xl text-xs font-black hover:bg-emerald-700 transition-all shadow-xl shadow-emerald-100 flex items-center justify-center gap-2 active:scale-95"
+                      className="flex-1 bg-emerald-600 text-white px-6 py-3 rounded-xl text-xs font-black hover:bg-emerald-700 transition-all shadow-xl shadow-emerald-100 flex items-center justify-center gap-2 active:scale-95"
                     >
                       <Printer className="w-4 h-4" />
                       הדפס תווית
@@ -650,10 +877,10 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                     <button 
                       onClick={handleDownloadPDF}
                       disabled={isSaving}
-                      className="w-full bg-white text-stone-600 border border-stone-200 px-6 py-2.5 rounded-xl text-xs font-black hover:bg-stone-50 transition-all flex items-center justify-center gap-2 active:scale-95 disabled:opacity-50"
+                      className="flex-1 bg-white text-stone-600 border border-stone-200 px-6 py-3 rounded-xl text-xs font-black hover:bg-stone-50 transition-all flex items-center justify-center gap-2 active:scale-95 disabled:opacity-50"
                     >
                       <Download className="w-4 h-4" />
-                      {isSaving ? 'מכין PDF...' : 'שמור כ-PDF'}
+                      {isSaving ? 'מכין...' : 'PDF'}
                     </button>
                   </div>
                 </div>
@@ -665,41 +892,112 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
 
       {/* Hidden Print Content */}
       <div className="hidden">
-        <div ref={printRef}>
+        <div ref={printRef} style={{ direction: 'rtl', width: '100%' }}>
           {isPrintLabelEnabled && (
-            <>
-              <div className="header">
-                <div className="title">סימון תזונתית</div>
-                <p className="text-sm">ערכים תזונתיים ל-100 גרם</p>
+            <div className="pdf-label-main">
+              <div className="pdf-header">
+                <div className="pdf-title">סימון תזונתי</div>
               </div>
-              <table>
+              <table className="pdf-table">
                 <thead>
                   <tr>
-                    <th>רכיב תזונתי</th>
-                    <th className="text-center">ל-100 ג'</th>
+                    <th className="pdf-th">סימון תזונתי</th>
+                    {servingSizes.map((size, idx) => (
+                      <th key={`pdf-head-${size}-${idx}`} className="pdf-th pdf-serving-col">
+                        ל-{size} ג'
+                      </th>
+                    ))}
                   </tr>
                 </thead>
                 <tbody>
                   {allDisplayItems.map((req, idx) => {
-                    const val = getLabelValue(req as LabelRequirement, 100);
-                    if (val === null) return null;
+                    const val100 = getLabelValue(req as LabelRequirement, 100);
+                    if (val100 === null) return null;
+
+                    const unitHe = translateUnit(req.unit);
+                    const nutrient = ALL_NUTRIENTS.find(n => n.labelHe === req.item_he);
+                    const labelAr = nutrient?.labelAr;
+
                     return (
-                      <tr key={`${req.item_he}-${idx}`}>
-                        <td>{req.item_he} ({translateUnit(req.unit)})</td>
-                        <td className="text-center">{val}</td>
+                      <tr key={`pdf-nutr-${req.item_he}-${idx}`} className={`${req.is_child ? 'pdf-row-child' : 'pdf-row-bold'}`}>
+                        <td className="pdf-td">
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+                            <div style={{ display: 'flex', flexDirection: 'column' }}>
+                              {(() => {
+                                // Add "מתוכם:" or "מתוכן:" for child nutrients
+                                if (req.is_child) {
+                                  // Find the parent to decide whether it's "מתוכם" (masculine - fats) or "מתוכן" (feminine - carbs)
+                                  const idx_in_all = allDisplayItems.findIndex(item => item.item_he === req.item_he);
+                                  const prevItems = allDisplayItems.slice(0, idx_in_all).reverse();
+                                  const parent = prevItems.find(item => !item.is_child);
+                                  const isFirstChild = !prevItems[0]?.is_child;
+                                  
+                                  if (isFirstChild && parent) {
+                                    const parentName = String(parent.item_he);
+                                    const prefix = parentName.includes('פחמימות') ? 'מתוכן:' : 'מתוכם:';
+                                    return <span style={{ fontWeight: 'bold', fontSize: '9pt', marginBottom: '2px' }}>{prefix}</span>;
+                                  }
+                                }
+                                return null;
+                              })()}
+                              <span style={{ fontWeight: req.is_child ? 'normal' : 'bold' }}>
+                                {req.item_he}{unitHe ? ` (${unitHe})` : ''}
+                              </span>
+                            </div>
+                            {isArabicEnabled && labelAr && (
+                                <span className="ar-text">{labelAr}</span>
+                            )}
+                          </div>
+                        </td>
+                        {servingSizes.map((size, sIdx) => (
+                          <td key={`pdf-val-${size}-${sIdx}`} className="pdf-td pdf-serving-col">
+                            <div className="pdf-serving-val">
+                              {getLabelValue(req as LabelRequirement, size) || '-'}
+                            </div>
+                          </td>
+                        ))}
                       </tr>
                     );
                   })}
                 </tbody>
               </table>
-            </>
+            </div>
           )}
-          {renderIngredientsList(true)}
-          {renderAllergensList(true)}
-          {renderDeclarationsList(true)}
+          
+          <div className="pdf-extra-sections">
+            {isPrintIngredientsEnabled && (
+              <div className="pdf-section">
+                <h6 className="pdf-section-title">רשימת רכיבים</h6>
+                <div className="pdf-section-content">
+                  {renderIngredientsList(true)}
+                </div>
+              </div>
+            )}
+            
+            {isPrintAllergensEnabled && (
+              <div className="pdf-section">
+                <h6 className="pdf-section-title">מידע על אלרגנים</h6>
+                <div className="pdf-section-content">
+                  {renderAllergensList(true)}
+                </div>
+              </div>
+            )}
+            
+            {isPrintDeclarationsEnabled && (
+              <div className="pdf-section">
+                <h6 className="pdf-section-title">הצהרות נוספות</h6>
+                <div className="pdf-section-content">
+                  {renderDeclarationsList(true)}
+                </div>
+              </div>
+            )}
+          </div>
+
           {isPrintLabelEnabled && (
-            <div className="footer">
-              * הערכים המחושבים עשויים להשתנות בהתאם לתהליך הייצור.
+            <div className="pdf-footer">
+              * הערכים המחושבים עשויים להשתנות בהתאם לתהליך הייצור, הבישול והתנאים הסביבתיים.
+              <br/>
+              הופק באמצעות מערכת ניהול תוויות מזון מקצועית.
             </div>
           )}
         </div>
@@ -889,7 +1187,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                             <table className={`w-full border-collapse text-sm sm:text-base lg:text-xl ${!isPrintLabelEnabled ? 'opacity-30 grayscale' : ''}`} dir="rtl">
                             <thead>
                               <tr className="border-b-4 border-black">
-                                <th className="py-4 sm:py-6 text-right font-black px-2 sm:px-4 bg-stone-50/50">רכיב תזונתי</th>
+                                <th className="py-4 sm:py-6 text-right font-black px-2 sm:px-4 bg-stone-50/50">סימון תזונתי</th>
                                 {servingSizes.map((size, idx) => (
                                   <th key={`${size}-${idx}`} className={`py-4 sm:py-6 text-center font-black border-l border-black/10 px-4 sm:px-8 min-w-[100px] sm:min-w-[140px] group relative ${size === 100 ? 'bg-emerald-50/50' : ''}`}>
                                     <div className="flex flex-col items-center gap-1">
@@ -922,9 +1220,26 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                                   <tr key={`full-nutr-${req.item_he}-${req.unit}-${idx}`} className={`border-b border-black/10 hover:bg-stone-50 transition-colors ${req.is_child ? 'bg-stone-50/30' : 'font-bold'}`}>
                                     <td className={`py-4 sm:py-5 px-2 sm:px-4 ${req.is_child ? 'pr-8 sm:pr-12' : ''} ${!req.is_child ? 'text-stone-900' : 'text-stone-600'}`}>
                                       <div className="nutrient-row flex items-center justify-between gap-4">
-                                        <span className="label-he flex-1">
-                                          {String(req.item_he).includes(`(${unitHe})`) ? String(req.item_he) : `${req.item_he}${unitHe ? ` (${unitHe})` : ''}`}
-                                        </span>
+                                        <div className="flex flex-col">
+                                          {(() => {
+                                            if (req.is_child) {
+                                              const idx_in_all = allDisplayItems.findIndex(item => item.item_he === req.item_he);
+                                              const prevItems = allDisplayItems.slice(0, idx_in_all).reverse();
+                                              const parent = prevItems.find(item => !item.is_child);
+                                              const isFirstChild = !prevItems[0]?.is_child;
+                                              
+                                              if (isFirstChild && parent) {
+                                                const parentName = String(parent.item_he);
+                                                const prefix = parentName.includes('פחמימות') ? 'מתוכן:' : 'מתוכם:';
+                                                return <span className="text-[8px] sm:text-[10px] font-black text-stone-400 mb-0.5">{prefix}</span>;
+                                              }
+                                            }
+                                            return null;
+                                          })()}
+                                          <span className="label-he flex-1">
+                                            {String(req.item_he).includes(`(${unitHe})`) ? String(req.item_he) : `${req.item_he}${unitHe ? ` (${unitHe})` : ''}`}
+                                          </span>
+                                        </div>
                                         {isArabicEnabled && labelAr && (
                                           <span className="label-ar text-stone-400 font-bold text-sm lg:text-base whitespace-nowrap" dir="rtl">
                                             {labelAr}
@@ -936,7 +1251,6 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                                       <td key={`${size}-${sIdx}`} className={`py-4 sm:py-5 px-2 sm:px-4 text-center border-l border-black/5 whitespace-nowrap ${size === 100 ? 'font-black' : ''}`} dir="ltr">
                                         <div className="flex flex-col items-center">
                                           <span>{getLabelValue(req as LabelRequirement, size) || '-'}</span>
-                                          <span className="text-[8px] sm:text-[10px] text-black/40 font-bold mt-0.5">{unitHe}</span>
                                         </div>
                                       </td>
                                     ))}

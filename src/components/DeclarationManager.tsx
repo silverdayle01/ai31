@@ -86,9 +86,9 @@ export const DeclarationManager: React.FC<DeclarationManagerProps> = ({ readOnly
   const [isSeeding, setIsSeeding] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [editForm, setEditForm] = useState<{ text: string; category: string }>({ text: '', category: '' });
+  const [editForm, setEditForm] = useState<{ text: string; category: string; explanation: string }>({ text: '', category: '', explanation: '' });
   const [showAddForm, setShowAddForm] = useState(false);
-  const [newForm, setNewForm] = useState<{ text: string; category: string }>({ text: '', category: '' });
+  const [newForm, setNewForm] = useState<{ text: string; category: string; explanation: string }>({ text: '', category: '', explanation: '' });
 
   useEffect(() => {
     const q = query(collection(db, 'declarations'), orderBy('text', 'asc'));
@@ -139,7 +139,7 @@ export const DeclarationManager: React.FC<DeclarationManagerProps> = ({ readOnly
     setIsSaving(true);
     try {
       await addDoc(collection(db, 'declarations'), newForm);
-      setNewForm({ text: '', category: '' });
+      setNewForm({ text: '', category: '', explanation: '' });
       setShowAddForm(false);
     } catch (error) {
       console.error('Error adding declaration:', error);
@@ -172,12 +172,17 @@ export const DeclarationManager: React.FC<DeclarationManagerProps> = ({ readOnly
 
   const startEdit = (declaration: Declaration) => {
     setEditingId(declaration.id!);
-    setEditForm({ text: declaration.text, category: declaration.category || '' });
+    setEditForm({ 
+      text: declaration.text, 
+      category: declaration.category || '',
+      explanation: declaration.explanation || ''
+    });
   };
 
   const filteredDeclarations = declarations.filter(d => 
     d.text.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    (d.category && d.category.toLowerCase().includes(searchQuery.toLowerCase()))
+    (d.category && d.category.toLowerCase().includes(searchQuery.toLowerCase())) ||
+    (d.explanation && d.explanation.toLowerCase().includes(searchQuery.toLowerCase()))
   );
 
   return (
@@ -223,7 +228,7 @@ export const DeclarationManager: React.FC<DeclarationManagerProps> = ({ readOnly
             exit={{ opacity: 0, y: -20 }}
             className="bg-white p-6 rounded-3xl border-2 border-emerald-500/20 shadow-xl"
           >
-            <form onSubmit={handleAdd} className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <form onSubmit={handleAdd} className="grid grid-cols-1 md:grid-cols-4 gap-4">
               <div className="md:col-span-2 space-y-1">
                 <label className="text-xs font-black text-stone-400 mr-1 uppercase tracking-widest">טקסט ההצהרה</label>
                 <input
@@ -243,7 +248,16 @@ export const DeclarationManager: React.FC<DeclarationManagerProps> = ({ readOnly
                   className="w-full px-4 py-2.5 bg-stone-50 border border-stone-200 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none"
                 />
               </div>
-              <div className="md:col-span-3 flex justify-end gap-2 pt-2">
+              <div className="space-y-1">
+                <label className="text-xs font-black text-stone-400 mr-1 uppercase tracking-widest">הסבר / הערות</label>
+                <input
+                  type="text"
+                  value={newForm.explanation}
+                  onChange={(e) => setNewForm({ ...newForm, explanation: e.target.value })}
+                  className="w-full px-4 py-2.5 bg-stone-50 border border-stone-200 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none"
+                />
+              </div>
+              <div className="md:col-span-4 flex justify-end gap-2 pt-2">
                 <button
                   type="button"
                   onClick={() => setShowAddForm(false)}
@@ -272,20 +286,21 @@ export const DeclarationManager: React.FC<DeclarationManagerProps> = ({ readOnly
               <tr className="bg-stone-50 border-b border-stone-200">
                 <th className="p-4 text-xs font-black text-stone-400 uppercase tracking-widest">טקסט</th>
                 <th className="p-4 text-xs font-black text-stone-400 uppercase tracking-widest w-40">קטגוריה</th>
+                <th className="p-4 text-xs font-black text-stone-400 uppercase tracking-widest">הסבר</th>
                 <th className="p-4 text-xs font-black text-stone-400 uppercase tracking-widest w-32">פעולות</th>
               </tr>
             </thead>
             <tbody>
               {isLoading ? (
                 <tr>
-                  <td colSpan={3} className="p-12 text-center text-stone-400">
+                  <td colSpan={4} className="p-12 text-center text-stone-400">
                     <Loader2 className="w-8 h-8 animate-spin mx-auto mb-2" />
                     טוען הצהרות...
                   </td>
                 </tr>
               ) : filteredDeclarations.length === 0 ? (
                 <tr>
-                  <td colSpan={3} className="p-12 text-center text-stone-400 italic">
+                  <td colSpan={4} className="p-12 text-center text-stone-400 italic">
                     לא נמצאו הצהרות תואמות.
                   </td>
                 </tr>
@@ -315,6 +330,20 @@ export const DeclarationManager: React.FC<DeclarationManagerProps> = ({ readOnly
                       ) : (
                         <span className="inline-block px-2 py-1 bg-stone-100 text-stone-600 rounded text-xs font-bold leading-none">
                           {declaration.category || 'כללי'}
+                        </span>
+                      )}
+                    </td>
+                    <td className="p-4">
+                      {editingId === declaration.id ? (
+                        <input
+                          type="text"
+                          value={editForm.explanation}
+                          onChange={(e) => setEditForm({ ...editForm, explanation: e.target.value })}
+                          className="w-full px-3 py-1.5 border border-emerald-300 rounded-lg outline-none focus:ring-2 focus:ring-emerald-500"
+                        />
+                      ) : (
+                        <span className="text-xs text-stone-500 italic">
+                          {declaration.explanation || '-'}
                         </span>
                       )}
                     </td>

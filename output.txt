@@ -1,0 +1,10 @@
+49:  Save,
+701:  const handleSaveRecipe = async (recipe: Recipe) => {
+1419:        // to save on write quota. The new data is self-contained in the 'foods' document.
+1420:        // We also NO LONGER save to 'food_raw_data' to save on write quota.
+2485:          // Use a simple loop instead of .map to save memory on huge files
+4440:                      <Save className="w-6 h-6" />
+4521:                    <Save className="w-3 h-3" />
+4572:                    <Save className="w-5 h-5 shrink-0" />
+4612:        onSave={handleSaveRecipe}
+5108:                      <Save className="w-5 h-5" />

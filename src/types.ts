@@ -62,6 +62,9 @@ export interface RecipeIngredient {
   percentage?: number;
   QUIDString?: string;
   showOnLabel?: boolean;
+  isAdditive?: boolean;
+  technologicalRole?: string;
+  eNumber?: string;
 }
 
 export interface Recipe {
@@ -82,6 +85,8 @@ export interface Recipe {
     servingSizes?: number[];
     showLabel: boolean;
     arabicEnabled?: boolean;
+    calorieCalculationMethod?: 'standard' | 'formulated';
+    showNonMandatoryNutrients?: boolean;
   };
   createdAt?: any;
   updatedAt?: any;
@@ -93,6 +98,16 @@ export interface Recipe {
     source: 'manual' | 'ai' | 'keyword' | 'ingredient' | 'environment';
     explanation: string;
   }>;
+  // New weights and output fields
+  servingDescription?: string;
+  servingWeightGrams?: number;
+  numServings?: number;
+  productionDate?: string;
+  bestBeforeDays?: number;
+  kosherCertification?: string;
+  packagingWeightGrams?: number;
+  useByDays?: number;
+  shelfLifeAfterOpeningDays?: number;
 }
 
 export interface CookingFactor {
@@ -192,4 +207,5 @@ export interface Declaration {
   id?: string;
   text: string;
   category?: string;
+  explanation?: string;
 }
