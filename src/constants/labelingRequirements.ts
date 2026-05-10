@@ -23,7 +23,7 @@ export interface LabelRequirement {
 export const NUTRITION_LABELING_REQUIREMENTS: LabelRequirement[] = [
   {
     "priority": 1,
-    "item_he": "אנרגיה (קלוריות)",
+    "item_he": "אנרגיה",
     "item_en": "Energy (Calories)",
     "unit": "kcal",
     "unit_basis": "per_100g_or_100ml",

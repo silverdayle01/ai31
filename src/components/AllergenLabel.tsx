@@ -414,8 +414,8 @@ export const AllergenLabel: React.FC<AllergenLabelProps> = ({
               className="bg-stone-50 border-b border-stone-100 p-6 overflow-hidden text-right"
             >
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {labelVersions.filter(v => v.type === 'allergen').map((v) => (
-                  <button key={v.id} onClick={() => onLoadVersion?.(v)} className="bg-white p-4 rounded-xl border border-stone-200 hover:border-amber-600 transition-all flex items-center justify-between">
+                {labelVersions.filter(v => v.type === 'allergen').map((v, idx) => (
+                  <button key={`allergen-v-${v.id}-${idx}`} onClick={() => onLoadVersion?.(v)} className="bg-white p-4 rounded-xl border border-stone-200 hover:border-amber-600 transition-all flex items-center justify-between">
                     <div className="text-right">
                       <span className="text-sm font-black text-stone-900 block">{v.title}</span>
                       <span className="text-[10px] text-stone-400 font-bold">{new Date(v.createdAt?.toDate?.() || v.createdAt).toLocaleDateString('he-IL')}</span>

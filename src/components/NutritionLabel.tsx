@@ -1,10 +1,11 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
-import { X, Plus, Info, ChevronDown, ChevronUp, Save, Clock, History, FileText, Maximize2, Minimize2, Printer, Settings2, Palette, Layers, ChevronLeft, LayoutGrid, ShieldAlert, Download, Loader2 } from 'lucide-react';
+import { X, Info, ChevronDown, ChevronUp, FileText, Maximize2, Minimize2, LayoutGrid, ShieldAlert, Download, Layers, Sparkles, Loader2, Calendar, Clock, Printer } from 'lucide-react';
 import { ALL_NUTRIENTS } from '../constants/nutrients';
 import { NUTRITION_LABELING_REQUIREMENTS, LabelRequirement } from '../constants/labelingRequirements';
-import { RecipeIngredient } from '../types';
+import { RecipeIngredient, EntityDetail, CustomServing } from '../types';
+import { PackagingAiService, ShelfLifeRecommendation } from '../services/ai/packaging-service';
 
 interface PrinterPreset {
   id: string;
@@ -23,8 +24,8 @@ const PRINTER_PRESETS: PrinterPreset[] = [
 ];
 
 interface NutritionLabelProps {
-  servingSizes: number[];
-  onRemoveServing: (size: number) => void;
+  servingSizes: CustomServing[];
+  onRemoveServing: (id: string) => void;
   selectedNutrients: Set<string>;
   getLabelValue: (req: LabelRequirement, weight: number) => string | null;
   onSaveVersion?: (title: string) => Promise<void>;
@@ -41,6 +42,8 @@ interface NutritionLabelProps {
   setIsPrintAllergensEnabled?: (enabled: boolean) => void;
   isPrintDeclarationsEnabled?: boolean;
   setIsPrintDeclarationsEnabled?: (enabled: boolean) => void;
+  isPrintExpirationEnabled?: boolean;
+  setIsPrintExpirationEnabled?: (enabled: boolean) => void;
   allergenUsage?: Record<string, { contains: Set<string>, mayContain: Set<string> }>;
   containsAllergens?: string[];
   mayContainAllergens?: string[];
@@ -48,6 +51,21 @@ interface NutritionLabelProps {
   selectedDeclarations?: string[];
   declarations?: any[];
   isIngredientInProductName?: (name: string) => boolean;
+  showServingOnLabel?: boolean;
+  isLiquid?: boolean;
+  recipeName?: string;
+  arabicName?: string;
+  netWeight?: number;
+  recipeDescription?: string;
+  entities?: EntityDetail[];
+  useByDays?: number;
+  bestBeforeDays?: number;
+  shelfLifeAfterOpeningDays?: number;
+  productionDate?: string;
+  onShelfLifeChange?: (data: { useByDays?: number; bestBeforeDays?: number; shelfLifeAfterOpeningDays?: number }) => void;
+  onDeclarationsChange?: (declarations: string[]) => void;
+  onArabicEnabledChange?: (enabled: boolean) => void;
+  shelfLifeAiRecommendation?: ShelfLifeRecommendation | null;
 }
 
 export const NutritionLabel: React.FC<NutritionLabelProps> = ({ 
@@ -61,6 +79,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
   isArabicEnabledProp = false,
   ingredients = [],
   totalWeight = 0,
+  netWeight,
   isPrintIngredientsEnabled = true,
   setIsPrintIngredientsEnabled,
   isPrintLabelEnabled = true,
@@ -75,29 +94,98 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
   allergens = [],
   selectedDeclarations = [],
   declarations = [],
-  isIngredientInProductName = (_name: string) => false
+  isIngredientInProductName = (_name: string) => false,
+  showServingOnLabel = false,
+  isLiquid = false,
+  recipeName = '',
+  arabicName = '',
+  recipeDescription = '',
+  entities = [],
+  useByDays,
+  bestBeforeDays,
+  shelfLifeAfterOpeningDays,
+  productionDate = new Date().toISOString().split('T')[0],
+  onShelfLifeChange,
+  onDeclarationsChange,
+  onArabicEnabledChange,
+  shelfLifeAiRecommendation = null,
+  isPrintExpirationEnabled = true,
+  setIsPrintExpirationEnabled
 }) => {
+  const [isInternalExpanded, setIsInternalExpanded] = useState(false);
   const [showExplanation, setShowExplanation] = useState(false);
-  const [showSaveDialog, setShowSaveDialog] = useState(false);
-  const [versionTitle, setVersionTitle] = useState('');
   const [isSaving, setIsSaving] = useState(false);
-  const [showHistory, setShowHistory] = useState(false);
   const [isZoomed, setIsZoomed] = useState(false);
   const [zoomLevel, setZoomLevel] = useState(1);
   const [isGuideZoomed, setIsGuideZoomed] = useState(false);
   const [isArabicEnabled, setIsArabicEnabled] = useState(isArabicEnabledProp);
+
+  const [packagingType, setPackagingType] = useState<'box' | 'cylinder' | 'flat'>('box');
+  const [boxDims, setBoxDims] = useState({ length: 0, height: 0, depth: 0 });
+  const [cylinderDims, setCylinderDims] = useState({ diameter: 0, height: 0 });
+  const [flatDims, setFlatDims] = useState({ width: 0, height: 0 });
+  
+  const [isAiRecommending, setIsAiRecommending] = useState(false);
+  const [fontStandards, setFontStandards] = useState<any[]>([]);
+  const [aiExplanation, setAiExplanation] = useState<string | null>(null);
+  const packagingAi = useRef(new PackagingAiService());
+
+  useEffect(() => {
+    const fetchStandards = async () => {
+      try {
+        const response = await fetch('/api/font-standards');
+        if (response.ok) {
+          const data = await response.json();
+          setFontStandards(data);
+        }
+      } catch (err) {
+        console.error('Failed to fetch font standards', err);
+      }
+    };
+    fetchStandards();
+  }, []);
+
+  const handleAiRecommend = async () => {
+    setIsAiRecommending(true);
+    setAiExplanation(null);
+    try {
+      const weight = totalWeight || 0;
+      const recommendation = await packagingAi.current.recommendPackaging(recipeName || '', recipeDescription || '', weight);
+      
+      if (recommendation) {
+        setPackagingType(recommendation.packaging_type);
+        setAiExplanation(recommendation.explanation);
+        
+        if (recommendation.packaging_type === 'box') {
+          setBoxDims({
+            length: recommendation.dimensions.length || 0,
+            height: recommendation.dimensions.height || 0,
+            depth: recommendation.dimensions.depth || 0
+          });
+        } else if (recommendation.packaging_type === 'cylinder') {
+          setCylinderDims({
+            diameter: recommendation.dimensions.diameter || 0,
+            height: recommendation.dimensions.height || 0
+          });
+        } else if (recommendation.packaging_type === 'flat') {
+          setFlatDims({
+            width: recommendation.dimensions.width || 0,
+            height: recommendation.dimensions.height || 0
+          });
+        }
+      }
+    } catch (error) {
+      console.error("AI Packaging Recommendation failed:", error);
+    } finally {
+      setIsAiRecommending(false);
+    }
+  };
 
   // Sync prop with local state if prop changes
   React.useEffect(() => {
     setIsArabicEnabled(isArabicEnabledProp);
   }, [isArabicEnabledProp]);
   
-  // Printing States
-  const [showPrintOptions, setShowPrintOptions] = useState(false);
-  const [selectedPreset, setSelectedPreset] = useState<PrinterPreset>(PRINTER_PRESETS[0]);
-  const [printQuantity, setPrintQuantity] = useState(1);
-  const [printColor, setPrintColor] = useState<'bw' | 'color'>('bw');
-  const [showBorder, setShowBorder] = useState(true);
   const printRef = useRef<HTMLDivElement>(null);
 
   const renderIngredientsList = (isForPrint: boolean = false) => {
@@ -171,7 +259,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
 
     return (
       <div className={`mt-4 text-right ${isForPrint ? 'text-[8pt] border-t border-black pt-2' : 'text-xs border-t border-stone-200 pt-3'}`} style={{ direction: 'rtl' }}>
-        <span className="font-bold">רכיבים: </span>
+        <span key="ingredients-label" className="font-bold">רכיבים: </span>
         {displayItems.map((item, idx) => (
           <React.Fragment key={item.id}>
             <span className={item.isAllergen ? 'font-bold' : ''}>
@@ -206,26 +294,157 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
     );
   };
 
-  const renderDeclarationsList = (isForPrint: boolean = false) => {
+
+  const renderShelfLifeLabelBlock = (isForPrint: boolean = false) => {
+    if (!isPrintExpirationEnabled) return null;
+
+    const prodDate = productionDate ? new Date(productionDate) : new Date();
+    const addDays = (date: Date, days: number) => {
+      const result = new Date(date);
+      result.setDate(result.getDate() + days);
+      return result.toLocaleDateString('he-IL');
+    };
+
+    const hasUseBy = useByDays && useByDays > 0;
+    const hasBestBefore = bestBeforeDays && bestBeforeDays > 0;
+
+    const shelfLifeKeywords = ['קירור', 'הקפאה', 'יבש', 'מוצל', 'פתיחה', 'תאריך', 'תוקף', 'אחסון', 'טמפרטורה', 'סגור'];
+    let shelfLifeDeclarations = selectedDeclarations
+      .map(id => declarations.find(d => d.id === id)?.text || id)
+      .filter(text => shelfLifeKeywords.some(kw => text.includes(kw)));
+
+    if (shelfLifeAfterOpeningDays && shelfLifeAfterOpeningDays > 0) {
+      const openingText = `מומלץ לצרוך בתוך ${shelfLifeAfterOpeningDays} ימים מהפתיחה`;
+      if (!shelfLifeDeclarations.includes(openingText)) shelfLifeDeclarations.push(openingText);
+    }
+
+    if (shelfLifeAiRecommendation?.recommended_declarations) {
+      shelfLifeAiRecommendation.recommended_declarations.forEach(dec => {
+        if (!shelfLifeDeclarations.includes(dec)) shelfLifeDeclarations.push(dec);
+      });
+    }
+
+    const uniqueDecs = Array.from(new Set(shelfLifeDeclarations));
+
+    return (
+      <div className={`mt-4 border-t border-black pt-2 text-right ${isForPrint ? 'text-[7pt]' : 'text-sm'}`} style={{ direction: 'rtl' }}>
+        <div style={{ marginBottom: '1mm' }}>
+          <span style={{ fontWeight: 'bold' }}>תאריך ייצור: </span>
+          <span>{prodDate.toLocaleDateString('he-IL')}</span>
+        </div>
+        <div style={{ marginBottom: hasUseBy || hasBestBefore ? '1mm' : '0' }}>
+          {hasUseBy ? (
+            <>
+              <span style={{ fontWeight: 'bold' }}>לשימוש עד: </span>
+              <span style={{ color: '#dc2626', fontWeight: 'bold' }}>{addDays(prodDate, useByDays)}</span>
+            </>
+          ) : hasBestBefore ? (
+            <>
+              <span style={{ fontWeight: 'bold' }}>עדיף להשתמש לפני: </span>
+              <span style={{ color: '#059669', fontWeight: 'bold' }}>{addDays(prodDate, bestBeforeDays)}</span>
+            </>
+          ) : (
+            <>
+              <span style={{ fontWeight: 'bold' }}>לשימוש עד: </span>
+              <span>____</span>
+            </>
+          )}
+        </div>
+
+        {shelfLifeAiRecommendation && (
+          <div style={{ marginTop: '1mm', padding: '1mm', background: '#f0fdf4', borderRadius: '4px', border: '0.1mm solid #d1fae5' }}>
+            <span style={{ fontWeight: 'bold', fontSize: '0.9em' }}>תוצאת תאריכי תפוגה: </span>
+            <span style={{ fontSize: '0.9em' }}>{shelfLifeAiRecommendation.explanation}</span>
+          </div>
+        )}
+
+        {uniqueDecs.length > 0 && (
+          <div style={{ marginTop: '1.5mm' }}>
+            <div style={{ fontWeight: 'bold', marginBottom: '0.5mm' }}>תנאי אחסון והצהרות חיי מדף:</div>
+            <div style={{ lineHeight: '1.3' }}>{uniqueDecs.join(', ')}</div>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderCategorizedDeclarations = (isForPrint: boolean = false) => {
     if (!isPrintDeclarationsEnabled || selectedDeclarations.length === 0) return null;
+
+    const warningKeywords = ['אזהרה', 'חנק', 'סכנה', 'تحذير'];
+    const kosherKeywords = ['כשר', 'חלבי', 'פרווה', 'בשרי', 'רבנות', 'בד"צ', 'חוג', 'השגחת', 'מהדרין'];
+    const shelfLifeKeywords = ['קירור', 'הקפאה', 'יבש', 'מוצל', 'פתיחה', 'תאריך', 'תוקף', 'אחסון', 'טמפרטורה', 'סגור'];
+
+    const warnings: string[] = [];
+    const kosher: string[] = [];
+    const others: string[] = [];
 
     const CHOKING_HAZARD_HE = 'אזהרה: סכנת חנק לילדים מתחת לגיל 5';
     const CHOKING_HAZARD_AR = 'تحذير: خطر الاختناق للأطفال دون سن 5 سنوات';
 
-    const getDeclarationNames = (ids: string[]) => 
-      ids.map(id => {
-        const decl = declarations.find(d => d.id === id);
-        const text = decl?.text || id;
-        if (text === CHOKING_HAZARD_HE) {
-          return `${text} / ${CHOKING_HAZARD_AR}`;
-        }
-        return text;
-      }).join(', ');
+    selectedDeclarations.forEach(id => {
+      const decl = declarations.find(d => d.id === id);
+      let text = decl?.text || id;
+      
+      if (text === CHOKING_HAZARD_HE) {
+        text = `${text} / ${CHOKING_HAZARD_AR}`;
+      }
+
+      if (warningKeywords.some(kw => text.includes(kw))) {
+        warnings.push(text);
+      } else if (kosherKeywords.some(kw => text.includes(kw))) {
+        kosher.push(text);
+      } else if (!shelfLifeKeywords.some(kw => text.includes(kw))) {
+        others.push(text);
+      }
+    });
 
     return (
-      <div className={`mt-2 text-right ${isForPrint ? 'text-[8pt] pt-1' : 'text-xs pt-2'}`} style={{ direction: 'rtl' }}>
-        <p className="font-bold">הצהרות:</p>
-        <p>{getDeclarationNames(selectedDeclarations)}</p>
+      <div className={`mt-4 text-right space-y-4 ${isForPrint ? 'text-[8pt]' : 'text-sm'}`} style={{ direction: 'rtl' }}>
+        {warnings.length > 0 && (
+          <div>
+            <p className="font-bold">אזהרות:</p>
+            <p className="text-red-600">{warnings.join(', ')}</p>
+          </div>
+        )}
+        {others.length > 0 && (
+          <div>
+            <p className="font-bold">הצהרות נוספות:</p>
+            <p>{others.join(', ')}</p>
+          </div>
+        )}
+        {kosher.length > 0 && (
+          <div className="border-t border-stone-200 pt-2">
+            <p className="font-bold">כשרות:</p>
+            <p className="italic text-stone-600">{kosher.join(', ')}</p>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderManufacturerInfo = (isForPrint: boolean = false) => {
+    if (!entities || entities.length === 0) return null;
+    return (
+      <div className={`mt-6 space-y-2 text-right ${isForPrint ? 'text-[8pt]' : 'text-sm'}`}>
+        <p className="font-bold border-b border-stone-100 pb-1 mb-2">פרטי יצרן / יבואן:</p>
+        {entities.map((e, idx) => {
+          let typeLabel = '';
+          switch (e.type) {
+            case 'manufacturer': typeLabel = 'יצרן:'; break;
+            case 'marketer': typeLabel = 'משווק:'; break;
+            case 'importer': typeLabel = 'יבואן:'; break;
+            case 'packer': typeLabel = 'אורז:'; break;
+            case 'origin': typeLabel = 'ארץ ייצור:'; break;
+            default: typeLabel = 'פרטי עסק:';
+          }
+          return (
+            <div key={idx}>
+              <span className="font-bold">{typeLabel} </span>
+              <span>{e.name}{e.address ? `, ${e.address}` : ''}</span>
+            </div>
+          );
+        })}
       </div>
     );
   };
@@ -248,90 +467,461 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
 
   const allDisplayItems = [...requirements, ...extraNutrients];
 
-  const handlePrint = () => {
-    const printContent = printRef.current;
-    if (!printContent) return;
+  const displayServingSizes = [
+    { 
+      id: 'default-100', 
+      size: 100, 
+      label: `ל-100 ${isLiquid ? 'מ"ל' : "ג'"}${isArabicEnabled ? ` / لكل 100 ${isLiquid ? 'مل' : 'غرام'}` : ''}`, 
+      isAutomatic: true 
+    },
+    ...servingSizes.map(s => {
+      const descAr = s.description === 'מנה' ? 'حصة' : '';
+      const unitAr = isLiquid ? 'مل' : 'غرام';
+      const labelAr = isArabicEnabled ? ` / ${descAr ? descAr + ' ' : ''}${s.weight}${unitAr}` : '';
+      return {
+        id: s.id,
+        size: s.weight,
+        isServing: true,
+        label: `${s.description} ${s.weight}${isLiquid ? 'מ"ל' : "ג'"} ${s.numServings ? `(${s.numServings} מנות)` : ''}${labelAr}`.trim(),
+        isAutomatic: false
+      };
+    })
+  ];
 
-    // Create a temporary iframe for printing to maintain styles and quantity
-    const iframe = document.createElement('iframe');
-    iframe.style.display = 'none';
-    document.body.appendChild(iframe);
+  const handleDownloadPackaging1To1 = async () => {
+    setIsSaving(true);
+    try {
+      const html2canvas = (await import('html2canvas')).default;
+      const { jsPDF } = await import('jspdf');
+      
+      let totalWidthMm = 0;
+      let totalHeightMm = 0;
+      let panels: { name: string; width: number; height: number; x: number; type: 'front' | 'secondary' | 'back' }[] = [];
 
-    const doc = iframe.contentWindow?.document;
-    if (!doc) return;
+      // Calculate panels based on type
+      if (packagingType === 'box') {
+        const { length, height, depth } = boxDims;
+        totalWidthMm = 2 * (length + depth) * 10;
+        totalHeightMm = height * 10;
+        panels = [
+          { name: 'צד א\'', width: depth * 10, height: totalHeightMm, x: 0, type: 'secondary' },
+          { name: 'חזית', width: length * 10, height: totalHeightMm, x: depth * 10, type: 'front' },
+          { name: 'צד ב\'', width: depth * 10, height: totalHeightMm, x: (depth + length) * 10, type: 'secondary' },
+          { name: 'גב', width: length * 10, height: totalHeightMm, x: (2 * depth + length) * 10, type: 'back' },
+        ];
+      } else if (packagingType === 'cylinder') {
+        const { diameter, height } = cylinderDims;
+        totalWidthMm = Math.PI * diameter * 10;
+        totalHeightMm = height * 10;
+        panels = [
+          { name: 'חזית/מעטפת', width: totalWidthMm * 0.4, height: totalHeightMm, x: totalWidthMm * 0.3, type: 'front' },
+          { name: 'מידע', width: totalWidthMm * 0.6, height: totalHeightMm, x: 0, type: 'back' }
+        ];
+      } else { // flat
+        const { width, height } = flatDims;
+        totalWidthMm = 2 * width * 10;
+        totalHeightMm = height * 10;
+        panels = [
+          { name: 'חזית', width: width * 10, height: totalHeightMm, x: 0, type: 'front' },
+          { name: 'גב', width: width * 10, height: totalHeightMm, x: width * 10, type: 'back' }
+        ];
+      }
 
-    const quantityHTML = Array(printQuantity).fill(0).map(() => `
-      <div class="print-page">
-        ${printContent.innerHTML}
-      </div>
-    `).join('');
+      // Calculate Front Area for font rules
+      let frontAreaCm2 = 0;
+      if (packagingType === 'box') frontAreaCm2 = boxDims.length * boxDims.height;
+      else if (packagingType === 'cylinder') frontAreaCm2 = cylinderDims.diameter * cylinderDims.height;
+      else frontAreaCm2 = flatDims.width * flatDims.height;
 
-    doc.open();
-    doc.write(`
-      <html>
-        <head>
-          <title>הדפסת מדבקות</title>
-          <style>
-            @page {
-              size: ${selectedPreset.width} ${selectedPreset.height};
-              margin: 0;
+      // Find relevant standard
+      const netWeight = totalWeight || 0;
+      let standard = fontStandards.find(s => 
+        netWeight >= s.min_weight_grams && (s.max_weight_grams === null || netWeight <= s.max_weight_grams)
+      );
+
+      // Overrides based on area if standard allows or if specific rule applies
+      if (frontAreaCm2 <= 10) {
+        standard = fontStandards.find(s => s.id === 1) || standard;
+      } else if (frontAreaCm2 < 80) {
+        standard = fontStandards.find(s => s.id === 2) || standard;
+      }
+
+      // Default fallback sizes if standard not found
+      const fonts = {
+        name: standard?.food_name_size_mm || 3.0,
+        info: standard?.manufacturer_info_size_mm || 1.1,
+        date: standard?.date_size_mm || 1.1,
+        ingredients: standard?.ingredients_allergens_size_mm || 1.1
+      };
+
+      // Rule of 80: if area < 80, force at least 0.9mm for ingredients
+      if (frontAreaCm2 < 80 && fonts.ingredients < 0.9) {
+        fonts.ingredients = 0.9;
+      }
+
+      const container = document.createElement('div');
+      container.id = 'pdf-packaging-1-1';
+      container.style.position = 'fixed';
+      container.style.top = '-20000px';
+      container.style.left = '0';
+      container.style.width = `${totalWidthMm}mm`;
+      container.style.height = `${totalHeightMm}mm`;
+      container.style.backgroundColor = 'white';
+      container.style.direction = 'rtl';
+      container.style.color = 'black';
+      container.style.fontFamily = 'Arial, sans-serif';
+
+      const mandatoryNutrientsList = [
+        { labelHe: 'אנרגיה', unitHe: 'קלוריות', item_he: 'אנרגיה' },
+        { labelHe: 'סך השומנים', unitHe: 'גרם', item_he: 'סך השומנים' },
+        { labelHe: 'חומצות שומן רוויות', unitHe: 'גרם', item_he: 'חומצות שומן רוויות' },
+        { labelHe: 'חומצות שומן טראנס', unitHe: 'גרם', item_he: 'חומצות שומן טראנס' },
+        { labelHe: 'כולסטרול', unitHe: 'מ"ג', item_he: 'כולסטרול' },
+        { labelHe: 'נתרן', unitHe: 'מ"ג', item_he: 'נתרן' },
+        { labelHe: 'סך הפחמימות', unitHe: 'גרם', item_he: 'סך הפחמימות' },
+        { labelHe: 'סוכרים', unitHe: 'גרם', item_he: 'סוכרים' },
+        { labelHe: 'חלבונים', unitHe: 'גרם', item_he: 'חלבונים' },
+      ];
+
+      // Red Symbols for High Sensitivity (Ministry of Health Thresholds)
+      const getNumVal = (itemHe: string) => {
+        const req = NUTRITION_LABELING_REQUIREMENTS.find(r => r.item_he === itemHe);
+        const val = req ? getLabelValue(req, 100) : '0';
+        return parseFloat(val?.replace(/[^\d.]/g, '') || '0') || 0;
+      };
+
+      const sugarVal = getNumVal('סוכרים');
+      const sodiumVal = getNumVal('נתרן');
+      const satFatVal = getNumVal('חומצות שומן רוויות');
+
+      const isHighSugar = isLiquid ? sugarVal >= 5 : sugarVal >= 10;
+      const isHighSodium = isLiquid ? sodiumVal >= 300 : sodiumVal >= 400;
+      const isHighSatFat = isLiquid ? satFatVal >= 3 : satFatVal >= 4;
+
+      panels.forEach(panel => {
+        const panelDiv = document.createElement('div');
+        panelDiv.style.position = 'absolute';
+        panelDiv.style.left = `${panel.x}mm`;
+        panelDiv.style.top = '0';
+        panelDiv.style.width = `${panel.width}mm`;
+        panelDiv.style.height = `${panel.height}mm`;
+        panelDiv.style.border = '0.15mm dashed #ccc';
+        panelDiv.style.boxSizing = 'border-box';
+        panelDiv.style.padding = '4mm';
+        panelDiv.style.display = 'flex';
+        panelDiv.style.flexDirection = 'column';
+        panelDiv.style.overflow = 'hidden';
+
+        if (panel.type === 'front') {
+          // Food Name
+          const nameEl = document.createElement('div');
+          nameEl.style.fontSize = `${fonts.name}mm`;
+          nameEl.style.fontWeight = '900';
+          nameEl.style.lineHeight = '1.2';
+          nameEl.style.marginBottom = '2mm';
+          nameEl.innerText = recipeName;
+          panelDiv.appendChild(nameEl);
+
+          // Weight (Total Content)
+          const weightEl = document.createElement('div');
+          weightEl.style.fontSize = `${fonts.info}mm`;
+          weightEl.style.fontWeight = 'bold';
+          weightEl.innerText = `תכולה: ${netWeight} ${isLiquid ? 'מ"ל' : "גרם"}`;
+          panelDiv.appendChild(weightEl);
+
+          // Red Symbols Section
+          let symbolSize = 15;
+          if (frontAreaCm2 >= 300) symbolSize = 35;
+          else if (frontAreaCm2 >= 100) symbolSize = 25;
+
+          const symbolsNeeded = [];
+          if (isHighSugar) symbolsNeeded.push('סוכר\nבכמות\nגבוהה');
+          if (isHighSatFat) symbolsNeeded.push('שומן רווי\nבכמות\nגבוהה');
+          if (isHighSodium) symbolsNeeded.push('נתרן\nבכמות\nגבוהה');
+
+          if (symbolsNeeded.length > 0) {
+            const symbolsBox = document.createElement('div');
+            symbolsBox.style.marginTop = 'auto';
+            symbolsBox.style.display = 'flex';
+            symbolsBox.style.gap = '2mm';
+            
+            symbolsNeeded.forEach((text) => {
+               const sym = document.createElement('div');
+               sym.style.width = `${symbolSize}mm`;
+               sym.style.height = `${symbolSize}mm`;
+               sym.style.borderRadius = '50%';
+               sym.style.border = '1mm solid red';
+               sym.style.display = 'flex';
+               sym.style.alignItems = 'center';
+               sym.style.justifyContent = 'center';
+               sym.style.textAlign = 'center';
+               sym.style.fontSize = `${symbolSize/5}mm`;
+               sym.style.color = 'red';
+               sym.style.fontWeight = '900';
+               sym.style.lineHeight = '1';
+               sym.innerText = text;
+               symbolsBox.appendChild(sym);
+            });
+            panelDiv.appendChild(symbolsBox);
+          }
+
+        } else if (panel.type === 'back' || (packagingType === 'flat' && panel.type === 'secondary')) {
+          const isSmallArea = frontAreaCm2 < 100;
+
+          // 1. Food Name & Net Weight (if back needs it or for small labels)
+          if (isSmallArea) {
+            const smallName = document.createElement('div');
+            smallName.style.fontSize = `${fonts.name * 0.7}mm`;
+            smallName.style.fontWeight = '900';
+            smallName.innerText = recipeName;
+            if (isArabicEnabled && arabicName) {
+              smallName.innerText += ` / ${arabicName}`;
             }
-            body {
-              margin: 0;
-              padding: 0;
-              background: white;
-              direction: rtl;
-              font-family: Arial, sans-serif;
+            panelDiv.appendChild(smallName);
+          }
+
+          // 2. Ingredients & Allergens (Bold)
+          if (isPrintIngredientsEnabled) {
+            const ingSection = document.createElement('div');
+            ingSection.style.fontSize = `${fonts.ingredients}mm`;
+            ingSection.style.marginBottom = '2.5mm';
+            ingSection.style.lineHeight = '1.3';
+            
+            const ingContent = ingredients.map(ing => {
+              let n = ing.nameHe;
+              const isAllergen = containsAllergens.includes(ing.foodId || '') || containsAllergens.includes(ing.nameHe);
+              if (isAllergen) n = `<b style="font-weight:900">${n}</b>`;
+              return n + (ing.percentage ? ` (${ing.percentage}%)` : '');
+            }).join(', ');
+            
+            let html = `<strong>רכיבים:</strong> ${ingContent}`;
+            if (isArabicEnabled) {
+              html += `<div style="direction:ltr; text-align:right; margin-top:0.5mm"><strong>المكونات:</strong> ${ingredients.map(ing => ing.nameEn || ing.nameHe).join(', ')}</div>`;
             }
-            .print-page {
-              width: ${selectedPreset.width};
-              height: ${selectedPreset.height};
-              overflow: hidden;
-              page-break-after: always;
-              display: flex;
-              flex-direction: column;
-              padding: 5mm;
-              box-sizing: border-box;
-              ${showBorder ? 'border: 0.5mm solid black;' : ''}
-              ${printColor === 'bw' ? 'filter: grayscale(100%) contrast(200%);' : ''}
+            ingSection.innerHTML = html;
+            panelDiv.appendChild(ingSection);
+          }
+
+          // Allergens Box
+          if (isPrintAllergensEnabled && (containsAllergens.length > 0 || mayContainAllergens.length > 0)) {
+            const alBox = document.createElement('div');
+            alBox.style.fontSize = `${fonts.ingredients}mm`;
+            alBox.style.border = '0.3mm solid black';
+            alBox.style.padding = '1mm';
+            alBox.style.marginBottom = '2.5mm';
+            if (containsAllergens.length > 0) {
+              const names = containsAllergens.map(id => allergens.find(a => a.id === id)?.name_he || id).join(', ');
+              alBox.innerHTML += `<div><b style="font-weight:900">מכיל:</b> ${names}</div>`;
+              if (isArabicEnabled) alBox.innerHTML += `<div style="direction:ltr; text-align:right"><b>يحتוי:</b> ${containsAllergens.join(', ')}</div>`;
             }
-            table { width: 100%; border-collapse: collapse; }
-            th, td { border-bottom: 1px solid black; padding: 4px; text-align: right; font-size: 10pt; }
-            .nutrient-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; width: 100%; }
-            .label-he { flex: 1; }
-            .label-ar { color: #777; font-size: 9pt; }
-            .header { text-align: center; margin-bottom: 5mm; }
-            .title { font-weight: 900; font-size: 14pt; border-bottom: 2mm solid black; padding-bottom: 2mm; margin-bottom: 2mm; }
-            .serving-col { text-align: center; border-left: 1px solid #ddd; }
-            .footer { font-size: 7pt; italic; margin-top: auto; padding-top: 2mm; }
-          </style>
-        </head>
-        <body>
-          ${quantityHTML}
-          <script>
-            window.onload = () => {
-              window.print();
-              setTimeout(() => {
-                window.frameElement.remove();
-              }, 1000);
-            };
-          </script>
-        </body>
-      </html>
-    `);
-    doc.close();
+            if (mayContainAllergens.length > 0) {
+              const names = mayContainAllergens.map(id => allergens.find(a => a.id === id)?.name_he || id).join(', ');
+              alBox.innerHTML += `<div><b style="font-weight:900">עלול להכיל:</b> ${names}</div>`;
+            }
+            panelDiv.appendChild(alBox);
+          }
+
+          // 3. Nutrition Information (Table or Linear)
+          if (isPrintLabelEnabled) {
+            if (isSmallArea) {
+              // Linear Format
+              const linearNut = document.createElement('div');
+              linearNut.style.fontSize = `${fonts.ingredients * 0.8}mm`;
+              linearNut.style.border = '0.2mm solid black';
+              linearNut.style.padding = '1mm';
+              linearNut.style.marginBottom = '2.5mm';
+              linearNut.style.lineHeight = '1.2';
+              const nutStrings = mandatoryNutrientsList.map(n => {
+                const req = NUTRITION_LABELING_REQUIREMENTS.find(r => r.item_he === n.item_he);
+                const val = req ? getLabelValue(req, 100) : '0';
+                return `${n.labelHe} (${n.unitHe}) ${val}`;
+              });
+              linearNut.innerHTML = `<strong>סימון תזונתי ל-100 גרם:</strong> ${nutStrings.join('; ')}`;
+              panelDiv.appendChild(linearNut);
+            } else {
+              // Table Format
+              const table = document.createElement('table');
+              table.style.width = '100%';
+              table.style.fontSize = `${fonts.ingredients * 0.9}mm`;
+              table.style.borderCollapse = 'collapse';
+              table.style.marginBottom = '2.5mm';
+              table.style.border = '0.2mm solid black';
+              table.innerHTML = `<tr style="border-bottom:0.3mm solid black; background:#f5f5f5;"><th style="text-align:right; padding:0.5mm">סימון תזונתי ${isArabicEnabled ? '/ القيمة الغذائية' : ''}</th><th style="padding:0.5mm">ל-100 גרם</th></tr>`;
+              
+              mandatoryNutrientsList.forEach(n => {
+                const req = NUTRITION_LABELING_REQUIREMENTS.find(r => r.item_he === n.item_he);
+                const val = req ? getLabelValue(req, 100) : '0';
+                const tr = document.createElement('tr');
+                tr.style.borderBottom = '0.1mm solid #eee';
+                tr.innerHTML = `<td style="padding:0.3mm">${n.labelHe} (${n.unitHe})</td><td style="text-align:center">${val || '0'}</td>`;
+                table.appendChild(tr);
+              });
+              panelDiv.appendChild(table);
+            }
+          }
+
+          // 4. Declarations
+          if (isPrintDeclarationsEnabled && selectedDeclarations.length > 0) {
+             const decsEl = document.createElement('div');
+             decsEl.style.fontSize = `${fonts.ingredients * 0.9}mm`;
+             decsEl.style.marginBottom = '2.5mm';
+             const text = selectedDeclarations.map(id => declarations.find(d => d.id === id)?.text || id).join(', ');
+             decsEl.innerHTML = `<strong>הצהרות:</strong> ${text}`;
+             panelDiv.appendChild(decsEl);
+          }
+
+          // 5. Manufacturer/Importer & Dates (if they fit here or on other panels)
+          const infoFooter = document.createElement('div');
+          infoFooter.style.marginTop = 'auto';
+          
+          if (isPrintExpirationEnabled) {
+            const prodDate = productionDate ? new Date(productionDate) : new Date();
+            let expiryStr = '____';
+            if (useByDays) {
+              const d = new Date(prodDate); d.setDate(d.getDate() + useByDays);
+              expiryStr = d.toLocaleDateString('he-IL');
+            } else if (bestBeforeDays) {
+              const d = new Date(prodDate); d.setDate(d.getDate() + bestBeforeDays);
+              expiryStr = d.toLocaleDateString('he-IL');
+            }
+            const dateEl = document.createElement('div');
+            dateEl.style.fontSize = `${fonts.date}mm`;
+            dateEl.style.marginBottom = '1mm';
+            dateEl.innerHTML = `<b>ייצור:</b> ${prodDate.toLocaleDateString('he-IL')} | <b>תוקף:</b> ${expiryStr}`;
+            infoFooter.appendChild(dateEl);
+          }
+
+          entities.forEach(e => {
+            const div = document.createElement('div');
+            div.style.fontSize = `${fonts.info}mm`;
+            div.innerText = `${e.type === 'manufacturer' ? 'יצרן: ' : 'משווק: '}${e.name}, ${e.address || ''}`;
+            infoFooter.appendChild(div);
+          });
+          panelDiv.appendChild(infoFooter);
+
+        } else {
+          // Secondary Panels (Manufacturer, Expiration)
+          
+          // Expiration Section
+          if (isPrintExpirationEnabled) {
+            const expSection = document.createElement('div');
+            expSection.style.fontSize = `${fonts.date}mm`;
+            expSection.style.marginBottom = '3mm';
+            expSection.style.padding = '1mm';
+            expSection.style.borderLeft = '1mm solid #eee';
+            
+            const prodDate = productionDate ? new Date(productionDate) : new Date();
+            const dateStr = prodDate.toLocaleDateString('he-IL');
+            
+            let expiryStr = '____';
+            if (useByDays) {
+              const d = new Date(prodDate);
+              d.setDate(d.getDate() + useByDays);
+              expiryStr = d.toLocaleDateString('he-IL');
+            } else if (bestBeforeDays) {
+              const d = new Date(prodDate);
+              d.setDate(d.getDate() + bestBeforeDays);
+              expiryStr = d.toLocaleDateString('he-IL');
+            }
+
+            expSection.innerHTML = `
+              <div><strong>תאריך ייצור:</strong> ${dateStr}</div>
+              <div style="margin-top:1mm"><strong>תוקף:</strong> ${expiryStr}</div>
+            `;
+            panelDiv.appendChild(expSection);
+          }
+
+          // Manufacturer Info
+          const manufacturerSection = document.createElement('div');
+          manufacturerSection.style.fontSize = `${fonts.info}mm`;
+          manufacturerSection.style.marginTop = 'auto';
+          entities.forEach(e => {
+            const div = document.createElement('div');
+            div.style.marginBottom = '0.5mm';
+            div.innerText = `${e.type === 'manufacturer' ? 'יצרן: ' : 'משווק: '}${e.name}, ${e.address || ''}`;
+            manufacturerSection.appendChild(div);
+          });
+          panelDiv.appendChild(manufacturerSection);
+        }
+        
+        // Add panel name indicator (for design context, could be small and semi-transparent)
+        const label = document.createElement('div');
+        label.style.position = 'absolute';
+        label.style.top = '0.5mm';
+        label.style.left = '0.5mm';
+        label.style.fontSize = '2mm';
+        label.style.color = '#ccc';
+        label.innerText = panel.name;
+        panelDiv.appendChild(label);
+
+        container.appendChild(panelDiv);
+      });
+
+      // Unified scale check at the bottom
+      const scaleCheck = document.createElement('div');
+      scaleCheck.style.position = 'absolute';
+      scaleCheck.style.bottom = '1mm';
+      scaleCheck.style.left = '5mm';
+      scaleCheck.style.width = '50mm';
+      scaleCheck.style.borderBottom = '0.5mm solid black';
+      scaleCheck.style.fontSize = '2mm';
+      scaleCheck.style.textAlign = 'right';
+      scaleCheck.innerText = 'קו כיול: 5 ס"מ בדיוק (50 מ"מ)';
+      container.appendChild(scaleCheck);
+
+      document.body.appendChild(container);
+
+      const canvas = await html2canvas(container, {
+        scale: 4,
+        useCORS: true,
+        logging: false,
+        backgroundColor: '#ffffff',
+        onclone: (clonedDoc) => {
+          const styles = clonedDoc.getElementsByTagName('style');
+          for (let i = styles.length - 1; i >= 0; i--) {
+            if (styles[i].innerHTML.includes('oklch')) {
+              styles[i].parentNode?.removeChild(styles[i]);
+            }
+          }
+          const links = clonedDoc.getElementsByTagName('link');
+          for (let i = links.length - 1; i >= 0; i--) {
+            if (links[i].rel === 'stylesheet') {
+              links[i].parentNode?.removeChild(links[i]);
+            }
+          }
+          const cloneContainer = clonedDoc.getElementById('pdf-packaging-1-1');
+          if (cloneContainer) {
+            cloneContainer.style.position = 'relative';
+            cloneContainer.style.top = '0';
+            cloneContainer.style.left = '0';
+          }
+        }
+      });
+
+      const imgData = canvas.toDataURL('image/png');
+      const pdf = new jsPDF({
+        orientation: totalWidthMm > totalHeightMm ? 'l' : 'p',
+        unit: 'mm',
+        format: [totalWidthMm, totalHeightMm]
+      });
+
+      pdf.addImage(imgData, 'PNG', 0, 0, totalWidthMm, totalHeightMm);
+      pdf.save(`אריזה_מלאה_1-1_${recipeName}_${Date.now()}.pdf`);
+      document.body.removeChild(container);
+    } catch (error) {
+      console.error('Error in packaging 1:1 PDF:', error);
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   const handleDownloadPDF = async () => {
     const printContent = printRef.current;
     if (!printContent) return;
 
-    const wmm = parseFloat(selectedPreset.width);
-    const hmm = parseFloat(selectedPreset.height);
-    
-    // For builder view export, if more than 2 columns, we might need more width if it's not and A4
-    const isA4 = selectedPreset.id === 'a4';
-    const finalWidth = servingSizes.length > 2 && !isA4 ? (servingSizes.length * 50 + 80) + 'mm' : selectedPreset.width;
+    // Use default preset for 1:1 export (100x150mm)
+    const activePreset = PRINTER_PRESETS[0];
+    const finalWidth = activePreset.width;
 
     setIsSaving(true);
     try {
@@ -351,7 +941,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
       container.style.fontFamily = 'Arial, sans-serif';
       container.style.boxSizing = 'border-box';
       container.style.direction = 'rtl';
-      if (showBorder) container.style.border = '2mm solid black';
+      container.style.border = '2mm solid black';
       
       // Inject styles manually for html2canvas
       const style = document.createElement('style');
@@ -507,7 +1097,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
       });
 
       pdf.addImage(imgData, 'JPEG', 0, 0, wPts, hPts);
-      pdf.save(`תווית_מזון_${Date.now()}.pdf`);
+      pdf.save(`תווית__1-1_${Date.now()}.pdf`);
 
       document.body.removeChild(container);
     } catch (error) {
@@ -533,50 +1123,6 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
     return unitMap[unit] || unit;
   };
 
-  const handleSave = async () => {
-    if (!versionTitle.trim() || !onSaveVersion) return;
-    setIsSaving(true);
-    try {
-      await onSaveVersion(versionTitle);
-      setShowSaveDialog(false);
-      setVersionTitle('');
-      alert('הגרסה נשמרה בהצלחה בענן');
-    } catch (error) {
-      console.error('Save error:', error);
-      alert('שגיאה בשמירת הגרסה. נא לוודא חיבור לרשת.');
-    } finally {
-      setIsSaving(false);
-    }
-  };
-
-  const handleDownloadLocal = () => {
-    try {
-      const data = {
-        title: versionTitle || 'תווית',
-        servingSizes,
-        selectedNutrients: Array.from(selectedNutrients),
-        timestamp: new Date().toISOString(),
-        type: 'nutrition_label_export'
-      };
-      
-      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `label_version_${new Date().getTime()}.json`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
-      
-      setShowSaveDialog(false);
-      setVersionTitle('');
-    } catch (error) {
-      console.error('Download error:', error);
-      alert('שגיאה בהורדת הקובץ המקומי');
-    }
-  };
-
   return (
     <div className="flex flex-col gap-6 sm:gap-8 w-full max-w-full transition-all duration-500 mx-auto px-2 sm:px-6" dir="rtl">
       {/* Label Management Center */}
@@ -587,326 +1133,237 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
               <FileText className="w-8 h-8 sm:w-12 sm:h-12" />
             </div>
             <div className="space-y-1 sm:space-y-2">
-              <h4 className="text-xl sm:text-3xl font-black text-stone-900 tracking-tighter leading-tight">ניהול גרסאות תווית</h4>
+              <h4 className="text-xl sm:text-3xl font-black text-stone-900 tracking-tighter leading-tight">ניהול בנית תווית</h4>
               <div className="flex flex-col sm:flex-row items-center lg:items-start gap-2 sm:gap-4">
-                <p className="text-[9px] sm:text-sm text-stone-400 font-bold uppercase tracking-wider sm:tracking-[0.2em]">הדפסה, שמירה וניהול היסטוריית גרסאות</p>
-                <label className="flex items-center gap-2 bg-stone-100 px-3 py-1.5 rounded-full cursor-pointer hover:bg-stone-200 transition-colors">
-                  <input 
-                    type="checkbox" 
-                    checked={isArabicEnabled} 
-                    onChange={(e) => setIsArabicEnabled(e.target.checked)}
-                    className="w-4 h-4 accent-emerald-600 rounded cursor-pointer"
-                  />
-                  <span className="text-[10px] font-black text-stone-600 uppercase">תרגום לערבית</span>
-                </label>
+                <p className="text-[9px] sm:text-sm text-stone-400 font-bold uppercase tracking-wider sm:tracking-[0.2em]">התאמת תצוגה וייצוא תווית 1:1 (PDF)</p>
+                <div className="flex items-center gap-4">
+                  <label className="flex items-center gap-2 bg-stone-100 px-3 py-1.5 rounded-full cursor-pointer hover:bg-stone-200 transition-colors">
+                    <input 
+                      type="checkbox" 
+                      checked={isArabicEnabled} 
+                      onChange={(e) => {
+                        setIsArabicEnabled(e.target.checked);
+                        onArabicEnabledChange?.(e.target.checked);
+                      }}
+                      className="w-4 h-4 accent-emerald-600 rounded cursor-pointer"
+                    />
+                    <span className="text-[10px] font-black text-stone-600 uppercase">תרגום לערבית</span>
+                  </label>
+                </div>
               </div>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-row items-center justify-center gap-3 sm:gap-4 w-full lg:w-auto">
-            <button
-              onClick={() => setShowPrintOptions(!showPrintOptions)}
-              className={`flex items-center justify-center gap-2 px-6 py-4 rounded-2xl text-xs sm:text-sm font-black border transition-all duration-300 w-full lg:w-auto ${
-                showPrintOptions ? 'bg-emerald-600 border-emerald-600 text-white shadow-emerald-200 shadow-xl' : 'bg-white border-stone-200 text-stone-600 hover:border-emerald-600 hover:text-emerald-600'
-              }`}
-            >
-              <Printer className="w-5 h-5 sm:w-6 sm:h-6" />
-              <span className="whitespace-nowrap">הדפסת מדבקה</span>
-            </button>
-
-            <button
-              onClick={handleDownloadPDF}
-              disabled={isSaving}
-              className="flex items-center justify-center gap-2 px-6 py-4 rounded-2xl text-xs sm:text-sm font-black border border-stone-200 bg-white text-stone-600 hover:border-emerald-600 hover:text-emerald-600 transition-all duration-300 w-full lg:w-auto disabled:opacity-50"
-              title="הורד תיצוג תווית כקובץ PDF"
-            >
-              <Download className="w-5 h-5 sm:w-6 sm:h-6" />
-              <span className="whitespace-nowrap">{isSaving ? 'מכין PDF...' : 'ייצוא PDF'}</span>
-            </button>
-            
-            {onSaveVersion && (
-              <button
-                onClick={() => setShowSaveDialog(!showSaveDialog)}
-                className={`flex items-center justify-center gap-2 px-6 py-4 rounded-2xl text-xs sm:text-sm font-black border transition-all duration-300 w-full lg:w-auto ${
-                  showSaveDialog ? 'bg-black border-black text-white shadow-xl' : 'bg-white border-stone-200 text-stone-600 hover:border-black hover:text-black'
-                }`}
-              >
-                <Save className="w-5 h-5 sm:w-6 sm:h-6" />
-                <span className="whitespace-nowrap">שמירת גרסה</span>
-              </button>
-            )}
-
-            {labelVersions.length > 0 && (
-              <button
-                onClick={() => setShowHistory(!showHistory)}
-                className={`flex items-center justify-center gap-2 px-6 py-4 rounded-2xl text-xs sm:text-sm font-black border transition-all duration-300 w-full sm:col-span-2 lg:col-span-1 lg:w-auto ${
-                  showHistory ? 'bg-amber-500 border-amber-500 text-white shadow-amber-200 shadow-xl' : 'bg-white border-stone-200 text-stone-600 hover:border-amber-500 hover:text-amber-500'
-                }`}
-              >
-                <History className="w-5 h-5 sm:w-6 sm:h-6" />
-                <span className="whitespace-nowrap">היסטוריה ({labelVersions.length})</span>
-              </button>
-            )}
-          </div>
-        </div>
-
-        <AnimatePresence>
-          {showSaveDialog && (
-            <motion.div
-              initial={{ height: 0, opacity: 0 }}
-              animate={{ height: 'auto', opacity: 1 }}
-              exit={{ height: 0, opacity: 0 }}
-              className="overflow-hidden bg-white border-b border-stone-100"
-            >
-              <div className="p-4 sm:p-8 space-y-4">
-                <div className="flex items-center gap-3 mb-2">
-                  <div className="w-8 h-8 bg-black rounded-lg flex items-center justify-center text-white">
-                    <Save className="w-4 h-4" />
+          <div className="flex flex-col gap-6 w-full lg:w-auto">
+            {/* Packaging Specification Section */}
+            <div className="bg-stone-50/50 p-6 rounded-3xl border border-stone-200/50 shadow-inner">
+              <div className="flex flex-col gap-4">
+                <div className="flex items-center justify-between mb-2">
+                  <div className="flex items-center gap-2">
+                    <Maximize2 className="w-4 h-4 text-emerald-600" />
+                    <h5 className="text-xs font-black text-stone-900 uppercase tracking-widest">הגדרת גודל וסוג אריזה</h5>
                   </div>
-                  <h5 className="font-black text-stone-900">שמירת גרסה חדשה</h5>
-                </div>
-                <div className="flex flex-col sm:flex-row gap-4 items-end bg-stone-50 p-4 sm:p-6 rounded-2xl border border-stone-100">
-                  <div className="flex-1 space-y-2 text-right w-full">
-                    <label className="text-[10px] font-black text-stone-400 uppercase tracking-widest block">כותרת הגרסה</label>
-                    <input 
-                      type="text"
-                      value={versionTitle}
-                      onChange={(e) => setVersionTitle(e.target.value)}
-                      placeholder="למשל: תווית בעברית - גרסת יצוא..."
-                      className="w-full bg-white border border-stone-200 rounded-xl px-4 py-3 text-sm font-bold focus:ring-2 focus:ring-black outline-none transition-all"
-                      dir="rtl"
-                    />
-                  </div>
-                  <div className="flex gap-2 w-full sm:w-auto">
-                    <button
-                      onClick={() => setShowSaveDialog(false)}
-                      className="flex-1 sm:flex-none px-6 py-3 text-stone-500 font-bold text-sm hover:bg-stone-100 rounded-xl transition-colors"
-                    >
-                      ביטול
-                    </button>
-                    <button
-                      onClick={handleSave}
-                      disabled={isSaving || !versionTitle}
-                      className="flex-1 sm:flex-none px-8 py-3 bg-black text-white font-bold text-sm rounded-xl hover:bg-stone-800 transition-all disabled:opacity-30 flex items-center justify-center gap-2"
-                      title="שמור בענן"
-                    >
-                      {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-                      שמור בענן
-                    </button>
-                    <button
-                      onClick={handleDownloadLocal}
-                      disabled={!versionTitle}
-                      className="flex-1 sm:flex-none px-8 py-3 bg-emerald-600 text-white font-bold text-sm rounded-xl hover:bg-emerald-700 transition-all disabled:opacity-30 flex items-center justify-center gap-2"
-                      title="הורד גרסה למחשב (קובץ מקומי)"
-                    >
-                      <Download className="w-4 h-4" />
-                      הורדה מקומית
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </motion.div>
-          )}
-
-          {showHistory && (
-            <motion.div
-              initial={{ height: 0, opacity: 0 }}
-              animate={{ height: 'auto', opacity: 1 }}
-              exit={{ height: 0, opacity: 0 }}
-              className="overflow-hidden bg-stone-50 border-b border-stone-100"
-            >
-              <div className="p-4 sm:p-6">
-                 <div className="flex items-center gap-3 mb-4">
-                  <History className="w-4 h-4 text-amber-600" />
-                  <h5 className="font-black text-stone-900 text-sm italic">היסטוריית קונפיגורציות שמורות:</h5>
-                </div>
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
-                  {labelVersions.map((v, idx) => (
-                    <button
-                      key={`${v.id}-${idx}`}
-                      onClick={() => onLoadVersion && onLoadVersion(v)}
-                      className="bg-white p-4 rounded-2xl border border-stone-200 hover:border-black hover:shadow-lg transition-all text-right group relative flex items-center justify-between"
-                    >
-                      <div className="absolute right-0 w-1 h-2/3 bg-amber-500 opacity-0 group-hover:opacity-100 transition-opacity rounded-l-full" />
-                      <div className="flex-1 min-w-0 pr-2">
-                        <span className="text-xs sm:text-sm font-black text-stone-900 group-hover:text-black block truncate">{v.title}</span>
-                        <p className="text-[9px] sm:text-[10px] text-stone-400 font-bold mt-0.5">
-                          {new Date(v.createdAt?.toDate?.() || v.createdAt).toLocaleDateString('he-IL')} • {v.servingSizes?.length || 0} מנות
-                        </p>
-                      </div>
-                      <ChevronLeft className="w-4 h-4 text-stone-300 group-hover:text-amber-500 transition-colors shrink-0" />
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </motion.div>
-          )}
-
-          {showPrintOptions && (
-            <motion.div
-              initial={{ height: 0, opacity: 0 }}
-              animate={{ height: 'auto', opacity: 1 }}
-              exit={{ height: 0, opacity: 0 }}
-              className="overflow-hidden bg-emerald-50/30 border-b border-stone-100"
-            >
-              <div className="p-4 sm:p-8 space-y-6">
-                <div className="flex items-center gap-3 mb-2">
-                  <Printer className="w-5 h-5 text-emerald-600" />
-                  <h5 className="font-black text-stone-900">הגדרות הדפסה ומדבקה</h5>
+                  <button
+                    onClick={handleAiRecommend}
+                    disabled={isAiRecommending || !recipeName}
+                    className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 text-white rounded-xl text-[10px] font-black uppercase tracking-widest hover:scale-105 active:scale-95 transition-all shadow-lg shadow-emerald-100 disabled:opacity-50 disabled:scale-100"
+                    title={!recipeName ? "נדרש שם מוצר להמלצת AI" : "המלצת AI לסוג ומידות אריזה"}
+                  >
+                    {isAiRecommending ? <Loader2 className="w-3 h-3 animate-spin" /> : <Sparkles className="w-3 h-3" />}
+                    המלצת AI
+                  </button>
                 </div>
                 
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6 bg-white p-4 sm:p-6 rounded-2xl border border-emerald-100">
-                  {/* Printer Selection */}
-                  <div className="space-y-2">
-                    <label className="flex items-center gap-2 text-[10px] font-black text-emerald-700 uppercase tracking-widest">
-                      <Settings2 className="w-3 h-3" />
-                      סוג מדפסת / מדבקה
-                    </label>
+                {aiExplanation && (
+                  <motion.div 
+                    initial={{ opacity: 0, y: -10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    className="bg-emerald-50/50 border border-emerald-100 p-4 rounded-2xl mb-2"
+                  >
+                    <div className="flex items-start gap-3">
+                      <div className="w-8 h-8 rounded-full bg-emerald-100 flex items-center justify-center shrink-0 mt-1">
+                        <Sparkles className="w-4 h-4 text-emerald-600" />
+                      </div>
+                      <div>
+                        <p className="text-xs font-black text-emerald-900 mb-1">המלצת AI:</p>
+                        <p className="text-[11px] text-emerald-800 leading-relaxed font-medium">{aiExplanation}</p>
+                      </div>
+                    </div>
+                  </motion.div>
+                )}
+                
+                <div className="flex flex-col sm:flex-row gap-4">
+                  <div className="flex-1 space-y-2">
+                    <label className="text-[10px] font-black text-stone-400 uppercase tracking-widest block">סוג אריזה</label>
                     <select 
-                      value={selectedPreset.id}
-                      onChange={(e) => {
-                        const preset = PRINTER_PRESETS.find(p => p.id === e.target.value);
-                        if (preset) setSelectedPreset(preset);
-                      }}
-                      className="w-full bg-stone-50 border border-stone-200 rounded-xl px-4 py-2.5 text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-500"
+                      value={packagingType}
+                      onChange={(e) => setPackagingType(e.target.value as any)}
+                      className="w-full px-4 py-3 bg-white border border-stone-200 rounded-xl text-sm font-bold text-stone-700 focus:ring-2 focus:ring-emerald-500 outline-none transition-all appearance-none cursor-pointer"
                     >
-                      {PRINTER_PRESETS.map(p => (
-                        <option key={p.id} value={p.id}>{p.name}</option>
-                      ))}
+                      <option value="box">תיבה / קופסה (Box)</option>
+                      <option value="cylinder">גליל / בקבוק (Cylinder)</option>
+                      <option value="flat">אריזה שטוחה / שקית (Flat/Pouch)</option>
                     </select>
                   </div>
 
-                  {/* Quantity */}
-                  <div className="space-y-2">
-                    <label className="flex items-center gap-2 text-[10px] font-black text-emerald-700 uppercase tracking-widest">
-                      <Layers className="w-3 h-3" />
-                      כמות להדפסה
-                    </label>
-                    <div className="flex items-center bg-stone-50 border border-stone-200 rounded-xl overflow-hidden">
-                      <button 
-                        onClick={() => setPrintQuantity(Math.max(1, printQuantity - 1))}
-                        className="px-4 py-2 hover:bg-emerald-50 text-emerald-600 transition-colors font-bold"
-                      >-</button>
-                      <input 
-                        type="number"
-                        value={printQuantity}
-                        onChange={(e) => setPrintQuantity(parseInt(e.target.value) || 1)}
-                        className="w-full text-center text-xs font-bold outline-none bg-transparent"
-                      />
-                      <button 
-                        onClick={() => setPrintQuantity(printQuantity + 1)}
-                        className="px-4 py-2 hover:bg-emerald-50 text-emerald-600 transition-colors font-bold"
-                      >+</button>
-                    </div>
+                  <div className="flex-[2] grid grid-cols-2 sm:grid-cols-3 gap-3">
+                    {packagingType === 'box' && (
+                      <>
+                        <div className="space-y-1">
+                          <label className="text-[9px] font-black text-stone-400 uppercase">אורך חזית (ס"מ)</label>
+                          <input 
+                            type="number" 
+                            value={boxDims.length || ''} 
+                            onChange={(e) => setBoxDims({ ...boxDims, length: parseFloat(e.target.value) || 0 })}
+                            className="w-full px-3 py-2 bg-white border border-stone-200 rounded-xl text-xs font-bold text-stone-900 focus:ring-2 focus:ring-emerald-500"
+                            placeholder="0.0"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[9px] font-black text-stone-400 uppercase">גובה חזית (ס"מ)</label>
+                          <input 
+                            type="number" 
+                            value={boxDims.height || ''} 
+                            onChange={(e) => setBoxDims({ ...boxDims, height: parseFloat(e.target.value) || 0 })}
+                            className="w-full px-3 py-2 bg-white border border-stone-200 rounded-xl text-xs font-bold text-stone-900 focus:ring-2 focus:ring-emerald-500"
+                            placeholder="0.0"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[9px] font-black text-stone-400 uppercase">עומק (ס"מ)</label>
+                          <input 
+                            type="number" 
+                            value={boxDims.depth || ''} 
+                            onChange={(e) => setBoxDims({ ...boxDims, depth: parseFloat(e.target.value) || 0 })}
+                            className="w-full px-3 py-2 bg-white border border-stone-200 rounded-xl text-xs font-bold text-stone-900 focus:ring-2 focus:ring-emerald-500"
+                            placeholder="0.0"
+                          />
+                        </div>
+                      </>
+                    )}
+                    {packagingType === 'cylinder' && (
+                      <>
+                        <div className="space-y-1">
+                          <label className="text-[9px] font-black text-stone-400 uppercase">קוטר (ס"מ)</label>
+                          <input 
+                            type="number" 
+                            value={cylinderDims.diameter || ''} 
+                            onChange={(e) => setCylinderDims({ ...cylinderDims, diameter: parseFloat(e.target.value) || 0 })}
+                            className="w-full px-3 py-2 bg-white border border-stone-200 rounded-xl text-xs font-bold text-stone-900 focus:ring-2 focus:ring-emerald-500"
+                            placeholder="0.0"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[9px] font-black text-stone-400 uppercase">גובה המעטפת (ס"מ)</label>
+                          <input 
+                            type="number" 
+                            value={cylinderDims.height || ''} 
+                            onChange={(e) => setCylinderDims({ ...cylinderDims, height: parseFloat(e.target.value) || 0 })}
+                            className="w-full px-3 py-2 bg-white border border-stone-200 rounded-xl text-xs font-bold text-stone-900 focus:ring-2 focus:ring-emerald-500"
+                            placeholder="0.0"
+                          />
+                        </div>
+                      </>
+                    )}
+                    {packagingType === 'flat' && (
+                      <>
+                        <div className="space-y-1">
+                          <label className="text-[9px] font-black text-stone-400 uppercase">רוחב (ס"מ)</label>
+                          <input 
+                            type="number" 
+                            value={flatDims.width || ''} 
+                            onChange={(e) => setFlatDims({ ...flatDims, width: parseFloat(e.target.value) || 0 })}
+                            className="w-full px-3 py-2 bg-white border border-stone-200 rounded-xl text-xs font-bold text-stone-900 focus:ring-2 focus:ring-emerald-500"
+                            placeholder="0.0"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[9px] font-black text-stone-400 uppercase">גובה (ס"מ)</label>
+                          <input 
+                            type="number" 
+                            value={flatDims.height || ''} 
+                            onChange={(e) => setFlatDims({ ...flatDims, height: parseFloat(e.target.value) || 0 })}
+                            className="w-full px-3 py-2 bg-white border border-stone-200 rounded-xl text-xs font-bold text-stone-900 focus:ring-2 focus:ring-emerald-500"
+                            placeholder="0.0"
+                          />
+                        </div>
+                      </>
+                    )}
                   </div>
+                </div>
 
-                  {/* Visual Settings */}
-                  <div className="space-y-4">
-                    <div className="space-y-2">
-                      <label className="flex items-center gap-2 text-[10px] font-black text-emerald-700 uppercase tracking-widest">
-                        <Palette className="w-3 h-3" />
-                        צבע הדפסה
-                      </label>
-                      <div className="flex gap-2 bg-stone-50 p-1 rounded-xl border border-stone-200">
-                        <button 
-                          onClick={() => setPrintColor('bw')}
-                          className={`flex-1 py-1.5 rounded-lg text-[9px] font-black transition-all ${printColor === 'bw' ? 'bg-white text-emerald-600 shadow-sm border border-stone-100' : 'text-stone-400'}`}
-                        >שחור-לבן</button>
-                        <button 
-                          onClick={() => setPrintColor('color')}
-                          className={`flex-1 py-1.5 rounded-lg text-[9px] font-black transition-all ${printColor === 'color' ? 'bg-white text-emerald-600 shadow-sm border border-stone-100' : 'text-stone-400'}`}
-                        >צבעוני</button>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center justify-between gap-4">
-                      <label className="flex items-center gap-2 cursor-pointer group">
-                        <div className="relative">
-                          <input 
-                            type="checkbox" 
-                            checked={isPrintLabelEnabled} 
-                            onChange={(e) => setIsPrintLabelEnabled?.(e.target.checked)}
-                            className="sr-only peer"
-                          />
-                          <div className="w-8 h-4 bg-stone-100 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-0.5 after:left-[2px] after:bg-white after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:bg-emerald-600 shadow-inner"></div>
-                        </div>
-                        <span className="text-[10px] font-black text-stone-600 uppercase">הדפסת טבלת ערכים</span>
-                      </label>
-                    </div>
-
-                    <div className="flex items-center justify-between gap-4">
-                      <label className="flex items-center gap-2 cursor-pointer group">
-                        <div className="relative">
-                          <input 
-                            type="checkbox" 
-                            checked={isPrintAllergensEnabled} 
-                            onChange={(e) => setIsPrintAllergensEnabled?.(e.target.checked)}
-                            className="sr-only peer"
-                          />
-                          <div className="w-8 h-4 bg-stone-100 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-0.5 after:left-[2px] after:bg-white after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:bg-emerald-600 shadow-inner"></div>
-                        </div>
-                        <span className="text-[10px] font-black text-stone-600 uppercase">הדפסת מידע אלרגנים</span>
-                      </label>
-                    </div>
-
-                    <div className="flex items-center justify-between gap-4">
-                      <label className="flex items-center gap-2 cursor-pointer group">
-                        <div className="relative">
-                          <input 
-                            type="checkbox" 
-                            checked={isPrintDeclarationsEnabled} 
-                            onChange={(e) => setIsPrintDeclarationsEnabled?.(e.target.checked)}
-                            className="sr-only peer"
-                          />
-                          <div className="w-8 h-4 bg-stone-100 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-0.5 after:left-[2px] after:bg-white after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:bg-emerald-600 shadow-inner"></div>
-                        </div>
-                        <span className="text-[10px] font-black text-stone-600 uppercase">הדפסת הצהרות</span>
-                      </label>
-                    </div>
-                  </div>
-
-                  {/* Actions */}
-                  <div className="flex flex-row gap-3">
-                    <button 
-                      onClick={handlePrint}
-                      className="flex-1 bg-emerald-600 text-white px-6 py-3 rounded-xl text-xs font-black hover:bg-emerald-700 transition-all shadow-xl shadow-emerald-100 flex items-center justify-center gap-2 active:scale-95"
-                    >
-                      <Printer className="w-4 h-4" />
-                      הדפס תווית
-                    </button>
-                    <button 
-                      onClick={handleDownloadPDF}
-                      disabled={isSaving}
-                      className="flex-1 bg-white text-stone-600 border border-stone-200 px-6 py-3 rounded-xl text-xs font-black hover:bg-stone-50 transition-all flex items-center justify-center gap-2 active:scale-95 disabled:opacity-50"
-                    >
-                      <Download className="w-4 h-4" />
-                      {isSaving ? 'מכין...' : 'PDF'}
-                    </button>
+                {/* Surface Area Display */}
+                <div className="flex items-center justify-end gap-3 pt-2 border-t border-stone-200/50 mt-2">
+                  <div className="flex items-center gap-2 italic">
+                    <span className="text-[10px] font-bold text-stone-400 uppercase">שטח פנים מחושב:</span>
+                    <span className="text-sm font-black text-emerald-600 tabular-nums">
+                      {(() => {
+                        let frontArea = 0;
+                        let totalArea = 0;
+                        if (packagingType === 'box') {
+                          frontArea = boxDims.length * boxDims.height;
+                          totalArea = 2 * (boxDims.length * boxDims.height + boxDims.length * boxDims.depth + boxDims.height * boxDims.depth);
+                        } else if (packagingType === 'cylinder') {
+                          frontArea = cylinderDims.diameter * cylinderDims.height;
+                          const r = cylinderDims.diameter / 2;
+                          totalArea = 2 * (Math.PI * r * r) + (2 * Math.PI * r * cylinderDims.height);
+                        } else if (packagingType === 'flat') {
+                          frontArea = flatDims.width * flatDims.height;
+                          totalArea = frontArea * 2;
+                        }
+                        return `${frontArea.toFixed(1)} סמ"ר חזית / ${totalArea.toFixed(1)} סמ"ר כולל`;
+                      })()}
+                    </span>
                   </div>
                 </div>
               </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
+            </div>
+          </div>
+        </div>
       </div>
+
+      <AnimatePresence>
+      </AnimatePresence>
 
       {/* Hidden Print Content */}
       <div className="hidden">
         <div ref={printRef} style={{ direction: 'rtl', width: '100%' }}>
+          <div className="pdf-header" style={{ textAlign: 'center', marginBottom: '20px' }}>
+            <h1 style={{ fontSize: '24pt', fontWeight: 'black', margin: '0 0 10px 0' }}>{recipeName}</h1>
+            {isArabicEnabled && arabicName && <h2 style={{ fontSize: '18pt', color: '#666', margin: '0 0 10px 0' }}>{arabicName}</h2>}
+            <div style={{ fontSize: '16pt', fontWeight: 'bold', color: '#333' }}>
+              תכולה נטו: {netWeight || totalWeight} {isLiquid ? 'מ"ל' : 'גרם'}
+            </div>
+          </div>
+
+          <div style={{ marginBottom: '20px' }}>
+            {renderIngredientsList(true)}
+            {renderAllergensList(true)}
+          </div>
+
           {isPrintLabelEnabled && (
             <div className="pdf-label-main">
               <div className="pdf-header">
-                <div className="pdf-title">סימון תזונתי</div>
+                <div className="pdf-title">סימון תזונתי {isArabicEnabled && <span style={{ fontSize: '0.7em', color: '#666' }}>/ بطاقة المعلومات الغذائية</span>}</div>
               </div>
               <table className="pdf-table">
                 <thead>
                   <tr>
-                    <th className="pdf-th">סימון תזונתי</th>
-                    {servingSizes.map((size, idx) => (
-                      <th key={`pdf-head-${size}-${idx}`} className="pdf-th pdf-serving-col">
-                        ל-{size} ג'
-                      </th>
-                    ))}
+                    <th key="pdf-head-main" className="pdf-th">
+                      <div style={{ display: 'flex', flexDirection: 'column' }}>
+                        <span>סימון תזונתי</span>
+                        {isArabicEnabled && <span style={{ fontSize: '8pt', color: '#666', fontWeight: 'normal' }}>بطاقة المعلومات الغذائية</span>}
+                      </div>
+                    </th>
+                    {displayServingSizes.map((item, idx) => {
+                      const size = typeof item === 'number' ? item : item.size;
+                      const label = typeof item === 'number' ? `ל-${size} ג'` : item.label;
+                      return (
+                        <th key={`pdf-head-${size}-${idx}`} className="pdf-th pdf-serving-col">
+                          {label}
+                        </th>
+                      );
+                    })}
                   </tr>
                 </thead>
                 <tbody>
@@ -919,8 +1376,8 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                     const labelAr = nutrient?.labelAr;
 
                     return (
-                      <tr key={`pdf-nutr-${req.item_he}-${idx}`} className={`${req.is_child ? 'pdf-row-child' : 'pdf-row-bold'}`}>
-                        <td className="pdf-td">
+                      <tr key={`pdf-nutr-${req.item_he}-${req.unit}-${idx}`} className={`${req.is_child ? 'pdf-row-child' : 'pdf-row-bold'}`}>
+                        <td key="pdf-cell-name" className="pdf-td">
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
                             <div style={{ display: 'flex', flexDirection: 'column' }}>
                               {(() => {
@@ -935,27 +1392,36 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                                   if (isFirstChild && parent) {
                                     const parentName = String(parent.item_he);
                                     const prefix = parentName.includes('פחמימות') ? 'מתוכן:' : 'מתוכם:';
-                                    return <span style={{ fontWeight: 'bold', fontSize: '9pt', marginBottom: '2px' }}>{prefix}</span>;
+                                    const prefixAr = 'منها:';
+                                    return (
+                                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '4px' }}>
+                                        <span style={{ fontWeight: 'bold', fontSize: '12pt', color: '#000' }}>{prefix}</span>
+                                        {isArabicEnabled && <span style={{ fontSize: '11pt', color: '#666', fontWeight: 'bold' }}>{prefixAr}</span>}
+                                      </div>
+                                    );
                                   }
                                 }
                                 return null;
                               })()}
                               <span style={{ fontWeight: req.is_child ? 'normal' : 'bold' }}>
-                                {req.item_he}{unitHe ? ` (${unitHe})` : ''}
+                                {String(req.item_he).includes(`(${unitHe})`) ? String(req.item_he) : `${req.item_he}${unitHe ? ` (${unitHe})` : ''}`}
                               </span>
                             </div>
                             {isArabicEnabled && labelAr && (
-                                <span className="ar-text">{labelAr}</span>
+                                <span className="ar-text">{labelAr} {nutrient?.unitAr ? `(${nutrient.unitAr})` : ''}</span>
                             )}
                           </div>
                         </td>
-                        {servingSizes.map((size, sIdx) => (
-                          <td key={`pdf-val-${size}-${sIdx}`} className="pdf-td pdf-serving-col">
-                            <div className="pdf-serving-val">
-                              {getLabelValue(req as LabelRequirement, size) || '-'}
-                            </div>
-                          </td>
-                        ))}
+                        {displayServingSizes.map((item, sIdx) => {
+                          const size = typeof item === 'number' ? item : item.size;
+                          return (
+                            <td key={`pdf-val-${size}-${sIdx}`} className="pdf-td pdf-serving-col">
+                              <div className="pdf-serving-val">
+                                {getLabelValue(req as LabelRequirement, size) || '-'}
+                              </div>
+                            </td>
+                          );
+                        })}
                       </tr>
                     );
                   })}
@@ -964,37 +1430,14 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
             </div>
           )}
           
-          <div className="pdf-extra-sections">
-            {isPrintIngredientsEnabled && (
-              <div className="pdf-section">
-                <h6 className="pdf-section-title">רשימת רכיבים</h6>
-                <div className="pdf-section-content">
-                  {renderIngredientsList(true)}
-                </div>
-              </div>
-            )}
-            
-            {isPrintAllergensEnabled && (
-              <div className="pdf-section">
-                <h6 className="pdf-section-title">מידע על אלרגנים</h6>
-                <div className="pdf-section-content">
-                  {renderAllergensList(true)}
-                </div>
-              </div>
-            )}
-            
-            {isPrintDeclarationsEnabled && (
-              <div className="pdf-section">
-                <h6 className="pdf-section-title">הצהרות נוספות</h6>
-                <div className="pdf-section-content">
-                  {renderDeclarationsList(true)}
-                </div>
-              </div>
-            )}
+          <div style={{ marginTop: '30px' }}>
+            {renderManufacturerInfo(true)}
+            {renderShelfLifeLabelBlock(true)}
+            {renderCategorizedDeclarations(true)}
           </div>
 
           {isPrintLabelEnabled && (
-            <div className="pdf-footer">
+            <div className="pdf-footer" style={{ marginTop: '40px', paddingTop: '20px', borderTop: '2px solid #000', textAlign: 'center', fontSize: '10pt', fontStyle: 'italic' }}>
               * הערכים המחושבים עשויים להשתנות בהתאם לתהליך הייצור, הבישול והתנאים הסביבתיים.
               <br/>
               הופק באמצעות מערכת ניהול תוויות מזון מקצועית.
@@ -1003,110 +1446,249 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
         </div>
       </div>
 
-      {/* Ingredients List Preview - Separate from Label */}
-      <div className="mt-8 pt-8 border-t border-stone-100">
-        <div className="flex items-center justify-between mb-4">
-          <div className="flex items-center gap-2">
-            <FileText className="w-4 h-4 text-stone-400" />
-            <h5 className="text-[10px] font-black text-stone-400 uppercase tracking-widest">הדפסת רשימת רכיבים</h5>
-          </div>
-          <label className="flex items-center gap-2 cursor-pointer group">
-            <div className="relative">
-              <input 
-                type="checkbox" 
-                checked={isPrintIngredientsEnabled} 
-                onChange={(e) => setIsPrintIngredientsEnabled?.(e.target.checked)}
-                className="sr-only peer"
-              />
-              <div className="w-7 h-4 bg-stone-100 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-0.5 after:left-[2px] after:bg-white after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:bg-emerald-600 shadow-inner"></div>
-            </div>
-            <span className="text-[9px] font-black text-stone-400 uppercase">להדפסה</span>
-          </label>
+      {/* Label Building Data Section */}
+      <div id="label-building-data" className="bg-white rounded-[2rem] border border-stone-200 shadow-xl shadow-stone-100/50 p-6 sm:p-10 mt-8">
+        <div className="flex items-center gap-3 pb-6 border-b-2 border-stone-100 mb-8">
+          <FileText className="w-7 h-7 text-emerald-600" />
+          <h4 className="text-2xl font-black text-stone-800 tracking-tight">נתונים לבניית תווית</h4>
         </div>
-        
-        <div className="bg-white p-6 rounded-2xl border border-stone-100 shadow-sm">
-          {renderIngredientsList()}
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+          {/* Ingredients List Preview */}
+          <div className="space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <FileText className="w-4 h-4 text-stone-400" />
+                <h5 className="text-[11px] font-black text-stone-600 uppercase tracking-widest">הדפסת רשימת רכיבים</h5>
+              </div>
+              <label className="flex items-center gap-2 cursor-pointer group">
+                <div className="relative">
+                  <input 
+                    type="checkbox" 
+                    checked={isPrintIngredientsEnabled} 
+                    onChange={(e) => setIsPrintIngredientsEnabled?.(e.target.checked)}
+                    className="sr-only peer"
+                  />
+                  <div className="w-8 h-4.5 bg-stone-100 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-0.5 after:left-[2px] after:bg-white after:rounded-full after:h-3.5 after:w-3.5 after:transition-all peer-checked:bg-emerald-600 shadow-inner"></div>
+                </div>
+                <span className="text-[10px] font-black text-stone-400 uppercase tracking-tighter">פעיל להדפסה</span>
+              </label>
+            </div>
+            <div className={`bg-stone-50/50 p-5 rounded-2xl border border-stone-100 shadow-sm transition-all ${!isPrintIngredientsEnabled ? 'opacity-40 grayscale' : ''}`}>
+              {renderIngredientsList()}
+            </div>
+          </div>
+
+          {/* Allergens List Preview */}
+          <div className="space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <ShieldAlert className="w-4 h-4 text-stone-400" />
+                <h5 className="text-[11px] font-black text-stone-600 uppercase tracking-widest">הדפסת מידע אלרגנים</h5>
+              </div>
+              <label className="flex items-center gap-2 cursor-pointer group">
+                <div className="relative">
+                  <input 
+                    type="checkbox" 
+                    checked={isPrintAllergensEnabled} 
+                    onChange={(e) => setIsPrintAllergensEnabled?.(e.target.checked)}
+                    className="sr-only peer"
+                  />
+                  <div className="w-8 h-4.5 bg-stone-100 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-0.5 after:left-[2px] after:bg-white after:rounded-full after:h-3.5 after:w-3.5 after:transition-all peer-checked:bg-emerald-600 shadow-inner"></div>
+                </div>
+                <span className="text-[10px] font-black text-stone-400 uppercase tracking-tighter">פעיל להדפסה</span>
+              </label>
+            </div>
+            <div className={`bg-stone-50/50 p-5 rounded-2xl border border-stone-100 shadow-sm transition-all ${!isPrintAllergensEnabled ? 'opacity-40 grayscale' : ''}`}>
+              {renderAllergensList()}
+            </div>
+          </div>
+
+          {/* Declarations List Preview */}
+          <div className="space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Layers className="w-4 h-4 text-stone-400" />
+                <h5 className="text-[11px] font-black text-stone-600 uppercase tracking-widest">הדפסת הצהרות</h5>
+              </div>
+              <label className="flex items-center gap-2 cursor-pointer group">
+                <div className="relative">
+                  <input 
+                    type="checkbox" 
+                    checked={isPrintDeclarationsEnabled} 
+                    onChange={(e) => setIsPrintDeclarationsEnabled?.(e.target.checked)}
+                    className="sr-only peer"
+                  />
+                  <div className="w-8 h-4.5 bg-stone-100 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-0.5 after:left-[2px] after:bg-white after:rounded-full after:h-3.5 after:w-3.5 after:transition-all peer-checked:bg-emerald-600 shadow-inner"></div>
+                </div>
+                <span className="text-[10px] font-black text-stone-400 uppercase tracking-tighter">פעיל להדפסה</span>
+              </label>
+            </div>
+            <div className={`bg-stone-50/50 p-5 rounded-2xl border border-stone-100 shadow-sm transition-all ${!isPrintDeclarationsEnabled ? 'opacity-40 grayscale' : ''}`}>
+              {renderCategorizedDeclarations()}
+            </div>
+          </div>
+
+          {/* Nutrition Table Print Toggle */}
+          <div className="space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <LayoutGrid className="w-4 h-4 text-stone-400" />
+                <h5 className="text-[11px] font-black text-stone-600 uppercase tracking-widest">הדפסת טבלת ערכים</h5>
+              </div>
+              <label className="flex items-center gap-2 cursor-pointer group">
+                <div className="relative">
+                  <input 
+                    type="checkbox" 
+                    checked={isPrintLabelEnabled} 
+                    onChange={(e) => setIsPrintLabelEnabled?.(e.target.checked)}
+                    className="sr-only peer"
+                  />
+                  <div className="w-8 h-4.5 bg-stone-100 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-0.5 after:left-[2px] after:bg-white after:rounded-full after:h-3.5 after:w-3.5 after:transition-all peer-checked:bg-emerald-600 shadow-inner"></div>
+                </div>
+                <span className="text-[10px] font-black text-stone-400 uppercase tracking-tighter">פעיל להדפסה</span>
+              </label>
+            </div>
+            <div className={`bg-stone-50/50 p-5 rounded-2xl border border-stone-100 shadow-sm transition-all min-h-[80px] flex items-center ${!isPrintLabelEnabled ? 'opacity-40 grayscale' : ''}`}>
+               <p className="text-[11px] font-bold text-stone-500 italic leading-relaxed">
+                 {isPrintLabelEnabled ? 'טבלת הערכים התזונתיים תצורף להדפסה' : 'טבלת הערכים התזונתיים לא תודפס (יוצגו רכיבים בלבד אם נבחרו)'}
+               </p>
+            </div>
+          </div>
+
+          {/* Expiration Dates Result Only */}
+          <div className="space-y-4 md:col-span-2 mt-4 pt-8 border-t border-stone-100">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Calendar className="w-4 h-4 text-emerald-600" />
+                <h5 className="text-[11px] font-black text-stone-600 uppercase tracking-widest">תוצאת תאריכי תפוגה</h5>
+              </div>
+              <label className="flex items-center gap-2 cursor-pointer group">
+                <div className="relative">
+                  <input 
+                    type="checkbox" 
+                    checked={isPrintExpirationEnabled} 
+                    onChange={(e) => setIsPrintExpirationEnabled?.(e.target.checked)}
+                    className="sr-only peer"
+                  />
+                  <div className="w-8 h-4.5 bg-stone-100 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-0.5 after:left-[2px] after:bg-white after:rounded-full after:h-3.5 after:w-3.5 after:transition-all peer-checked:bg-emerald-600 shadow-inner"></div>
+                </div>
+                <span className="text-[10px] font-black text-stone-400 uppercase tracking-tighter">הדפס על התווית</span>
+              </label>
+            </div>
+            
+            <div className={`bg-stone-50/50 p-6 rounded-[2rem] border border-stone-100 shadow-sm transition-all ${!isPrintExpirationEnabled ? 'opacity-40 grayscale' : ''}`}>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+                {(() => {
+                  const prodDate = productionDate ? new Date(productionDate) : new Date();
+                  
+                  const addDays = (date: Date, days: number) => {
+                    const result = new Date(date);
+                    result.setDate(result.getDate() + days);
+                    return result.toLocaleDateString('he-IL');
+                  };
+
+                  const hasUseBy = useByDays && useByDays > 0;
+                  const hasBestBefore = bestBeforeDays && bestBeforeDays > 0;
+
+                  // Filter declarations related to shelf life
+                  const shelfLifeKeywords = ['קירור', 'הקפאה', 'יבש', 'מוצל', 'פתיחה', 'תאריך', 'תוקף', 'אחסון', 'טמפרטורה', 'סגור'];
+                  let shelfLifeDeclarations = selectedDeclarations
+                    .map(id => {
+                      const found = declarations.find(d => d.id === id);
+                      return found ? found.text : id;
+                    })
+                    .filter(text => {
+                      // Filter by keywords
+                      const hasKeyword = shelfLifeKeywords.some(kw => text.includes(kw));
+                      if (!hasKeyword) return false;
+                      
+                      // SPECIAL CASE: Remove "מומלץ לצרוך בתוך... מהפתיחה" from static declarations
+                      // because we add it dynamically below if the numeric field is filled.
+                      if (text.includes('מומלץ לצרוך') && text.includes('מהפתיחה')) return false;
+                      
+                      return true;
+                    });
+                  
+                  // Always add "consumption after opening" declaration if values exist
+                  if (shelfLifeAfterOpeningDays && shelfLifeAfterOpeningDays > 0) {
+                    const openingText = `מומלץ לצרוך בתוך ${shelfLifeAfterOpeningDays} ימים מהפתיחה`;
+                    if (!shelfLifeDeclarations.includes(openingText)) {
+                      shelfLifeDeclarations.push(openingText);
+                    }
+                  }
+
+                  // Final uniqueness filter
+                  shelfLifeDeclarations = Array.from(new Set(shelfLifeDeclarations));
+                  
+                  // Add AI recommended declarations if they are not already there
+                  if (shelfLifeAiRecommendation?.recommended_declarations) {
+                    shelfLifeAiRecommendation.recommended_declarations.forEach(dec => {
+                      if (!shelfLifeDeclarations.includes(dec)) {
+                        shelfLifeDeclarations.push(dec);
+                      }
+                    });
+                  }
+
+                  return (
+                    <div className="flex flex-col gap-6">
+                      {shelfLifeAiRecommendation && (
+                        <div className="pb-4 border-b border-stone-100/50">
+                          <label className="text-[9px] font-black text-emerald-600 uppercase tracking-widest block px-1 mb-2">תוצאת תאריכי תפוגה (AI)</label>
+                          <div className="text-xs font-bold text-stone-700 bg-emerald-50/50 p-3 rounded-xl border border-emerald-100/50 leading-relaxed">
+                            {shelfLifeAiRecommendation.explanation}
+                          </div>
+                        </div>
+                      )}
+                      
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+                        <div className="space-y-1">
+                          <label className="text-[9px] font-black text-stone-400 uppercase tracking-widest block px-1">תאריך ייצור</label>
+                          <div className="text-xs font-bold text-stone-800">
+                            {prodDate.toLocaleDateString('he-IL')}
+                          </div>
+                        </div>
+
+                        {hasUseBy ? (
+                          <div className="space-y-1">
+                            <label className="text-[9px] font-black text-stone-400 uppercase tracking-widest block px-1">לשימוש עד</label>
+                            <div className="text-xs font-bold text-amber-600">
+                              {addDays(prodDate, useByDays)}
+                            </div>
+                          </div>
+                        ) : hasBestBefore ? (
+                          <div className="space-y-1">
+                            <label className="text-[9px] font-black text-stone-400 uppercase tracking-widest block px-1">עדיף להשתמש לפני</label>
+                            <div className="text-xs font-bold text-emerald-600">
+                              {addDays(prodDate, bestBeforeDays)}
+                            </div>
+                          </div>
+                        ) : null}
+                      </div>
+
+                      {shelfLifeDeclarations.length > 0 && (
+                        <div className="pt-4 border-t border-stone-100/50">
+                          <label className="text-[9px] font-black text-stone-400 uppercase tracking-widest block px-1 mb-2">תנאי אחסון והצהרות חיי מדף</label>
+                          <div className="flex flex-wrap gap-2">
+                            {shelfLifeDeclarations.map((text, i) => (
+                              <span key={i} className="text-xs font-bold text-stone-700 bg-white px-3 py-1 rounded-full border border-stone-100 shadow-sm">
+                                {text}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+              </div>
+            </div>
+          </div>
         </div>
       </div>
 
-      {/* Allergens List Preview - Separate from Label */}
-      <div className="mt-8 pt-8 border-t border-stone-100">
-        <div className="flex items-center justify-between mb-4">
-          <div className="flex items-center gap-2">
-            <ShieldAlert className="w-4 h-4 text-stone-400" />
-            <h5 className="text-[10px] font-black text-stone-400 uppercase tracking-widest">הדפסת מידע אלרגנים</h5>
-          </div>
-          <label className="flex items-center gap-2 cursor-pointer group">
-            <div className="relative">
-              <input 
-                type="checkbox" 
-                checked={isPrintAllergensEnabled} 
-                onChange={(e) => setIsPrintAllergensEnabled?.(e.target.checked)}
-                className="sr-only peer"
-              />
-              <div className="w-7 h-4 bg-stone-100 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-0.5 after:left-[2px] after:bg-white after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:bg-emerald-600 shadow-inner"></div>
-            </div>
-            <span className="text-[9px] font-black text-stone-400 uppercase">להדפסה</span>
-          </label>
-        </div>
-        
-        <div className="bg-white p-6 rounded-2xl border border-stone-100 shadow-sm">
-          {renderAllergensList()}
-        </div>
-      </div>
+      {/* Export buttons removed per user request */}
 
-      {/* Declarations List Preview - Separate from Label */}
-      <div className="mt-8 pt-8 border-t border-stone-100">
-        <div className="flex items-center justify-between mb-4">
-          <div className="flex items-center gap-2">
-            <Layers className="w-4 h-4 text-stone-400" />
-            <h5 className="text-[10px] font-black text-stone-400 uppercase tracking-widest">הדפסת הצהרות</h5>
-          </div>
-          <label className="flex items-center gap-2 cursor-pointer group">
-            <div className="relative">
-              <input 
-                type="checkbox" 
-                checked={isPrintDeclarationsEnabled} 
-                onChange={(e) => setIsPrintDeclarationsEnabled?.(e.target.checked)}
-                className="sr-only peer"
-              />
-              <div className="w-7 h-4 bg-stone-100 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-0.5 after:left-[2px] after:bg-white after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:bg-emerald-600 shadow-inner"></div>
-            </div>
-            <span className="text-[9px] font-black text-stone-400 uppercase">להדפסה</span>
-          </label>
-        </div>
-        
-        <div className="bg-white p-6 rounded-2xl border border-stone-100 shadow-sm">
-          {renderDeclarationsList()}
-        </div>
-      </div>
-
-      {/* Nutrition Table Print Toggle - Matching Ingredients UI style */}
-      <div className="mt-8 pt-8 border-t border-stone-100">
-        <div className="flex items-center justify-between mb-4">
-          <div className="flex items-center gap-2">
-            <LayoutGrid className="w-4 h-4 text-stone-400" />
-            <h5 className="text-[10px] font-black text-stone-400 uppercase tracking-widest">הדפסת טבלת ערכים</h5>
-          </div>
-          <label className="flex items-center gap-2 cursor-pointer group">
-            <div className="relative">
-              <input 
-                type="checkbox" 
-                checked={isPrintLabelEnabled} 
-                onChange={(e) => setIsPrintLabelEnabled?.(e.target.checked)}
-                className="sr-only peer"
-              />
-              <div className="w-7 h-4 bg-stone-100 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-0.5 after:left-[2px] after:bg-white after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:bg-emerald-600 shadow-inner"></div>
-            </div>
-            <span className="text-[9px] font-black text-stone-400 uppercase">להדפסה</span>
-          </label>
-        </div>
-        <div className={`bg-white p-4 rounded-2xl border border-stone-100 shadow-sm transition-all ${!isPrintLabelEnabled ? 'opacity-40' : ''}`}>
-           <p className="text-[10px] font-bold text-stone-400 italic">
-             {isPrintLabelEnabled ? 'טבלת הערכים התזונתיים תצורף להדפסה' : 'טבלת הערכים התזונתיים לא תודפס (יוצגו רכיבים בלבד אם נבחרו)'}
-           </p>
-        </div>
-      </div>
 
       <div className="flex flex-col xl:flex-row gap-8 items-start justify-center">
             <div className="relative w-full xl:w-auto">
@@ -1134,16 +1716,30 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                       className="relative w-full"
                     >
                       {/* Zoom and Navigation controls */}
-                      <div className="fixed top-4 left-4 z-[10002] flex flex-col gap-2 no-print sm:top-8 sm:left-8">
+                      <div className="fixed top-4 left-4 z-[10002] flex flex-col gap-3 no-print sm:top-8 sm:left-8">
                         <button 
                           onClick={(e) => {
                             e.stopPropagation();
                             setIsZoomed(false);
                           }}
                           className="bg-stone-900 text-white p-3 rounded-full shadow-2xl hover:scale-110 active:scale-95 transition-all flex items-center justify-center border-2 border-white/20"
+                          title="סגור"
                         >
-                          <X className="w-6 h-6 sm:w-8 sm:h-8" />
+                          <X className="w-6 h-6" />
                         </button>
+
+                        <button 
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleDownloadPDF();
+                          }}
+                          disabled={isSaving}
+                          className="bg-emerald-600 text-white p-3 rounded-full shadow-2xl hover:scale-110 active:scale-95 transition-all flex items-center justify-center border-2 border-white/20 disabled:opacity-50"
+                          title="הדפס סימון תזונתי (PDF)"
+                        >
+                          {isSaving ? <Loader2 className="w-6 h-6 animate-spin" /> : <Printer className="w-6 h-6" />}
+                        </button>
+                      </div>
                         
                         <div className="bg-stone-900/90 backdrop-blur-md rounded-2xl p-2 border border-white/20 shadow-2xl flex flex-col gap-2">
                           <button 
@@ -1169,121 +1765,153 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                             RESET
                           </button>
                         </div>
-                      </div>
-
+                      
                       <div 
                         className="w-full mx-auto py-6 sm:py-10 transition-transform duration-300 origin-top"
                         style={{ transform: `scale(${zoomLevel})` }}
                       >
                         <div className="overflow-x-auto pb-10 no-scrollbar">
                           <div className="min-w-full inline-block align-middle">
-                            <div className="text-center mb-10">
-                              <h3 className="font-black text-4xl sm:text-6xl lg:text-8xl tracking-tight mb-4">בניית תווית</h3>
-                              <div className="h-4 bg-black w-full mb-6" />
-                              {!isPrintLabelEnabled && <p className="text-amber-500 font-bold mb-4">הדפסת הטבלה כבויה - יוצג בתוצאה בלבד</p>}
-                              <p className="text-stone-400 font-bold text-[10px] sm:text-sm uppercase tracking-[0.2em]">ערכים מחושבים ל-100 ג' ולמנות אישיות</p>
+                            <div className="text-center mb-10 space-y-4">
+                              <h2 className="text-4xl sm:text-6xl font-black text-stone-900">
+                                {recipeName}
+                                {isArabicEnabled && arabicName && (
+                                  <span className="block text-2xl sm:text-3xl text-stone-400 mt-2" dir="rtl">{arabicName}</span>
+                                )}
+                              </h2>
+                              <div className="text-xl sm:text-3xl font-black text-stone-600 tracking-tight">
+                                תכולה נטו: {netWeight || totalWeight} {isLiquid ? 'מ"ל' : 'גרם'}
+                              </div>
+                              {!isPrintLabelEnabled && <p className="text-amber-500 font-bold">הדפסת הטבלה כבויה - יוצג בתוצאה בלבד</p>}
                             </div>
-                            
-                            <table className={`w-full border-collapse text-sm sm:text-base lg:text-xl ${!isPrintLabelEnabled ? 'opacity-30 grayscale' : ''}`} dir="rtl">
-                            <thead>
-                              <tr className="border-b-4 border-black">
-                                <th className="py-4 sm:py-6 text-right font-black px-2 sm:px-4 bg-stone-50/50">סימון תזונתי</th>
-                                {servingSizes.map((size, idx) => (
-                                  <th key={`${size}-${idx}`} className={`py-4 sm:py-6 text-center font-black border-l border-black/10 px-4 sm:px-8 min-w-[100px] sm:min-w-[140px] group relative ${size === 100 ? 'bg-emerald-50/50' : ''}`}>
-                                    <div className="flex flex-col items-center gap-1">
-                                      <span>ל-{size} ג'</span>
-                                      {size !== 100 && (
-                                        <button 
-                                          onClick={() => onRemoveServing(size)}
-                                          className="opacity-0 group-hover:opacity-100 absolute -top-1 -left-1 bg-red-100 text-red-600 rounded-full p-1 hover:bg-red-200 transition-all no-print"
-                                          title="הסר עמודה"
-                                        >
-                                          <X className="w-3 h-3" />
-                                        </button>
-                                      )}
-                                    </div>
-                                  </th>
-                                ))}
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {allDisplayItems.map((req, idx) => {
-                                const unitHe = translateUnit(req.unit);
-                                const val100 = getLabelValue(req as LabelRequirement, 100);
-                                
-                                if (val100 === null) return null;
 
-                                const nutrient = ALL_NUTRIENTS.find(n => n.labelHe === req.item_he);
-                                const labelAr = nutrient?.labelAr;
-
-                                return (
-                                  <tr key={`full-nutr-${req.item_he}-${req.unit}-${idx}`} className={`border-b border-black/10 hover:bg-stone-50 transition-colors ${req.is_child ? 'bg-stone-50/30' : 'font-bold'}`}>
-                                    <td className={`py-4 sm:py-5 px-2 sm:px-4 ${req.is_child ? 'pr-8 sm:pr-12' : ''} ${!req.is_child ? 'text-stone-900' : 'text-stone-600'}`}>
-                                      <div className="nutrient-row flex items-center justify-between gap-4">
-                                        <div className="flex flex-col">
-                                          {(() => {
-                                            if (req.is_child) {
-                                              const idx_in_all = allDisplayItems.findIndex(item => item.item_he === req.item_he);
-                                              const prevItems = allDisplayItems.slice(0, idx_in_all).reverse();
-                                              const parent = prevItems.find(item => !item.is_child);
-                                              const isFirstChild = !prevItems[0]?.is_child;
-                                              
-                                              if (isFirstChild && parent) {
-                                                const parentName = String(parent.item_he);
-                                                const prefix = parentName.includes('פחמימות') ? 'מתוכן:' : 'מתוכם:';
-                                                return <span className="text-[8px] sm:text-[10px] font-black text-stone-400 mb-0.5">{prefix}</span>;
-                                              }
-                                            }
-                                            return null;
-                                          })()}
-                                          <span className="label-he flex-1">
-                                            {String(req.item_he).includes(`(${unitHe})`) ? String(req.item_he) : `${req.item_he}${unitHe ? ` (${unitHe})` : ''}`}
-                                          </span>
-                                        </div>
-                                        {isArabicEnabled && labelAr && (
-                                          <span className="label-ar text-stone-400 font-bold text-sm lg:text-base whitespace-nowrap" dir="rtl">
-                                            {labelAr}
-                                          </span>
-                                        )}
+                            <div className="space-y-8">
+                               {renderIngredientsList()}
+                               {renderAllergensList()}
+                               
+                               <div className="bg-white rounded-3xl overflow-hidden border border-stone-100 shadow-sm">
+                                <table className={`w-full border-collapse text-sm sm:text-base lg:text-xl ${!isPrintLabelEnabled ? 'opacity-30 grayscale' : ''}`} dir="rtl">
+                                <thead>
+                                  <tr className="border-b-4 border-black">
+                                    <th key="head-label" className="py-4 sm:py-6 text-right font-black px-2 sm:px-4 bg-stone-50/50">
+                                      <div className="flex flex-col">
+                                        <span>סימון תזונתי</span>
+                                        {isArabicEnabled && <span className="text-[10px] text-stone-400">بطاقة المعلومات الغذائية</span>}
                                       </div>
-                                    </td>
-                                    {servingSizes.map((size, sIdx) => (
-                                      <td key={`${size}-${sIdx}`} className={`py-4 sm:py-5 px-2 sm:px-4 text-center border-l border-black/5 whitespace-nowrap ${size === 100 ? 'font-black' : ''}`} dir="ltr">
-                                        <div className="flex flex-col items-center">
-                                          <span>{getLabelValue(req as LabelRequirement, size) || '-'}</span>
-                                        </div>
-                                      </td>
-                                    ))}
-                                  </tr>
-                                );
-                              })}
-                            </tbody>
-                          </table>
-                          {renderIngredientsList()}
-                          {renderAllergensList()}
-                          {renderDeclarationsList()}
-                        </div>
-                      </div>
-                        
-                        <div className="mt-8 p-6 bg-stone-50 rounded-3xl border border-stone-200 text-stone-500 font-bold text-xs sm:text-sm text-center italic">
-                          * הערכים המחושבים עשויים להשתנות בהתאם לתהליך הבישול והייבוש הסופי.
-                        </div>
+                                    </th>
+                                    {displayServingSizes.map((item, idx) => {
+                                      const is100 = item.size === 100 && item.isAutomatic;
 
-                        <div className="mt-12 flex justify-center no-print pb-10">
-                           <button 
-                            onClick={() => setIsZoomed(false)}
-                            className="w-full sm:w-auto bg-stone-900 text-white px-10 sm:px-16 py-4 sm:py-5 rounded-2xl font-black text-sm sm:text-xl hover:bg-stone-800 transition-all shadow-2xl active:scale-95 flex items-center justify-center gap-3"
-                          >
-                            סגור והמשך
-                            <Maximize2 className="w-5 h-5 rotate-180" />
-                          </button>
+                                      return (
+                                        <th key={item.id || idx} className={`py-4 sm:py-6 text-center font-black border-l border-black/10 px-4 sm:px-8 min-w-[100px] sm:min-w-[140px] group relative ${is100 ? 'bg-emerald-50/50' : ''}`}>
+                                          <div className="flex flex-col items-center gap-1">
+                                            <span className="whitespace-pre-line">{item.label}</span>
+                                            {!item.isAutomatic && (
+                                              <button 
+                                                onClick={() => onRemoveServing(item.id)}
+                                                className="opacity-0 group-hover:opacity-100 absolute -top-1 -left-1 bg-red-100 text-red-600 rounded-full p-1 hover:bg-red-200 transition-all no-print"
+                                                title="הסר עמודה"
+                                              >
+                                                <X className="w-3 h-3" />
+                                              </button>
+                                            )}
+                                          </div>
+                                        </th>
+                                      );
+                                    })}
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {allDisplayItems.map((req, idx) => {
+                                    const unitHe = translateUnit(req.unit);
+                                    const val100 = getLabelValue(req as LabelRequirement, 100);
+                                    
+                                    if (val100 === null) return null;
+
+                                    const nutrient = ALL_NUTRIENTS.find(n => n.labelHe === req.item_he);
+                                    const labelAr = nutrient?.labelAr;
+
+                                    return (
+                                      <tr key={`full-nutr-${req.item_he}-${req.unit}-${idx}`} className={`border-b border-black/10 hover:bg-stone-50 transition-colors ${req.is_child ? 'bg-stone-50/30' : 'font-bold'}`}>
+                                        <td key="cell-label" className={`py-4 sm:py-5 px-2 sm:px-4 ${req.is_child ? 'pr-8 sm:pr-12' : ''} ${!req.is_child ? 'text-stone-900' : 'text-stone-600'}`}>
+                                          <div className="nutrient-row flex items-center justify-between gap-4">
+                                            <div className="flex flex-col">
+                                              {(() => {
+                                                if (req.is_child) {
+                                                  const idx_in_all = allDisplayItems.findIndex(item => item.item_he === req.item_he);
+                                                  const prevItems = allDisplayItems.slice(0, idx_in_all).reverse();
+                                                  const parent = prevItems.find(item => !item.is_child);
+                                                  const isFirstChild = !prevItems[0]?.is_child;
+                                                  
+                                                  if (isFirstChild && parent) {
+                                                    const parentName = String(parent.item_he);
+                                                    const prefix = parentName.includes('פחמימות') ? 'מתוכן:' : 'מתוכם:';
+                                                    const prefixAr = 'منها:';
+                                                    return (
+                                                      <div className="flex items-center gap-3 mb-1">
+                                                        <span className="text-sm sm:text-base lg:text-xl font-black text-stone-900">{prefix}</span>
+                                                        {isArabicEnabled && <span className="text-sm sm:text-base lg:text-xl font-bold text-stone-500">{prefixAr}</span>}
+                                                      </div>
+                                                    );
+                                                  }
+                                                }
+                                                return null;
+                                              })()}
+                                              <span className="label-he flex-1">
+                                                {String(req.item_he).includes(`(${unitHe})`) ? String(req.item_he) : `${req.item_he}${unitHe ? ` (${unitHe})` : ''}`}
+                                              </span>
+                                            </div>
+                                            {isArabicEnabled && labelAr && (
+                                              <span className="label-ar text-stone-400 font-bold text-sm sm:text-base lg:text-xl whitespace-nowrap" dir="rtl">
+                                                {labelAr} {nutrient?.unitAr ? `(${nutrient.unitAr})` : ''}
+                                              </span>
+                                            )}
+                                          </div>
+                                        </td>
+                                        {displayServingSizes.map((item, sIdx) => {
+                                          return (
+                                            <td key={item.id || sIdx} className={`py-4 sm:py-5 px-2 sm:px-4 text-center border-l border-black/5 whitespace-nowrap ${item.size === 100 && item.isAutomatic ? 'font-black' : ''}`} dir="ltr">
+                                              <div className="flex flex-col items-center">
+                                                <span>{getLabelValue(req as LabelRequirement, item.size) || '-'}</span>
+                                              </div>
+                                            </td>
+                                          );
+                                        })}
+                                      </tr>
+                                    );
+                                  })}
+                                </tbody>
+                              </table>
+                            </div>
+
+                            <div className="space-y-6 pt-4">
+                              {renderManufacturerInfo()}
+                              {renderShelfLifeLabelBlock()}
+                              {renderCategorizedDeclarations()}
+                            </div>
+                          </div>
                         </div>
                       </div>
-                    </motion.div>
+                    </div>
+                      
+                    <div className="mt-8 p-6 bg-stone-50 rounded-3xl border border-stone-200 text-stone-500 font-bold text-xs sm:text-sm text-center italic">
+                      * הערכים המחושבים עשויים להשתנות בהתאם לתהליך הבישול והייבוש הסופי.
+                    </div>
+
+                    <div className="mt-12 flex justify-center no-print pb-10">
+                      <button 
+                        onClick={() => setIsZoomed(false)}
+                        className="w-full sm:w-auto bg-stone-900 text-white px-10 sm:px-16 py-4 sm:py-5 rounded-2xl font-black text-sm sm:text-xl hover:bg-stone-800 transition-all shadow-2xl active:scale-95 flex items-center justify-center gap-3"
+                      >
+                        סגור והמשך
+                        <Maximize2 className="w-5 h-5 rotate-180" />
+                      </button>
+                    </div>
                   </motion.div>
-                </div>,
-                document.body
-              )}
+                </motion.div>
+              </div>,
+              document.body
+            )}
 
               {isGuideZoomed && createPortal(
                 <div className="fixed inset-0 z-[9999] bg-white overflow-y-auto w-screen h-screen" dir="rtl">
@@ -1381,7 +2009,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                             נוסחאות חישוב אנרגטי
                           </h4>
                           <p className="text-lg text-stone-600 mb-6 font-medium">ערך האנרגיה מחושב לפי סכום המכפלות של אבות המזון במקדמי ההמרה הרשמיים:</p>
-                          <div className="bg-stone-900 p-8 sm:p-12 rounded-[2.5rem] shadow-2xl overflow-x-auto" dir="ltr">
+                          <div className="bg-emerald-950 p-8 sm:p-12 rounded-[2.5rem] shadow-2xl overflow-x-auto" dir="ltr">
                             <p className="text-emerald-400 font-mono text-xl sm:text-3xl text-center whitespace-nowrap">
                               (P*4) + (C*4) + (F*9) + (Pol*2.4) + (Fib*2) + (Alc*7)
                             </p>
@@ -1421,22 +2049,150 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
 
               <motion.div 
                 layoutId="nutrition-label-container"
-                onClick={() => !isZoomed && setIsZoomed(true)}
                 className={`
                   mx-auto bg-white border-2 border-black font-sans text-right relative z-[210] overflow-hidden
-                  w-full max-w-sm p-6 rounded-3xl cursor-pointer hover:border-emerald-500 hover:shadow-2xl transition-all group
+                  w-full transition-all group p-6 rounded-3xl
+                  ${isInternalExpanded ? 'max-w-4xl' : 'max-w-sm cursor-pointer hover:border-emerald-500 hover:shadow-2xl'}
                 `}
                 dir="rtl"
                 style={{ fontFamily: 'Arial, sans-serif' }}
+                onClick={() => !isInternalExpanded && setIsInternalExpanded(true)}
               >
-                {/* Compact Preview State */}
-                <div className="space-y-5">
+                {/* Header for Expand/Collapse Control */}
+                <div className="flex items-center justify-between border-b-2 border-black pb-3 mb-5">
+                   <div className="flex items-center gap-2">
+                     <div className="w-8 h-8 bg-emerald-500 rounded-lg flex items-center justify-center text-white">
+                       <LayoutGrid className="w-4 h-4" />
+                     </div>
+                     <span className="text-xs font-black text-stone-400 uppercase tracking-widest">
+                       {isInternalExpanded ? 'תצוגה מורחבת' : 'תצוגה מקוצרת'}
+                     </span>
+                   </div>
+                   <button 
+                     onClick={(e) => {
+                       e.stopPropagation();
+                       setIsInternalExpanded(!isInternalExpanded);
+                     }}
+                     className="p-2 hover:bg-stone-100 rounded-xl transition-all"
+                   >
+                     {isInternalExpanded ? <ChevronDown className="w-5 h-5" /> : <ChevronUp className="w-5 h-5 text-stone-300" />}
+                   </button>
+                </div>
+
+                {isInternalExpanded ? (
+                  /* Expanded Inline View */
+                  <div className="space-y-6">
+                    <div className="text-right space-y-2 border-b border-stone-100 pb-4">
+                      <h2 className="text-xl sm:text-2xl font-black text-stone-900">{recipeName}</h2>
+                      {isArabicEnabled && arabicName && <h3 className="text-sm font-bold text-stone-400" dir="rtl">{arabicName}</h3>}
+                      <p className="text-lg font-bold text-stone-600">
+                        תכולה נטו: {netWeight || totalWeight} {isLiquid ? 'מ"ל' : 'גרם'}
+                      </p>
+                    </div>
+
+                    {renderIngredientsList()}
+                    {renderAllergensList()}
+
+                    <div className="overflow-x-auto no-scrollbar border border-stone-100 rounded-2xl">
+                      <table className={`w-full border-collapse text-sm ${!isPrintLabelEnabled ? 'opacity-30 grayscale' : ''}`} dir="rtl">
+                        <thead>
+                          <tr className="border-b-4 border-black">
+                            <th className="py-3 text-right font-black px-2 bg-stone-50/50">
+                              <div className="flex flex-col">
+                                <span>סימון תזונתי</span>
+                                {isArabicEnabled && <span className="text-[10px] text-stone-400 font-normal">بطاقة المعلومات الغذائية</span>}
+                              </div>
+                            </th>
+                            {displayServingSizes.map((item, idx) => {
+                              const size = typeof item === 'number' ? item : item.size;
+                              const label = typeof item === 'number' ? `ל-${size} ג'` : item.label;
+                              return (
+                                <th key={`inline-head-${size}-${idx}`} className="py-3 text-center font-black border-l border-black/10 px-4">
+                                  {label}
+                                </th>
+                              );
+                            })}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {allDisplayItems.slice(0, isInternalExpanded ? allDisplayItems.length : 6).map((req, idx) => {
+                            const val100 = getLabelValue(req as LabelRequirement, 100);
+                            if (val100 === null) return null;
+                            const unitHe = translateUnit(req.unit);
+                            return (
+                              <tr key={`inline-nutr-${req.item_he}-${idx}`} className={`border-b border-black/10 ${req.is_child ? 'bg-stone-50/30' : 'font-bold'}`}>
+                                <td className={`py-3 px-2 ${req.is_child ? 'pr-6' : ''}`}>
+                                  <div className="flex flex-col">
+                                    {(() => {
+                                      if (req.is_child) {
+                                        const idx_in_all = allDisplayItems.findIndex(item => item.item_he === req.item_he);
+                                        const prevItems = allDisplayItems.slice(0, idx_in_all).reverse();
+                                        const parent = prevItems.find(item => !item.is_child);
+                                        const isFirstChild = !prevItems[0]?.is_child;
+                                        
+                                        if (isFirstChild && parent) {
+                                          const parentName = String(parent.item_he);
+                                          const prefix = parentName.includes('פחמימות') ? 'מתוכן:' : 'מתוכם:';
+                                          const prefixAr = 'منها:';
+                                          return (
+                                            <div className="flex items-center gap-2 mb-1">
+                                              <span className="text-xs sm:text-sm font-black text-stone-900">{prefix}</span>
+                                              {isArabicEnabled && <span className="text-[10px] font-bold text-stone-400">{prefixAr}</span>}
+                                            </div>
+                                          );
+                                        }
+                                      }
+                                      return null;
+                                    })()}
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className={`text-xs sm:text-sm font-bold ${req.is_child ? 'text-stone-600' : 'text-stone-900 font-black'}`}>
+                                        {String(req.item_he).includes(`(${unitHe})`) ? String(req.item_he) : `${req.item_he}${unitHe ? ` (${unitHe})` : ''}`}
+                                      </span>
+                                      {isArabicEnabled && (
+                                        <span className="text-xs text-stone-400 font-bold" dir="rtl">
+                                          {ALL_NUTRIENTS.find(n => n.labelHe === req.item_he)?.labelAr || ALL_NUTRIENTS.find(n => n.label === req.item_he)?.labelAr} {ALL_NUTRIENTS.find(n => n.labelHe === req.item_he)?.unitAr ? `(${ALL_NUTRIENTS.find(n => n.labelHe === req.item_he)?.unitAr})` : ''}
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+                                </td>
+                                {displayServingSizes.map((item, sIdx) => {
+                                  const size = typeof item === 'number' ? item : item.size;
+                                  return (
+                                    <td key={`inline-val-${size}-${sIdx}`} className="py-3 px-2 text-center border-l border-black/5" dir="ltr">
+                                      {getLabelValue(req as LabelRequirement, size) || '-'}
+                                    </td>
+                                  );
+                                })}
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                    
+                    <div className="space-y-4">
+                      {renderManufacturerInfo()}
+                      {renderShelfLifeLabelBlock()}
+                      {renderCategorizedDeclarations()}
+                    </div>
+                    
+                    <button 
+                      onClick={() => setIsZoomed(true)}
+                      className="w-full py-4 bg-emerald-600 text-white rounded-2xl font-black text-sm flex items-center justify-center gap-3 hover:bg-emerald-700 transition-all shadow-lg shadow-emerald-100"
+                    >
+                      פתיחה במסך מלא לעריכה והדפסה
+                      <Maximize2 className="w-5 h-5" />
+                    </button>
+                  </div>
+                ) : (
+                  /* Compact Preview State */
+                  <div className="space-y-5">
                     <div className="flex items-center justify-between border-b-2 border-black pb-3">
                       <div className="flex items-center gap-2">
                         <div className="w-8 h-8 bg-emerald-500 rounded-lg flex items-center justify-center text-white">
                           <Maximize2 className="w-4 h-4" />
                         </div>
-                        <h3 className="font-black text-xl tracking-tight">בניית תווית</h3>
                       </div>
                       <ChevronUp className="w-5 h-5 text-stone-300 group-hover:text-emerald-500 group-hover:-translate-y-1 transition-all" />
                     </div>
@@ -1475,7 +2231,8 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                       </button>
                     </div>
                   </div>
-                </motion.div>
+                )}
+              </motion.div>
               </div>
 
               {/* Label Explanation Panel - Desktop: Sticky, Mobile: Below */}
@@ -1570,6 +2327,8 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
         </div>
       );
     };
+
+export default NutritionLabel;
 
 interface CheckCircle2Props {
   className?: string;

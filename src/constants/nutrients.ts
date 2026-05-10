@@ -1,8 +1,8 @@
 export const MANDATORY_NUTRIENTS = [
   { id: 'water_g', label: 'מים', unit: 'גרם', labelHe: 'מים', labelEn: 'Water', labelAr: 'ماء', unitHe: 'גרם', unitEn: 'g', unitAr: 'غرام' },
-  { id: 'energy_kcal', label: 'אנרגיה (קלוריות)', unit: 'קק"ל', labelHe: 'אנרגיה (קלוריות)', labelEn: 'Energy', labelAr: 'طاقة (سعرات حرارية)', unitHe: 'קק"ל', unitEn: 'kcal', unitAr: 'كيلو سعرة' },
+  { id: 'energy_kcal', label: 'אנרגיה', unit: 'קלוריות', labelHe: 'אנרגיה', labelEn: 'Energy', labelAr: 'طاقة', unitHe: 'קלוריות', unitEn: 'kcal', unitAr: 'سعرة حرارية' },
   { id: 'protein_g', label: 'חלבונים', unit: 'גרם', labelHe: 'חלבונים', labelEn: 'Protein', labelAr: 'بروتينات', unitHe: 'גרם', unitEn: 'g', unitAr: 'غرام' },
-  { id: 'carbs_g', label: 'פחמימות', unit: 'גרם', labelHe: 'פחמימות', labelEn: 'Carbohydrate', labelAr: 'كربوهيدرات', unitHe: 'גרם', unitEn: 'g', unitAr: 'غرام' },
+  { id: 'carbs_g', label: 'סך הפחמימות', unit: 'גרם', labelHe: 'סך הפחמימות', labelEn: 'Total Carbohydrate', labelAr: 'إجمالي الكربوهيدرات', unitHe: 'גרם', unitEn: 'g', unitAr: 'غرام' },
   { id: 'sugars_g', label: 'סוכרים', unit: 'גרם', labelHe: 'סוכרים', labelEn: 'Sugars', labelAr: 'سكريات', unitHe: 'גרם', unitEn: 'g', unitAr: 'غرام' },
   { id: 'fat_g', label: 'סך השומנים', unit: 'גרם', labelHe: 'סך השומנים', labelEn: 'Total Fat', labelAr: 'إجمالي الدهون', unitHe: 'גרם', unitEn: 'g', unitAr: 'غرام' },
   { id: 'saturated_fat_g', label: 'חומצות שומן רוויות', unit: 'גרם', labelHe: 'חומצות שומן רוויות', labelEn: 'Saturated Fat', labelAr: 'أحماض دهنية مشبعة', unitHe: 'גרם', unitEn: 'g', unitAr: 'غرام' },
@@ -31,7 +31,9 @@ export const OPTIONAL_NUTRIENTS = [
   { id: 'potassium_mg', label: 'אשלגן', unit: 'מיליגרם', labelHe: 'אשלגן', labelEn: 'Potassium', labelAr: 'بوتاسيوم', unitHe: 'מיליגרם', unitEn: 'mg', unitAr: 'ملغم' },
   { id: 'zinc_mg', label: 'אבץ', unit: 'מיליגרם', labelHe: 'אבץ', labelEn: 'Zinc', labelAr: 'زنك', unitHe: 'מיליגרם', unitEn: 'mg', unitAr: 'ملغم' },
   { id: 'phosphorus_mg', label: 'זרחן', unit: 'מיליגרם', labelHe: 'זרחן', labelEn: 'Phosphorus', labelAr: 'فسفور', unitHe: 'מיליגרם', unitEn: 'mg', unitAr: 'ملغم' },
-  { id: 'sugar_alcohols_g', label: 'רב-כהליים (פוליאולים)', unit: 'גרם', labelHe: 'רב-כהליים (פוליאולים)', labelEn: 'Sugar Alcohols (Polyols)', labelAr: 'بوليولات', unitHe: 'גרם', unitEn: 'g', unitAr: 'غرام' },
+  { id: 'sugar_alcohols_g', label: 'רב-כהליים', unit: 'גרם', labelHe: 'רב-כהליים', labelEn: 'Sugar Alcohols (Polyols)', labelAr: 'بوليولات', unitHe: 'גרם', unitEn: 'g', unitAr: 'غرام' },
+  { id: 'starches_g', label: 'עמילנים', unit: 'גרם', labelHe: 'עמילנים', labelEn: 'Starches', labelAr: 'نشويات', unitHe: 'גרם', unitEn: 'g', unitAr: 'غرام' },
+  { id: 'sugar_teaspoons', label: 'כפיות סוכר', unit: 'כפיות', labelHe: 'כפיות סוכר', labelEn: 'Teaspoons of Sugar', labelAr: 'ملاعق صغيرة סוכר', unitHe: 'כפיות', unitEn: 'teaspoons', unitAr: 'ملעقة' },
 ];
 
 export const ALL_NUTRIENTS = [...MANDATORY_NUTRIENTS, ...OPTIONAL_NUTRIENTS];

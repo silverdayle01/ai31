@@ -1,0 +1,127 @@
+import express from "express";
+import { createServer as createViteServer } from "vite";
+import path from "path";
+import { fileURLToPath } from "url";
+import Database from "better-sqlite3";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const app = express();
+const PORT = 3000;
+
+// Initialize Database
+const db = new Database("database.sqlite");
+
+// Create the requested table
+db.exec(`
+    CREATE TABLE IF NOT EXISTS label_font_standards (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        min_weight_grams REAL,
+        max_weight_grams REAL, -- NULL מייצג "ומעלה"
+        food_name_size_mm REAL,
+        manufacturer_info_size_mm REAL,
+        date_size_mm REAL,
+        ingredients_allergens_size_mm REAL,
+        min_surface_area_cm2 REAL DEFAULT 0,
+        exemption_threshold_cm2 REAL DEFAULT 10
+    );
+`);
+
+// Apply migrations if columns don't exist
+try {
+    db.exec("ALTER TABLE label_font_standards ADD COLUMN min_surface_area_cm2 REAL DEFAULT 0");
+} catch (e) {}
+try {
+    db.exec("ALTER TABLE label_font_standards ADD COLUMN exemption_threshold_cm2 REAL DEFAULT 10");
+} catch (e) {}
+
+// Seed or Update the table (Israeli Standards SI 1145)
+db.exec("DELETE FROM label_font_standards"); // Clear old data for clean start as requested
+
+const insert = db.prepare(`
+    INSERT INTO label_font_standards (id, min_weight_grams, max_weight_grams, food_name_size_mm, manufacturer_info_size_mm, date_size_mm, ingredients_allergens_size_mm, min_surface_area_cm2, exemption_threshold_cm2)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+`);
+
+const standards = [
+    [1, 0, 10, 1.5, 1.5, 1.0, 1.0, 10, 10],      // אריזות זעירות (עד 10 סמ"ר פנים כולל)
+    [2, 10.01, 25, 1.5, 1.5, 1.0, 0.9, 80, 10],   // אריזות קטנות (עד 80 סמ"ר חזית) - הקלה ל-0.9 מ"מ
+    [3, 25.01, 50, 1.5, 1.5, 1.5, 1.5, 0, 10],    // חטיפים ומוצרים בינוניים
+    [4, 50.01, 250, 2.0, 1.5, 1.5, 1.5, 0, 10],   // מוצרים סטנדרטיים
+    [5, 250.01, 900, 3.0, 2.0, 2.0, 1.5, 0, 10],  // אריזות גדולות
+    [6, 900.01, null, 4.0, 2.0, 2.0, 1.5, 0, 10]  // אריזות גדולות מאוד
+];
+
+const transaction = db.transaction((data) => {
+    for (const row of data) insert.run(...row);
+});
+transaction(standards);
+
+// API Routes
+app.use(express.json());
+
+app.get("/api/font-standards", (req, res) => {
+    try {
+        const standards = db.prepare("SELECT * FROM label_font_standards").all();
+        res.json(standards);
+    } catch (error) {
+        res.status(500).json({ error: (error as Error).message });
+    }
+});
+
+app.post("/api/font-standards/:id", (req, res) => {
+    try {
+        const { id } = req.params;
+        const { 
+            food_name_size_mm, 
+            manufacturer_info_size_mm, 
+            date_size_mm, 
+            ingredients_allergens_size_mm,
+            min_surface_area_cm2,
+            exemption_threshold_cm2
+        } = req.body;
+        
+        db.prepare(`
+            UPDATE label_font_standards 
+            SET food_name_size_mm = ?, 
+                manufacturer_info_size_mm = ?, 
+                date_size_mm = ?, 
+                ingredients_allergens_size_mm = ?,
+                min_surface_area_cm2 = ?,
+                exemption_threshold_cm2 = ?
+            WHERE id = ?
+        `).run(
+            food_name_size_mm, 
+            manufacturer_info_size_mm, 
+            date_size_mm, 
+            ingredients_allergens_size_mm, 
+            min_surface_area_cm2,
+            exemption_threshold_cm2,
+            id
+        );
+        
+        res.json({ success: true });
+    } catch (error) {
+        res.status(500).json({ error: (error as Error).message });
+    }
+});
+
+// Vite middleware for development
+if (process.env.NODE_ENV !== "production") {
+  const vite = await createViteServer({
+    server: { middlewareMode: true },
+    appType: "spa",
+  });
+  app.use(vite.middlewares);
+} else {
+  const distPath = path.join(process.cwd(), "dist");
+  app.use(express.static(distPath));
+  app.get("*", (req, res) => {
+    res.sendFile(path.join(distPath, "index.html"));
+  });
+}
+
+app.listen(PORT, "0.0.0.0", () => {
+  console.log(`Server running on http://localhost:${PORT}`);
+});

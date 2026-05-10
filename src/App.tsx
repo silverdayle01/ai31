@@ -66,6 +66,7 @@ import {
   Calculator,
   Info,
   Scale,
+  Ruler,
   Settings,
   Settings2 as Wrench,
   LayoutDashboard,
@@ -105,6 +106,7 @@ import { FoodAdditivesManager } from './components/FoodAdditivesManager';
 import { FoodCategoriesManager } from './components/FoodCategoriesManager';
 import { AllergenManager } from './components/AllergenManager';
 import { DeclarationManager } from './components/DeclarationManager';
+import { FontMaintenance } from './components/FontMaintenance';
 
 // --- Error Handling ---
 enum OperationType {
@@ -308,7 +310,7 @@ function App() {
   const [isLoading, setIsLoading] = useState(true);
   const [foodToDelete, setFoodToDelete] = useState<Food | null>(null);
   const [activeTab, setActiveTab] = useState<AppTab>('dashboard');
-  const [maintenanceTab, setMaintenanceTab] = useState<'cooking_factors' | 'food_additives' | 'allergens' | 'food_categories' | 'declarations'>('cooking_factors');
+  const [maintenanceTab, setMaintenanceTab] = useState<'cooking_factors' | 'food_additives' | 'allergens' | 'food_categories' | 'declarations' | 'font_standards'>('cooking_factors');
   const [recipes, setRecipes] = useState<Recipe[]>([]);
   const [cookingFactors, setCookingFactors] = useState<CookingFactor[]>([]);
   const [foodAdditives, setFoodAdditives] = useState<FoodAdditive[]>([]);
@@ -3962,6 +3964,7 @@ function App() {
                 { id: 'allergens', label: 'אלרגנים', icon: AlertTriangle },
                 { id: 'food_categories', label: 'קטגוריות מזון', icon: Filter },
                 { id: 'declarations', label: 'הצהרות וסימונים', icon: FileText },
+                { id: 'font_standards', label: 'תקני גודל גופן', icon: Ruler },
               ].map(sub => (
                 <button
                   key={sub.id}
@@ -3999,6 +4002,7 @@ function App() {
               )}
               {maintenanceTab === 'food_categories' && <FoodCategoriesManager isOpen={true} onClose={() => {}} readOnly={!hasPermission('maintenance', 'write')} />}
               {maintenanceTab === 'declarations' && <DeclarationManager readOnly={!hasPermission('maintenance', 'write')} />}
+              {maintenanceTab === 'font_standards' && <FontMaintenance />}
             </div>
           </div>
         )}

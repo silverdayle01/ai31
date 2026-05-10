@@ -8,6 +8,13 @@ export interface FoodNutrient {
   basis: string;
 }
 
+export interface CustomServing {
+  id: string;
+  description: string;
+  weight: number;
+  numServings?: number;
+}
+
 export interface FoodServing {
   amount: number;
   unit: string;
@@ -70,6 +77,7 @@ export interface RecipeIngredient {
 export interface Recipe {
   id?: string;
   name: string;
+  nameArabic?: string;
   totalWeight: number;
   netWeight?: number;
   ingredients: RecipeIngredient[];
@@ -82,7 +90,7 @@ export interface Recipe {
   labelConfig?: {
     selectedNutrients: string[];
     servingSize: number;
-    servingSizes?: number[];
+    servingSizes?: CustomServing[];
     showLabel: boolean;
     arabicEnabled?: boolean;
     calorieCalculationMethod?: 'standard' | 'formulated';
@@ -105,9 +113,12 @@ export interface Recipe {
   productionDate?: string;
   bestBeforeDays?: number;
   kosherCertification?: string;
+  kosherCertifications?: string[];
+  sku?: string;
   packagingWeightGrams?: number;
   useByDays?: number;
   shelfLifeAfterOpeningDays?: number;
+  entities?: EntityDetail[];
 }
 
 export interface CookingFactor {
@@ -194,7 +205,7 @@ export interface LabelVersion {
   id?: string;
   recipeId: string;
   title: string;
-  servingSizes?: number[];
+  servingSizes?: CustomServing[];
   selectedNutrients?: string[];
   type?: 'nutrition' | 'allergen';
   content?: any;
@@ -208,4 +219,12 @@ export interface Declaration {
   text: string;
   category?: string;
   explanation?: string;
+}
+
+export interface EntityDetail {
+  id: string;
+  type: 'manufacturer' | 'marketer' | 'packer' | 'importer' | 'origin';
+  name: string;
+  address?: string;
+  details?: string;
 }
