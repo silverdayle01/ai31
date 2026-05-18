@@ -2941,25 +2941,6 @@ function App() {
                <Plus className="w-5 h-5" />
                <span className="text-sm">מתכון חדש</span>
             </button>
-
-            <div className="px-1 pt-2">
-              <div className="relative">
-                <Search className="absolute right-4 top-1/2 -translate-y-1/2 w-4 h-4 text-stone-300" />
-                <input 
-                  type="text" 
-                  placeholder="חפש רכיב באנגלית או בעברית"
-                  value={searchTerm}
-                  onChange={(e) => {
-                    setSearchTerm(e.target.value);
-                    if (activeTab !== 'foods') setActiveTab('foods');
-                  }}
-                  onFocus={() => {
-                    if (activeTab !== 'foods') setActiveTab('foods');
-                  }}
-                  className="w-full pr-10 pl-4 py-3 bg-stone-50 border border-stone-200 rounded-2xl text-xs font-bold focus:bg-white focus:ring-4 focus:ring-blue-100 focus:border-blue-500 transition-all outline-none"
-                />
-              </div>
-            </div>
           </div>
         </nav>
 

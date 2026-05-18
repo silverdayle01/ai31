@@ -114,6 +114,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
   onDeclarationsChange,
   onArabicEnabledChange,
   shelfLifeAiRecommendation = null,
+  isShelfLifeFromAi = false,
   isPrintExpirationEnabled = true,
   setIsPrintExpirationEnabled,
   calorieCalculationMethod = 'standard',
@@ -1457,7 +1458,6 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
       <div id="label-building-data" className="bg-white rounded-[2rem] border border-stone-200 shadow-xl shadow-stone-100/50 p-6 sm:p-10 mt-8">
         <div className="flex items-center gap-3 pb-6 border-b-2 border-stone-100 mb-8">
           <FileText className="w-7 h-7 text-emerald-600" />
-          <h4 className="text-2xl font-black text-stone-800 tracking-tight">נתונים לבניית תווית</h4>
         </div>
 
         {/* Calorie Calculation Method Selector */}
@@ -1668,14 +1668,14 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                           </div>
                         </div>
 
-                        {hasUseBy ? (
+                        {hasUseBy && !isShelfLifeFromAi ? (
                           <div className="space-y-1">
                             <label className="text-[9px] font-black text-stone-400 uppercase tracking-widest block px-1">לשימוש עד</label>
                             <div className="text-xs font-bold text-amber-600">
                               {addDays(prodDate, useByDays)}
                             </div>
                           </div>
-                        ) : hasBestBefore ? (
+                        ) : hasBestBefore && !isShelfLifeFromAi ? (
                           <div className="space-y-1">
                             <label className="text-[9px] font-black text-stone-400 uppercase tracking-widest block px-1">עדיף להשתמש לפני</label>
                             <div className="text-xs font-bold text-emerald-600">

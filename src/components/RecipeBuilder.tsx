@@ -58,6 +58,7 @@ import { db, auth } from '../firebase';
 import { collection, addDoc, updateDoc, doc, serverTimestamp, setDoc, query, where, getDocs, orderBy } from 'firebase/firestore';
 import { Food, Recipe, RecipeIngredient, CookingFactor, FoodAdditive, FoodCategory, AdditiveLimit, SubIngredient, FoodNutrient, AllergenMaster, AllergenKeyword, LabelVersion, Declaration, EntityDetail, CustomServing } from '../types';
 import { ALL_NUTRIENTS, MANDATORY_NUTRIENTS } from '../constants/nutrients';
+import { CATEGORIES, getCategoryHebrew as getStandardCategoryHebrew, normalizeCategory } from '../constants/categories';
 import { NUTRITION_LABELING_REQUIREMENTS, LabelRequirement } from '../constants/labelingRequirements';
 import { NutritionLabel } from './NutritionLabel';
 import { AllergenLabel } from './AllergenLabel';
@@ -224,20 +225,7 @@ const CalculationTooltip: React.FC<CalculationTooltipProps> = ({ formula, explan
 
 const getCategoryHebrew = (category: string | undefined): string => {
   if (!category) return 'כללי';
-  const mapping: Record<string, string> = {
-    'dairy': 'מוצרי חלב',
-    'meat': 'בשר ומוצריו',
-    'bakery': 'מאפים ולחם',
-    'fruits': 'פירות',
-    'vegetables': 'ירקות',
-    'beverages': 'משקאות',
-    'snacks': 'חטיפים',
-    'oils': 'שמנים ושומנים',
-    'legumes': 'קטניות',
-    'grains': 'דגנים',
-    'spices': 'תבלינים'
-  };
-  return mapping[category.toLowerCase()] || category;
+  return getStandardCategoryHebrew(category);
 };
 
 const LABEL_TO_CODE: Record<string, string> = {
@@ -428,17 +416,8 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
       // EXPLICITLY CLEAR all manual values and related declarations first
       clearAllShelfLifeData();
 
-      // SENSITIVITY LOGIC
-      const aiSaysHighSensitive = shelfLifeAiRecommendation.sensitivity.level === 'high' || 
-                                shelfLifeAiRecommendation.recommended_declarations.some(d => d.includes('קירור'));
-      
-      const isActuallyUseBy = aiSaysHighSensitive && shelfLifeAiRecommendation.best_before_days <= 30;
-      
-      if (isActuallyUseBy) {
-        setUseByDays(shelfLifeAiRecommendation.best_before_days);
-      } else {
-        setBestBeforeDays(shelfLifeAiRecommendation.best_before_days);
-      }
+      // Note: We no longer set shelf life days (best_before/use_by) from AI 
+      // as per user request to remove AI-generated expiry dates.
       
       setShelfLifeAfterOpeningDays(shelfLifeAiRecommendation.shelf_life_after_opening_days);
       setIsShelfLifeFromAi(true);
@@ -997,7 +976,8 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
     const term = searchTerm.toLowerCase();
     
     const foodResults = foods.filter(f => {
-      const matchesCategory = searchCategory === 'הכל' || f.category === searchCategory;
+      const normalizedFCategory = normalizeCategory(f.category);
+      const matchesCategory = searchCategory === 'הכל' || normalizedFCategory === searchCategory;
       const matchesSource = searchSource === 'all' || f.source === searchSource;
       if (!matchesCategory || !matchesSource) return false;
 
@@ -2511,7 +2491,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                           <Scale className="w-4 h-4 text-emerald-600" />
                         </div>
                         <h4 className="text-[10px] font-black text-stone-400 uppercase tracking-[0.2em]">מערכת משקלים ותפוקה</h4>
-                        <p className="text-[10px] text-emerald-600 font-bold mt-1 tracking-tight italic">* ערכי המשקל יתעדכנו אוטומטית לאחר בחירת רכיבים</p>
+                        <p className="text-[10px] text-emerald-600 font-bold mt-1 tracking-tight italic">* הערכי משקל יעודכנו רק אחרי בחירת רכיבים</p>
                       </div>
                       <div className="flex items-center gap-3 bg-stone-50 px-4 py-2 rounded-xl border border-stone-100">
                         <span className="text-[10px] font-black text-stone-500 uppercase tracking-widest">מתכון נוזלי?</span>
@@ -2619,28 +2599,117 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
 
                         <div className="relative group mb-8">
                           <div className="absolute -inset-1 bg-gradient-to-r from-emerald-500/10 to-teal-500/10 blur-2xl group-focus-within:opacity-100 opacity-0 transition-opacity rounded-[3rem]" />
-                          <div className="relative flex items-center bg-white border-2 border-stone-50 rounded-[2.5rem] shadow-[0_8px_30px_rgb(0,0,0,0.04)] hover:shadow-[0_20px_50px_rgba(0,0,0,0.08)] hover:border-emerald-100 focus-within:border-emerald-500 focus-within:shadow-emerald-500/10 transition-all duration-500">
-                            <div className="flex flex-1 items-center gap-6 pr-8">
-                              <Search className={`w-7 h-7 transition-all duration-500 ${searchTerm ? 'text-emerald-500 scale-110' : 'text-stone-200'}`} />
-                              <input 
-                                type="text" 
-                                value={searchTerm}
-                                onChange={(e) => setSearchTerm(e.target.value)}
-                                className="flex-1 py-8 bg-transparent outline-none text-2xl font-bold text-stone-900 placeholder:text-stone-200 transition-all caret-emerald-500"
-                                placeholder="חפש רכין לפי שם, ברקוד או מספר E..."
-                              />
-                            </div>
-                            <div className="flex items-center gap-3 pl-4 pr-3">
-                              {searchTerm && (
-                                <button onClick={() => setSearchTerm('')} className="p-3.5 text-stone-300 hover:text-stone-500 hover:bg-stone-50 rounded-2xl transition-all">
-                                  <X className="w-6 h-6" />
+                          <div className="relative flex flex-col bg-white border-2 border-stone-50 rounded-[2.5rem] shadow-[0_8px_30px_rgb(0,0,0,0.04)] hover:shadow-[0_20px_50px_rgba(0,0,0,0.08)] hover:border-emerald-100 focus-within:border-emerald-500 focus-within:shadow-emerald-500/10 transition-all duration-500">
+                            <div className="flex items-center w-full">
+                              <div className="flex flex-1 items-center gap-6 pr-8">
+                                <Search className={`w-7 h-7 transition-all duration-500 ${searchTerm ? 'text-emerald-500 scale-110' : 'text-stone-200'}`} />
+                                <input 
+                                  type="text" 
+                                  value={searchTerm}
+                                  onChange={(e) => setSearchTerm(e.target.value)}
+                                  className="flex-1 py-8 bg-transparent outline-none text-2xl font-bold text-stone-900 placeholder:text-stone-200 transition-all caret-emerald-500"
+                                  placeholder="חפש רכין לפי שם, ברקוד או מספר E..."
+                                />
+                              </div>
+                              <div className="flex items-center gap-3 pl-4 pr-3">
+                                <div className="hidden md:flex items-center bg-stone-50 rounded-2xl p-1 border border-stone-100 ml-4">
+                                  <select
+                                    value={searchCategory}
+                                    onChange={(e) => setSearchCategory(e.target.value)}
+                                    className="px-4 py-2 bg-transparent text-xs font-black text-stone-600 outline-none cursor-pointer border-l border-stone-100"
+                                  >
+                                    <option value="הכל">כל הקטגוריות</option>
+                                    {CATEGORIES.map(cat => (
+                                      <option key={cat.id} value={cat.id}>{cat.he}</option>
+                                    ))}
+                                  </select>
+                                  <select
+                                    value={searchSource}
+                                    onChange={(e) => setSearchSource(e.target.value)}
+                                    className="px-4 py-2 bg-transparent text-xs font-black text-stone-600 outline-none cursor-pointer"
+                                  >
+                                    <option value="all">כל המאגרים</option>
+                                    <option value="USDA">USDA (ארה"ב)</option>
+                                    <option value="ISR">ISR (ישראלי)</option>
+                                    <option value="user">רכיבי משתמש</option>
+                                  </select>
+                                </div>
+
+                                {searchTerm && (
+                                  <button onClick={() => setSearchTerm('')} className="p-3.5 text-stone-300 hover:text-stone-500 hover:bg-stone-50 rounded-2xl transition-all">
+                                    <X className="w-6 h-6" />
+                                  </button>
+                                )}
+                                <button onClick={() => onAddNewIngredient(searchTerm)} className="hidden lg:flex items-center gap-3 px-8 py-5 bg-stone-900 text-white rounded-[1.75rem] text-sm font-black hover:bg-emerald-600 transition-all shadow-xl shadow-stone-200 active:scale-95 shrink-0 group/manual">
+                                  <PlusSquare className="w-5 h-5 group-hover/manual:rotate-90 transition-transform" />
+                                  הוספת רכיב חדש למאגר
                                 </button>
-                              )}
-                              <button onClick={() => onAddNewIngredient(searchTerm)} className="hidden lg:flex items-center gap-3 px-8 py-5 bg-stone-900 text-white rounded-[1.75rem] text-sm font-black hover:bg-emerald-600 transition-all shadow-xl shadow-stone-200 active:scale-95 shrink-0 group/manual">
-                                <PlusSquare className="w-5 h-5 group-hover/manual:rotate-90 transition-transform" />
-                                הוספה ידנית
-                              </button>
+                              </div>
                             </div>
+
+                            {/* Search Results Dropdown */}
+                            <AnimatePresence>
+                              {searchTerm.trim().length >= 2 && filteredItems.length > 0 && (
+                                <motion.div
+                                  initial={{ opacity: 0, y: -10 }}
+                                  animate={{ opacity: 1, y: 0 }}
+                                  exit={{ opacity: 0, y: -10 }}
+                                  className="absolute top-full left-0 right-0 z-[160] mt-4 bg-white rounded-3xl shadow-2xl border border-stone-100 overflow-hidden"
+                                >
+                                  <div className="max-h-[400px] overflow-y-auto overflow-x-hidden scrollbar-hide">
+                                    <div className="p-3 border-b border-stone-50 bg-stone-50/50 flex items-center justify-between">
+                                      <span className="text-[10px] font-black text-stone-400 uppercase tracking-widest px-3">תוצאות חיפוש ({filteredItems.length})</span>
+                                      <div className="flex gap-2">
+                                        <div className="flex items-center gap-1">
+                                          <div className="w-2 h-2 rounded-full bg-emerald-500" />
+                                          <span className="text-[9px] font-bold text-stone-400">רכיב</span>
+                                        </div>
+                                        <div className="flex items-center gap-1">
+                                          <div className="w-2 h-2 rounded-full bg-amber-500" />
+                                          <span className="text-[9px] font-bold text-stone-400">תוסף</span>
+                                        </div>
+                                      </div>
+                                    </div>
+                                    <div className="grid grid-cols-1 divide-y divide-stone-50">
+                                      {filteredItems.map((item, idx) => (
+                                        <button
+                                          key={idx}
+                                          onClick={() => {
+                                            if (item.type === 'food') {
+                                              onAddFood(item.data);
+                                            } else {
+                                              onAddAdditive(item.data);
+                                            }
+                                            setSearchTerm('');
+                                          }}
+                                          className="w-full flex items-center justify-between p-5 hover:bg-emerald-50 transition-all text-right group"
+                                        >
+                                          <div className="flex items-center gap-5">
+                                            <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-transform group-hover:scale-110 ${item.type === 'food' ? 'bg-emerald-50 text-emerald-600' : 'bg-amber-50 text-amber-600'}`}>
+                                              {item.type === 'food' ? <Database className="w-5 h-5" /> : <Zap className="w-5 h-5" />}
+                                            </div>
+                                            <div className="flex flex-col">
+                                              <span className="text-lg font-black text-stone-900 group-hover:text-emerald-700 transition-colors">
+                                                {item.matchedName}
+                                              </span>
+                                              <div className="flex items-center gap-3">
+                                                 <span className="text-[10px] font-bold text-stone-400 uppercase tracking-wide">
+                                                  {item.type === 'food' ? (item.data.category ? getCategoryHebrew(item.data.category) : 'כללי') : 'תוסף תזונה E-Number'}
+                                                </span>
+                                                {item.type === 'food' && item.data.source === 'USDA' && (
+                                                  <span className="text-[9px] font-black bg-blue-50 text-blue-600 px-2 py-0.5 rounded-md uppercase">USDA</span>
+                                                )}
+                                              </div>
+                                            </div>
+                                          </div>
+                                          <Plus className="w-6 h-6 text-stone-200 group-hover:text-emerald-500 transition-colors" />
+                                        </button>
+                                      ))}
+                                    </div>
+                                  </div>
+                                </motion.div>
+                              )}
+                            </AnimatePresence>
                           </div>
                         </div>
                       </div>
@@ -4463,6 +4532,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                   isPrintExpirationEnabled={isPrintExpirationEnabled}
                   setIsPrintExpirationEnabled={setIsPrintExpirationEnabled}
                   shelfLifeAiRecommendation={shelfLifeAiRecommendation}
+                  isShelfLifeFromAi={isShelfLifeFromAi}
                   calorieCalculationMethod={calorieCalculationMethod}
                   setCalorieCalculationMethod={setCalorieCalculationMethod}
                   energyValues={energyValues}
