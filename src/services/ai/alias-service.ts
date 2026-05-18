@@ -61,7 +61,7 @@ Required Output (JSON format):
 `;
 
         const response = await this.ai.models.generateContent({
-          model: "gemini-3-flash-preview",
+          model: "gemini-flash-latest",
           contents: prompt,
           config: {
             responseMimeType: "application/json",

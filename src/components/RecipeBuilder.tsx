@@ -44,6 +44,7 @@ import {
   LeafyGreen,
   Apple,
   Check,
+  Wand2,
   Printer,
   FileText,
   ShieldAlert,
@@ -516,6 +517,75 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
   const [showNonSensitiveTooltip, setShowNonSensitiveTooltip] = useState(false);
   const [showSensitiveTooltip, setShowSensitiveTooltip] = useState(false);
   const [developmentStatus, setDevelopmentStatus] = useState<'draft' | 'active' | 'archived'>(initialRecipe?.status as any || 'draft');
+
+  const [isCheckingCompliance, setIsCheckingCompliance] = useState(false);
+  const [isComplianceApplied, setIsComplianceApplied] = useState(false);
+  const [complianceResult, setComplianceResult] = useState<{
+    isValid: boolean;
+    issues: string[];
+    recommendations: string[];
+    correctedName?: string;
+    explanation?: string;
+  } | null>(null);
+  const [complianceError, setComplianceError] = useState<string | null>(null);
+
+  const checkNameCompliance = async () => {
+    if (!name.trim()) {
+      setComplianceError('אנא הזן שם למתכון לפני הבדיקה.');
+      return;
+    }
+    if (selectedIngredients.length === 0) {
+      setComplianceError('רשימת הרכיבים ריקה. לא ניתן לבצע בדיקת תאימות.');
+      return;
+    }
+
+    setIsCheckingCompliance(true);
+    setComplianceError(null);
+    setComplianceResult(null);
+    setIsComplianceApplied(false);
+
+    try {
+      const finalProductWeight = netWeight && netWeight > 0 ? netWeight : totalWeight;
+      const weightType = netWeight && netWeight > 0 ? 'משקל סופי אחרי בישול/עיבוד' : 'סה"כ משקל חומרי גלם';
+      
+      // Calculate percentages for QUID
+      const ingredientsWithStats = selectedIngredients.map(ing => {
+        const percentage = ((ing.weight / finalProductWeight) * 100).toFixed(1);
+        return `${ing.nameHe} (${percentage}%)`;
+      }).join(', ');
+      
+      const prompt = `
+        נתח את שם המזון (השם המסחרי) "${name}" בהשוואה לרשימת הרכיבים עם אחוזי המשקל שלהם: ${ingredientsWithStats}.
+        האחוזים חושבו ביחס ל${weightType}: ${finalProductWeight} גרם.
+        
+        בצע את הבדיקה על פי הכללים הבאים (תקן ישראלי 1145):
+        1. 'עם' לעומת 'בטעם': 
+           - אם שם המזון מציין "עם [רכיב]" (למשל: יוגורט עם תות), עליך לוודא שהרכיב אכן מופיע ברשימת הרכיבים. 
+           - אם השם מציין "בטעם [רכיב]" (למשל: יוגורט בטעם תות), זה מציין שנעשה שימוש רק בחומרי טעם ללא הרכיב עצמו. וודא שאין הטעיה בשם (למשל אם כתוב "בטעם" אבל הדימוי הויזואלי מרמז על פרי אמיתי).
+        2. דרישת QUID (סימון כמותי של רכיבים): 
+           - אם שם המזון מדגיש רכיבי מזון מיוחדים בשמו (למשל: "עוגת שוקולד עם אגוזים"), חובה לציין את אחוז הרכיב בסוגריים בשם המוצר, צמוד לשם הרכיב.
+           - עליך להשתמש באחוזים המדויקים שסופקו לך ברשימת הרכיבים עבור הרכיבים המודגשים.
+        
+        החזר את התשובה בפורמט JSON בלבד בעברית:
+        {
+          "isValid": boolean,
+          "issues": ["רשימת בעיות שנמצאו"],
+          "recommendations": ["המלצות לשיפור השם הקיים"],
+          "correctedName": "שם מוצע מתוקן כולל אחוזי QUID בסוגריים עבור כל רכיב מודגש (למשל: 'עוגת שוקולד (15.0%) עם אגוזים (5.0%)')",
+          "explanation": "הסבר מפורט על מה תוקן ולמה. ציין במפורש שהאחוזים חושבו לפי הנוסחה: (משקל רכיב גולמי / ${weightType}) * 100"
+        }
+      `;
+
+      const result = await callAiAnalyze(prompt);
+      const data = extractJsonData(result.text);
+      setComplianceResult(data);
+    } catch (err) {
+      console.error('Compliance check failed:', err);
+      setComplianceError(err instanceof Error ? err.message : 'אירעה שגיאה בבדיקת התאימות. אנא נסה שוב.');
+    } finally {
+      setIsCheckingCompliance(false);
+    }
+  };
 
   const sources = useMemo(() => {
     return ['all', ...Array.from(new Set(foods.map(f => f.source).filter(Boolean)))];
@@ -2295,13 +2365,137 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                             <Tag className="w-3.5 h-3.5 text-emerald-500" />
                             <label className="block text-[10px] font-black text-stone-400 uppercase tracking-[0.2em]">שם המתכון המסחרי</label>
                           </div>
-                          <input 
-                            type="text" 
-                            value={name}
-                            onChange={(e) => setName(e.target.value)}
-                            className="w-full bg-stone-50/50 border border-stone-100 rounded-[2rem] px-8 py-5 text-3xl font-black text-stone-900 focus:bg-white focus:border-emerald-500 focus:ring-8 focus:ring-emerald-500/5 outline-none transition-all placeholder:text-stone-200 shadow-inner"
-                            placeholder="הזן שם מסחרי למתכון..."
-                          />
+                          <div className="relative group">
+                            <input 
+                              type="text" 
+                              value={name}
+                              onChange={(e) => {
+                                setName(e.target.value);
+                                setIsComplianceApplied(false);
+                              }}
+                              className="w-full bg-stone-50/50 border border-stone-100 rounded-[2rem] px-8 py-5 text-3xl font-black text-stone-900 focus:bg-white focus:border-emerald-500 focus:ring-8 focus:ring-emerald-500/5 outline-none transition-all placeholder:text-stone-200 shadow-inner pr-8 pl-8"
+                              placeholder="הזן שם מסחרי למתכון..."
+                            />
+                          </div>
+                          <div className="mt-3 flex justify-start">
+                            <button
+                              onClick={(e) => {
+                                e.preventDefault();
+                                checkNameCompliance();
+                              }}
+                              disabled={isCheckingCompliance}
+                              className={`p-3 rounded-2xl border transition-all shadow-sm flex items-center gap-3 group/check disabled:opacity-50 disabled:cursor-not-allowed ${
+                                isComplianceApplied 
+                                  ? 'bg-emerald-600 text-white border-emerald-500 hover:bg-emerald-700' 
+                                  : 'bg-white text-emerald-600 border-emerald-100 hover:bg-emerald-600 hover:text-white'
+                              }`}
+                              title="בדיקת תאימות AI לשם המזון"
+                            >
+                              {isCheckingCompliance ? (
+                                <Loader2 className="w-4 h-4 animate-spin" />
+                              ) : (
+                                <>
+                                  <ShieldAlert className="w-5 h-5" />
+                                  <span className="text-xs font-black uppercase">{isComplianceApplied ? 'שם נבדק ואוחל' : 'בדיקת תקינות השם'}</span>
+                                  {isComplianceApplied && <CheckCircle2 className="w-4 h-4" />}
+                                </>
+                              )}
+                            </button>
+                          </div>
+
+                          <AnimatePresence>
+                            {(complianceResult || complianceError) && (
+                              <motion.div
+                                initial={{ opacity: 0, height: 0 }}
+                                animate={{ opacity: 1, height: 'auto' }}
+                                exit={{ opacity: 0, height: 0 }}
+                                className="overflow-hidden"
+                              >
+                                {complianceError ? (
+                                  <div className="mt-4 p-4 bg-red-50 border border-red-100 rounded-2xl flex items-start gap-3">
+                                    <AlertCircle className="w-5 h-5 text-red-500 shrink-0 mt-0.5" />
+                                    <p className="text-sm font-bold text-red-700">{complianceError}</p>
+                                    <button onClick={() => setComplianceError(null)} className="mr-auto text-red-400 hover:text-red-600">
+                                      <X className="w-4 h-4" />
+                                    </button>
+                                  </div>
+                                ) : complianceResult && (
+                                  <div className={`mt-4 p-6 rounded-[1.75rem] border ${complianceResult.isValid ? 'bg-emerald-50 border-emerald-100' : 'bg-amber-50 border-amber-100 shadow-lg shadow-amber-500/5'}`}>
+                                    <div className="flex items-start justify-between mb-4">
+                                      <div className="flex items-center gap-3">
+                                        <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${complianceResult.isValid ? 'bg-emerald-100 text-emerald-600' : 'bg-amber-100 text-amber-600'}`}>
+                                          {complianceResult.isValid ? <CircleCheck className="w-5 h-5" /> : <AlertTriangle className="w-5 h-5" />}
+                                        </div>
+                                        <div>
+                                          <h5 className={`text-sm font-black uppercase tracking-widest ${complianceResult.isValid ? 'text-emerald-700' : 'text-amber-700'}`}>
+                                            {complianceResult.isValid ? 'שם המזון תקין' : 'נמצאו הערות לתקינות השם'}
+                                          </h5>
+                                          <p className="text-[10px] text-stone-400 font-bold uppercase tracking-tight">אנליזת AI על פי תקן 1145</p>
+                                        </div>
+                                      </div>
+                                      <button onClick={() => setComplianceResult(null)} className="p-1 text-stone-400 hover:text-stone-600">
+                                        <X className="w-5 h-5" />
+                                      </button>
+                                    </div>
+
+                                    {complianceResult.issues.length > 0 && (
+                                      <div className="space-y-2 mb-4">
+                                        {complianceResult.issues.map((issue, i) => (
+                                          <div key={i} className="flex items-start gap-2 text-xs font-bold text-amber-900 leading-tight">
+                                            <div className="w-1.5 h-1.5 rounded-full bg-amber-500 mt-1.5 shrink-0" />
+                                            {issue}
+                                          </div>
+                                        ))}
+                                      </div>
+                                    )}
+
+                                    {complianceResult.correctedName && complianceResult.correctedName !== name && (
+                                      <div className="mb-6 p-4 bg-white/60 rounded-2xl border border-emerald-100/50">
+                                        <div className="flex items-center justify-between mb-3">
+                                          <div className="flex items-center gap-2">
+                                            <Wand2 className="w-4 h-4 text-emerald-500" />
+                                            <span className="text-[10px] font-black text-emerald-700 uppercase tracking-widest">הצעה לשם מתוקן</span>
+                                          </div>
+                                          <button
+                                            onClick={() => {
+                                              if (complianceResult.correctedName) {
+                                                setName(complianceResult.correctedName);
+                                                setIsComplianceApplied(true);
+                                                setComplianceResult(prev => prev ? { ...prev, isValid: true, correctedName: undefined } : null);
+                                              }
+                                            }}
+                                            className="px-4 py-2 bg-emerald-600 text-white text-[10px] font-black rounded-lg hover:bg-emerald-700 transition-all shadow-sm active:scale-95"
+                                          >
+                                            אמץ שם זה
+                                          </button>
+                                        </div>
+                                        <p className="text-xl font-black text-emerald-900 mb-3">{complianceResult.correctedName}</p>
+                                        {complianceResult.explanation && (
+                                          <div className="p-3 bg-emerald-500/5 rounded-xl text-[11px] font-bold text-emerald-800 leading-relaxed italic">
+                                            {complianceResult.explanation}
+                                          </div>
+                                        )}
+                                      </div>
+                                    )}
+
+                                    {complianceResult.recommendations.length > 0 && (
+                                      <div className="pt-4 border-t border-stone-100/50">
+                                        <p className="text-[10px] font-black text-stone-400 uppercase tracking-widest mb-2">המלצות לשיפור:</p>
+                                        <div className="space-y-2">
+                                          {complianceResult.recommendations.map((rec, i) => (
+                                            <div key={i} className="flex items-start gap-2 text-xs font-bold text-emerald-900 leading-tight">
+                                              <Sparkles className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                                              {rec}
+                                            </div>
+                                          ))}
+                                        </div>
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
+                              </motion.div>
+                            )}
+                          </AnimatePresence>
                         </div>
                         
                         {/* Status Select Box - Top Left Move */}
@@ -2594,25 +2788,9 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                 </div>
                               </div>
                             </div>
-                          </div>
-                        </div>
 
-                        <div className="relative group mb-8">
-                          <div className="absolute -inset-1 bg-gradient-to-r from-emerald-500/10 to-teal-500/10 blur-2xl group-focus-within:opacity-100 opacity-0 transition-opacity rounded-[3rem]" />
-                          <div className="relative flex flex-col bg-white border-2 border-stone-50 rounded-[2.5rem] shadow-[0_8px_30px_rgb(0,0,0,0.04)] hover:shadow-[0_20px_50px_rgba(0,0,0,0.08)] hover:border-emerald-100 focus-within:border-emerald-500 focus-within:shadow-emerald-500/10 transition-all duration-500">
-                            <div className="flex items-center w-full">
-                              <div className="flex flex-1 items-center gap-6 pr-8">
-                                <Search className={`w-7 h-7 transition-all duration-500 ${searchTerm ? 'text-emerald-500 scale-110' : 'text-stone-200'}`} />
-                                <input 
-                                  type="text" 
-                                  value={searchTerm}
-                                  onChange={(e) => setSearchTerm(e.target.value)}
-                                  className="flex-1 py-8 bg-transparent outline-none text-2xl font-bold text-stone-900 placeholder:text-stone-200 transition-all caret-emerald-500"
-                                  placeholder="חפש רכין לפי שם, ברקוד או מספר E..."
-                                />
-                              </div>
-                              <div className="flex items-center gap-3 pl-4 pr-3">
-                                <div className="hidden md:flex items-center bg-stone-50 rounded-2xl p-1 border border-stone-100 ml-4">
+                            <div className="flex items-center gap-4">
+                                <div className="flex items-center bg-stone-50 rounded-2xl p-1 border border-stone-100">
                                   <select
                                     value={searchCategory}
                                     onChange={(e) => setSearchCategory(e.target.value)}
@@ -2634,7 +2812,25 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                     <option value="user">רכיבי משתמש</option>
                                   </select>
                                 </div>
+                            </div>
+                          </div>
+                        </div>
 
+                        <div className="relative group mb-8">
+                          <div className="absolute -inset-1 bg-gradient-to-r from-emerald-500/10 to-teal-500/10 blur-2xl group-focus-within:opacity-100 opacity-0 transition-opacity rounded-[3rem]" />
+                          <div className="relative flex flex-col bg-white border-2 border-stone-50 rounded-[2.5rem] shadow-[0_8px_30px_rgb(0,0,0,0.04)] hover:shadow-[0_20px_50px_rgba(0,0,0,0.08)] hover:border-emerald-100 focus-within:border-emerald-500 focus-within:shadow-emerald-500/10 transition-all duration-500">
+                            <div className="flex items-center w-full">
+                              <div className="flex flex-1 items-center gap-6 pr-8">
+                                <Search className={`w-7 h-7 transition-all duration-500 ${searchTerm ? 'text-emerald-500 scale-110' : 'text-stone-200'}`} />
+                                <input 
+                                  type="text" 
+                                  value={searchTerm}
+                                  onChange={(e) => setSearchTerm(e.target.value)}
+                                  className="flex-1 py-8 bg-transparent outline-none text-2xl font-bold text-stone-900 placeholder:text-stone-200 transition-all caret-emerald-500"
+                                  placeholder="חפש רכיב לפי שם, ברקוד או מספר E..."
+                                />
+                              </div>
+                              <div className="flex items-center gap-3 pl-4 pr-3">
                                 {searchTerm && (
                                   <button onClick={() => setSearchTerm('')} className="p-3.5 text-stone-300 hover:text-stone-500 hover:bg-stone-50 rounded-2xl transition-all">
                                     <X className="w-6 h-6" />
@@ -2676,9 +2872,9 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                           key={idx}
                                           onClick={() => {
                                             if (item.type === 'food') {
-                                              onAddFood(item.data);
+                                              addIngredient(item.data);
                                             } else {
-                                              onAddAdditive(item.data);
+                                              addAdditive(item.data);
                                             }
                                             setSearchTerm('');
                                           }}
@@ -2812,7 +3008,19 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                             </div>
                                           </th>
                                         ))}
-                                        <th className="sticky top-0 z-30 bg-stone-50 p-3 md:p-4 text-[9px] md:text-[10px] font-black text-stone-400 uppercase tracking-widest text-center w-20 border-b border-stone-100">QUID</th>
+                                        <th className="sticky top-0 z-30 bg-stone-50 p-3 md:p-4 text-[9px] md:text-[10px] font-black text-stone-400 uppercase tracking-widest text-center w-24 border-b border-stone-100 group/qid relative">
+                                            <div className="flex flex-col items-center gap-0.5">
+                                              <div className="flex items-center gap-1 cursor-help">
+                                                <span>QUID</span>
+                                                <Info className="w-2.5 h-2.5 text-stone-300" />
+                                              </div>
+                                              <span className="text-[7px] text-stone-300 font-bold">(חישוב אחוזים)</span>
+                                            </div>
+                                            <div className="absolute top-full left-1/2 -translate-x-1/2 mt-2 w-48 p-2 bg-stone-800 text-white text-[9px] font-bold rounded-lg opacity-0 pointer-events-none group-hover/qid:opacity-100 transition-opacity z-50 shadow-xl text-right">
+                                              <div className="text-emerald-400 mb-1">כיצד מחושב האחוז?</div>
+                                              <div className="leading-relaxed font-medium">משקל הרכיב חלקי {netWeight && netWeight > 0 ? 'המשקל הסופי (נטו)' : 'סה"כ משקל חומרי הגלם'} כפול 100.</div>
+                                            </div>
+                                          </th>
                                         <th className="sticky top-0 z-30 bg-stone-50 p-3 md:p-4 text-[9px] md:text-[10px] font-black text-stone-400 uppercase tracking-widest text-center w-20 border-b border-stone-100">יופיע בתווית?</th>
                                         <th className="sticky top-0 z-30 bg-stone-50 p-3 md:p-4 text-[9px] md:text-[10px] font-black text-stone-400 uppercase tracking-widest text-center w-20 border-b border-stone-100">פעולות</th>
                                       </tr>
@@ -2851,7 +3059,10 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                                     }}
                                                     className="text-right hover:text-emerald-700 transition-colors group/name"
                                                   >
-                                                    <h4 className="text-xs md:text-sm font-black text-stone-900 group-hover/name:text-emerald-700 transition-colors border-b border-transparent hover:border-emerald-200">
+                                                    <h4 
+                                                      className="text-xs md:text-sm font-black text-stone-900 group-hover/name:text-emerald-700 transition-colors border-b border-transparent hover:border-emerald-200"
+                                                      title={ing.nameHe}
+                                                    >
                                                       {ing.isAdditive ? (
                                                         `${ing.technologicalRole} (${ing.nameHe.includes(' - ') ? ing.nameHe.split(' - ')[1] : ing.nameHe}${ing.eNumber ? ` ${ing.eNumber}` : ''})`
                                                       ) : ing.nameHe}
@@ -2974,11 +3185,26 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                               </td>
                                             );
                                           })}
-                                          <td className="p-3 md:p-4 text-center">
+                                          <td className="p-3 md:p-4 text-center group/quid-cell relative">
                                             {(netWeight || totalWeight) > 0 && (
-                                              <span className={`px-1.5 py-0.5 rounded-lg text-[8px] md:text-[10px] font-black ${isIngredientInProductName(ing.nameHe) ? 'bg-amber-50 text-amber-600 border border-amber-100' : 'text-stone-400 bg-stone-50'}`}>
-                                                {Math.round((ing.weight / (netWeight || totalWeight)) * 100)}%
-                                              </span>
+                                              <>
+                                                <span 
+                                                  className={`px-1.5 py-0.5 rounded-lg text-[8px] md:text-[10px] font-black cursor-help transition-all ${isIngredientInProductName(ing.nameHe) ? 'bg-amber-50 text-amber-600 border border-amber-100 scale-110 shadow-sm shadow-amber-200' : 'text-stone-400 bg-stone-50'}`}
+                                                  title={`חישוב: (${ing.weight}g / ${(netWeight || totalWeight)}g) * 100 = ${((ing.weight / (netWeight || totalWeight)) * 100).toFixed(1)}%`}
+                                                >
+                                                  {Math.round((ing.weight / (netWeight || totalWeight)) * 100)}%
+                                                </span>
+                                                <div className="absolute top-1/2 -translate-y-1/2 right-full mr-2 w-48 p-2 bg-stone-800 text-white text-[9px] font-bold rounded-lg opacity-0 pointer-events-none group-hover/quid-cell:opacity-100 transition-opacity z-50 shadow-xl text-right">
+                                                  <div className="text-emerald-400 mb-1">פירוט חישוב QUID:</div>
+                                                  <div className="leading-relaxed">
+                                                    (משקל רכיב) {ing.weight}g <br/>
+                                                    / <br/>
+                                                    ({netWeight && netWeight > 0 ? 'משקל נטו' : 'סה"כ חומרי גלם'}) {(netWeight || totalWeight)}g <br/>
+                                                    = <br/>
+                                                    {((ing.weight / (netWeight || totalWeight)) * 100).toFixed(2)}%
+                                                  </div>
+                                                </div>
+                                              </>
                                             )}
                                           </td>
                                           <td className="p-3 md:p-4 text-center">
@@ -3115,7 +3341,10 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                               }}
                                               className="text-right hover:text-emerald-700 transition-colors group/name"
                                             >
-                                              <h5 className="font-black text-stone-900 group-hover/name:text-emerald-700 transition-colors leading-tight border-b border-transparent hover:border-emerald-200">
+                                              <h5 
+                                                className="font-black text-stone-900 group-hover/name:text-emerald-700 transition-colors leading-tight border-b border-transparent hover:border-emerald-200"
+                                                title={ing.nameHe}
+                                              >
                                                 {ing.isAdditive ? (
                                                   `${ing.technologicalRole} (${ing.nameHe.includes(' - ') ? ing.nameHe.split(' - ')[1] : ing.nameHe}${ing.eNumber ? ` ${ing.eNumber}` : ''})`
                                                 ) : ing.nameHe}

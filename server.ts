@@ -148,7 +148,8 @@ async function startServer() {
   // Gemini API Routes
   app.post("/api/ai/analyze", async (req, res) => {
     try {
-      const { prompt, model = "gemini-3-flash-preview" } = req.body;
+      const { prompt, model = "gemini-flash-latest" } = req.body;
+      console.log(`[Gemini] Starting analysis with model: ${model}`);
       
       if (!prompt) {
         return res.status(400).json({ error: "Prompt is required" });

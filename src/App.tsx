@@ -1101,8 +1101,15 @@ function App() {
     const q = query(collection(db, 'cooking_factors'), orderBy('process_name_he', 'asc'));
     const unsubscribe = onSnapshot(q, (snapshot) => {
       const factorsList = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as CookingFactor));
-      const uniqueFactors = Array.from(new Map(factorsList.map(item => [item.id, item])).values());
-      setCookingFactors(uniqueFactors);
+      // Deduplicate by both name and value to prevent identical options showing up multiple times
+      const uniqueFactorsMap = new Map<string, CookingFactor>();
+      factorsList.forEach(item => {
+        const key = `${item.process_name_he}_${item.yield_factor}`;
+        if (!uniqueFactorsMap.has(key)) {
+          uniqueFactorsMap.set(key, item);
+        }
+      });
+      setCookingFactors(Array.from(uniqueFactorsMap.values()));
     }, (error) => {
       console.error("Error in cooking factors snapshot:", error);
       handleFirestoreError(error, OperationType.LIST, 'cooking_factors');
@@ -1141,8 +1148,14 @@ function App() {
     const q = query(collection(db, 'food_categories'), orderBy('category_name_he', 'asc'));
     const unsubscribe = onSnapshot(q, (snapshot) => {
       const categoriesList = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as FoodCategory));
-      const uniqueCategories = Array.from(new Map(categoriesList.map(item => [item.id, item])).values());
-      setFoodCategories(uniqueCategories);
+      // Deduplicate by name to prevent identical options showing up multiple times
+      const uniqueCategoriesMap = new Map<string, FoodCategory>();
+      categoriesList.forEach(item => {
+        if (!uniqueCategoriesMap.has(item.category_name_he)) {
+          uniqueCategoriesMap.set(item.category_name_he, item);
+        }
+      });
+      setFoodCategories(Array.from(uniqueCategoriesMap.values()));
     }, (error) => {
       console.error("Error in food categories snapshot:", error);
       handleFirestoreError(error, OperationType.LIST, 'food_categories');
@@ -1810,7 +1823,7 @@ function App() {
           while (retryCount < maxRetries && !success) {
             try {
               const response = await ai.models.generateContent({
-                model: "gemini-3-flash-preview",
+                model: "gemini-flash-latest",
                 contents: `
                   You are a professional nutrition data extractor and translator. 
                   Extract ingredients from the provided text and translate ALL fields to natural, professional Hebrew.
@@ -2293,7 +2306,7 @@ function App() {
       try {
         const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
         const response = await ai.models.generateContent({
-          model: "gemini-3-flash-preview",
+          model: "gemini-flash-latest",
           contents: `
             Translate the following food information from English to Hebrew.
             Name: ${food.nameEn}
@@ -2389,7 +2402,7 @@ function App() {
         try {
           const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY! });
           const response = await ai.models.generateContent({
-            model: "gemini-3-flash-preview",
+            model: "gemini-flash-latest",
             contents: `You are a professional Food Technologist and database expert. Translate the following Hebrew food name to its standard English name as it would appear in a professional food database like USDA (FoodData Central).
             
             Your goal is to be inclusive of all relevant forms of the ingredient.
@@ -2905,8 +2918,8 @@ function App() {
               <ChefHat className="w-7 h-7" />
             </div>
             <div>
-              <h1 className="text-xl font-black text-stone-900">NutriCalc Pro</h1>
-              <p className="text-[10px] font-bold text-stone-400 uppercase tracking-widest leading-none">V 2.0 PREMIUM</p>
+              <h1 className="text-[20px] font-bold text-slate-900 leading-tight">NutriCalc Pro</h1>
+              <p className="text-[11px] font-medium text-stone-400 uppercase tracking-widest leading-none mt-1">V 2.0 PREMIUM</p>
             </div>
           </div>
         </div>
@@ -2919,14 +2932,14 @@ function App() {
             <button
               key={item.id}
               onClick={() => setActiveTab(item.id)}
-              className={`w-full flex items-center gap-4 px-6 py-4 rounded-xl font-bold transition-all group ${
+              className={`w-full flex items-center gap-4 px-6 py-4 rounded-xl transition-all group ${
                 activeTab === item.id 
-                  ? 'bg-blue-50 text-blue-600 border border-blue-100 shadow-sm' 
-                  : 'text-stone-400 hover:bg-stone-50 hover:text-stone-600'
+                  ? 'bg-blue-50 text-blue-600 border border-blue-100 shadow-sm font-semibold' 
+                  : 'text-slate-600 hover:bg-stone-50 hover:text-stone-600 font-medium'
               }`}
             >
-              <item.icon className={`w-5 h-5 transition-colors ${activeTab === item.id ? 'text-blue-600' : 'text-stone-300 group-hover:text-stone-400'}`} />
-              <span className="text-sm">{item.label}</span>
+              <item.icon className={`w-5 h-5 transition-colors ${activeTab === item.id ? 'text-blue-600' : 'text-slate-400 group-hover:text-stone-400'}`} />
+              <span className="text-[14px]">{item.label}</span>
             </button>
           ))}
 
@@ -2936,10 +2949,10 @@ function App() {
                  setEditingRecipe(null);
                  setIsRecipeModalOpen(true);
                }}
-               className="w-full flex items-center justify-center gap-2 px-6 py-4 rounded-2xl font-black bg-blue-600 text-white shadow-xl shadow-blue-100 hover:bg-blue-700 transition-all hover:-translate-y-0.5 active:scale-95"
+               className="w-full flex items-center justify-center gap-2 px-6 py-4 rounded-2xl font-medium bg-blue-600 text-white shadow-xl shadow-blue-100 hover:bg-blue-700 transition-all hover:-translate-y-0.5 active:scale-95"
             >
                <Plus className="w-5 h-5" />
-               <span className="text-sm">מתכון חדש</span>
+               <span className="text-[14px]">מתכון חדש</span>
             </button>
           </div>
         </nav>
@@ -3558,16 +3571,16 @@ function App() {
                   <div className="bg-white border border-stone-200 p-1 rounded-xl flex items-center shadow-sm">
                     <button 
                       onClick={() => setRecipeViewMode('grid')}
-                      className={`p-2 rounded-lg transition-all flex items-center gap-2 text-xs font-bold ${recipeViewMode === 'grid' ? 'bg-emerald-600 text-white shadow-md' : 'text-stone-400 hover:text-stone-600'}`}
+                      className={`p-2 rounded-lg transition-all flex items-center gap-2 text-[13px] font-medium ${recipeViewMode === 'grid' ? 'bg-emerald-600 text-white shadow-md' : 'text-stone-400 hover:text-stone-600'}`}
                     >
                       <LayoutGrid className="w-4 h-4" />
                       תצוגת תגיות
                     </button>
                     <button 
                       onClick={() => setRecipeViewMode('table')}
-                      className={`p-2 rounded-lg transition-all flex items-center gap-2 text-xs font-bold ${recipeViewMode === 'table' ? 'bg-emerald-600 text-white shadow-md' : 'text-stone-400 hover:text-stone-600'}`}
+                      className={`p-2 rounded-lg transition-all flex items-center gap-2 text-[13px] font-medium ${recipeViewMode === 'table' ? 'bg-emerald-600 text-white shadow-md' : 'text-stone-400 hover:text-stone-600'}`}
                     >
-                      <List className="w-4 h-4" />
+                    <List className="w-4 h-4" />
                       תצוגת טבלה
                     </button>
                   </div>
@@ -3580,8 +3593,8 @@ function App() {
                     <BookOpen className="w-6 h-6 text-emerald-600" />
                   </div>
                   <div>
-                    <p className="text-[10px] font-black text-stone-400 uppercase tracking-widest">סה"כ מתכונים</p>
-                    <p className="text-2xl font-black text-stone-900 leading-none mt-1">{recipes.length}</p>
+                    <p className="text-[12px] font-medium text-slate-500">סה"כ מתכונים</p>
+                    <p className="text-[20px] font-bold text-slate-800 leading-none mt-1">{recipes.length}</p>
                   </div>
                 </div>
                 
@@ -3591,7 +3604,7 @@ function App() {
                       setEditingRecipe(null);
                       setIsRecipeModalOpen(true);
                     }}
-                    className="flex-1 lg:flex-none flex items-center justify-center gap-3 bg-stone-900 text-white px-10 py-5 rounded-[1.5rem] font-black hover:bg-emerald-600 transition-all active:scale-95 shadow-2xl shadow-stone-200 group text-lg"
+                    className="flex-1 lg:flex-none flex items-center justify-center gap-3 bg-stone-900 text-white px-10 py-5 rounded-[1.5rem] font-medium hover:bg-emerald-600 transition-all active:scale-95 shadow-2xl shadow-stone-200 group text-sm"
                   >
                     <Plus className="w-6 h-6 group-hover:rotate-90 transition-transform" />
                     צור מתכון חדש
@@ -3633,17 +3646,44 @@ function App() {
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ delay: index * 0.08, duration: 0.5, ease: "easeOut" }}
                     whileHover={{ y: -8 }}
-                    className="group bg-white border border-stone-200 rounded-[2.5rem] overflow-hidden shadow-sm hover:shadow-3xl transition-all duration-500 flex flex-col h-full cursor-pointer"
+                    className="group bg-white border border-stone-200 rounded-[2.5rem] overflow-hidden shadow-sm hover:shadow-3xl transition-all duration-500 flex flex-col h-full cursor-pointer relative"
                     onClick={() => {
                       setEditingRecipe(recipe);
                       setIsRecipeModalOpen(true);
                     }}
                   >
-                    <div className="p-10 flex flex-col h-full">
+                    <div className="p-10 flex flex-col h-full relative">
+                      <div className="absolute top-8 left-8 flex gap-2 opacity-0 group-hover:opacity-100 transition-all duration-300 transform scale-90 group-hover:scale-100 z-10">
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setEditingRecipe(recipe);
+                            setIsRecipeModalOpen(true);
+                          }}
+                          className="p-2.5 text-stone-400 hover:text-emerald-600 hover:bg-emerald-50 rounded-xl transition-all shadow-sm bg-white border border-stone-100"
+                          title="ערוך מתכון"
+                        >
+                          <Edit2 className="w-4 h-4" />
+                        </button>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setRecipeToDelete(recipe);
+                          }}
+                          className="p-2.5 text-stone-400 hover:text-red-600 hover:bg-red-50 rounded-xl transition-all shadow-sm bg-white border border-stone-100"
+                          title="מחק מתכון"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+
                       <div className="flex justify-between items-start mb-8">
-                        <div className="space-y-2 flex-1">
+                        <div className="space-y-2 flex-1 min-w-0">
                           <div className="flex items-center gap-3">
-                            <h3 className="text-3xl font-black text-stone-900 group-hover:text-emerald-600 transition-colors leading-tight">
+                            <h3 
+                              className="text-[18px] font-semibold text-slate-800 group-hover:text-emerald-600 transition-colors leading-tight truncate font-['Assistant']"
+                              title={recipe.name}
+                            >
                               {recipe.name}
                             </h3>
                             {recipe.isCompositeIngredient && (
@@ -3667,36 +3707,17 @@ function App() {
                             <span className="inline-flex items-center whitespace-nowrap leading-tight">{recipe.ingredients.length} רכיבים</span>
                           </div>
                         </div>
-                        <div className="flex gap-2 opacity-0 group-hover:opacity-100 transition-all duration-300 transform translate-x-2 group-hover:translate-x-0">
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setEditingRecipe(recipe);
-                              setIsRecipeModalOpen(true);
-                            }}
-                            className="p-3 text-stone-400 hover:text-emerald-600 hover:bg-emerald-50 rounded-2xl transition-all shadow-sm bg-white border border-stone-100"
-                            title="ערוך מתכון"
-                          >
-                            <Edit2 className="w-5 h-5" />
-                          </button>
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setRecipeToDelete(recipe);
-                            }}
-                            className="p-3 text-stone-400 hover:text-red-600 hover:bg-red-50 rounded-2xl transition-all shadow-sm bg-white border border-stone-100"
-                            title="מחק מתכון"
-                          >
-                            <Trash2 className="w-5 h-5" />
-                          </button>
-                        </div>
                       </div>
 
                       <div className="space-y-4 mb-10 flex-1">
                         <p className="text-[10px] font-black text-stone-400 uppercase tracking-widest mb-4">רכיבים עיקריים</p>
                           <div className="flex flex-wrap gap-2">
                             {recipe.ingredients.slice(0, 5).map((ing, i) => (
-                              <span key={`recipe-ing-${recipe.id}-${ing.instanceId || i}-${i}`} className="flex items-center justify-center px-4 py-2 bg-stone-50 text-stone-700 rounded-xl text-[11px] font-bold border border-stone-100 group-hover:bg-emerald-50 group-hover:border-emerald-100 transition-colors leading-tight text-center">
+                              <span 
+                                key={`recipe-ing-${recipe.id}-${ing.instanceId || i}-${i}`} 
+                                className="flex items-center justify-center px-4 py-2 bg-stone-50 text-stone-700 rounded-xl text-[11px] font-bold border border-stone-100 group-hover:bg-emerald-50 group-hover:border-emerald-100 transition-colors leading-tight text-center"
+                                title={ing.nameHe}
+                              >
                                 {ing.nameHe}
                               </span>
                             ))}
@@ -3752,22 +3773,26 @@ function App() {
                         </div>
                       </div>
 
-                      <div className="space-y-6">
-                        <div className="grid grid-cols-2 gap-5">
-                          <div className="bg-gradient-to-br from-emerald-800 to-emerald-950 rounded-[1.5rem] p-6 text-white shadow-xl shadow-stone-200 relative overflow-hidden group-hover:from-emerald-700 group-hover:to-emerald-900 transition-all duration-500">
+                      <div className="space-y-6 mt-auto">
+                        <div className="grid grid-cols-2 gap-5 items-stretch">
+                          <div className="bg-gradient-to-br from-emerald-800 to-emerald-950 rounded-[1.5rem] p-6 text-white shadow-xl shadow-stone-200 relative overflow-hidden group-hover:from-emerald-700 group-hover:to-emerald-900 transition-all duration-500 flex flex-col justify-between min-h-[140px]">
                             <div className="absolute top-0 right-0 w-20 h-20 bg-white/10 rounded-full -mr-10 -mt-10" />
-                            <p className="text-[10px] text-emerald-200/60 font-black uppercase tracking-widest mb-2">קלוריות למתכון</p>
-                            <p className="text-3xl font-black text-white">
-                              {Math.round(recipe.nutrientsSummary['energy_kcal'] || 0)}
-                              <span className="text-sm font-bold mr-2 opacity-40">קק"ל</span>
-                            </p>
+                            <p className="text-[13px] text-slate-200 font-bold uppercase tracking-widest mb-2">קלוריות למתכון</p>
+                            <div className="flex flex-col items-center justify-center flex-1">
+                              <p className="text-[32px] md:text-4xl font-black text-white leading-none">
+                                {Math.round(recipe.nutrientsSummary['energy_kcal'] || 0)}
+                              </p>
+                              <p className="text-[14px] font-medium opacity-80 mt-1">קק"ל</p>
+                            </div>
                           </div>
-                          <div className="bg-emerald-50 rounded-[1.5rem] p-6 border border-emerald-100 group-hover:bg-white group-hover:border-emerald-200 transition-all duration-500">
-                            <p className="text-[10px] text-emerald-600 font-black uppercase tracking-widest mb-2">חלבון כולל</p>
-                            <p className="text-3xl font-black text-emerald-900">
-                              {(recipe.nutrientsSummary['protein_g'] || 0).toFixed(1)}
-                              <span className="text-sm font-bold mr-2 opacity-40">גרם</span>
-                            </p>
+                          <div className="bg-emerald-50 rounded-[1.5rem] p-6 border border-emerald-100 group-hover:bg-white group-hover:border-emerald-200 transition-all duration-500 flex flex-col justify-between min-h-[140px]">
+                            <p className="text-[13px] text-emerald-900 font-bold uppercase tracking-widest mb-2 font-bold">חלבון כולל</p>
+                            <div className="flex flex-col items-center justify-center flex-1">
+                              <p className="text-[32px] md:text-4xl font-black text-emerald-900 leading-none">
+                                {(recipe.nutrientsSummary['protein_g'] || 0).toFixed(1)}
+                              </p>
+                              <p className="text-[14px] font-medium opacity-60 mt-1 text-emerald-900/60">גרם</p>
+                            </div>
                           </div>
                         </div>
 
@@ -3868,7 +3893,10 @@ function App() {
                       >
                         <td className="p-6">
                           <div className="flex flex-col gap-1">
-                            <span className="font-bold text-stone-900 group-hover:text-emerald-600 transition-colors leading-tight block">
+                            <span 
+                              className="text-lg font-semibold text-slate-800 group-hover:text-emerald-600 transition-colors leading-tight block"
+                              title={recipe.name}
+                            >
                               {recipe.name}
                             </span>
                             {recipe.isCompositeIngredient && (
@@ -3882,7 +3910,11 @@ function App() {
                         <td className="p-6">
                           <div className="flex flex-wrap gap-1 max-w-[200px]">
                             {recipe.ingredients.slice(0, 3).map((ing, i) => (
-                              <span key={`table-ing-${recipe.id}-${ing.instanceId || i}-${i}`} className="px-2 py-0.5 bg-stone-100 text-stone-600 rounded text-[9px] font-bold whitespace-nowrap">
+                              <span 
+                                key={`table-ing-${recipe.id}-${ing.instanceId || i}-${i}`} 
+                                className="px-2 py-0.5 bg-stone-100 text-stone-600 rounded text-[9px] font-bold whitespace-nowrap"
+                                title={ing.nameHe}
+                              >
                                 {ing.nameHe}
                               </span>
                             ))}
