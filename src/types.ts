@@ -53,6 +53,7 @@ export interface Food {
   subIngredients?: SubIngredient[];
   calculateNutrientsFromSubIngredients?: boolean;
   recipeId?: string;
+  isCompositeIngredient?: boolean;
   containsAllergens?: string[];
   mayContainAllergens?: string[];
 }
@@ -66,6 +67,7 @@ export interface RecipeIngredient {
   water_100g?: number;
   solids?: number;
   subIngredients?: SubIngredient[];
+  isCompositeIngredient?: boolean;
   percentage?: number;
   QUIDString?: string;
   showOnLabel?: boolean;

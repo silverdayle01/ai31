@@ -269,8 +269,8 @@ export const FoodCategoriesManager: React.FC<FoodCategoriesManagerProps> = ({
             </tr>
           </thead>
           <tbody className="divide-y divide-stone-50">
-            {filteredCategories.map((category) => (
-              <tr key={category.id} className="hover:bg-stone-50/50 transition-colors group">
+            {filteredCategories.map((category, index) => (
+              <tr key={category.id || `category-${index}`} className="hover:bg-stone-50/50 transition-colors group">
                 <td className="px-6 py-4">
                   <div className="w-8 h-8 bg-stone-100 rounded-lg flex items-center justify-center font-black text-stone-400 text-xs">
                     {category.id}

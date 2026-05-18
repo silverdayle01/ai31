@@ -216,8 +216,8 @@ export const AllergenManager: React.FC<AllergenManagerProps> = ({
             </tr>
           </thead>
           <tbody className="divide-y divide-stone-50">
-            {filteredAllergens.map((allergen) => (
-              <React.Fragment key={allergen.id}>
+            {filteredAllergens.map((allergen, index) => (
+              <React.Fragment key={allergen.id || `allergen-${index}`}>
                 <tr 
                   className={`hover:bg-stone-50/50 transition-colors group cursor-pointer ${expandedId === allergen.id ? 'bg-red-50/30' : ''}`}
                   onClick={() => setExpandedId(expandedId === allergen.id ? null : (allergen.id || null))}
@@ -287,9 +287,9 @@ export const AllergenManager: React.FC<AllergenManagerProps> = ({
                       </div>
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
-                        {keywords.filter(k => k.allergen_id === allergen.id).map(keyword => (
+                        {keywords.filter(k => k.allergen_id === allergen.id).map((keyword, kIndex) => (
                           <div 
-                            key={keyword.id}
+                            key={keyword.id || `keyword-${kIndex}`}
                             className={`p-3 rounded-xl border bg-white flex justify-between items-center group transition-all hover:shadow-sm ${
                               keyword.is_exemption ? 'border-emerald-100' : 'border-stone-100'
                             }`}

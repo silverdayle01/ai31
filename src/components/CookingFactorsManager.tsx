@@ -366,8 +366,8 @@ export const CookingFactorsManager: React.FC<CookingFactorsManagerProps> = ({
             </tr>
           </thead>
           <tbody className="divide-y divide-stone-50">
-            {filteredFactors.map((factor) => (
-              <tr key={factor.id} className="hover:bg-stone-50/50 transition-colors group">
+            {filteredFactors.map((factor, index) => (
+              <tr key={factor.id || `factor-${index}`} className="hover:bg-stone-50/50 transition-colors group">
                 <td className="px-6 py-4">
                   <p className="font-bold text-stone-900">{factor.process_name_he}</p>
                   <p className="text-[10px] text-stone-400 font-bold uppercase tracking-wide mt-0.5">{factor.process_name_en}</p>

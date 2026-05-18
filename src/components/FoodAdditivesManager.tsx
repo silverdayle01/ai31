@@ -372,8 +372,8 @@ export const FoodAdditivesManager: React.FC<FoodAdditivesManagerProps> = ({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
-          <div className="flex-1 md:flex-none relative h-11 min-w-[240px]">
+        <div className="p-6 flex flex-col gap-4 border-b border-stone-100 bg-stone-50/50">
+          <div className="relative h-12 w-full">
             <Search className="absolute right-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-stone-400" />
             <input 
               type="text" 
@@ -384,23 +384,25 @@ export const FoodAdditivesManager: React.FC<FoodAdditivesManagerProps> = ({
             />
           </div>
 
-          <div className="relative h-11 min-w-[200px]">
-            <Filter className="absolute right-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-stone-400" />
-            <select 
-              value={filterCategory}
-              onChange={(e) => setFilterCategory(e.target.value)}
-              className="w-full h-full pr-10 pl-4 bg-white border border-stone-200 rounded-xl focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 outline-none transition-all font-bold text-sm appearance-none cursor-pointer"
-            >
-              <option value="all">כל התפקידים הטכנולוגיים</option>
-              {additiveCategories.map(cat => (
-                <option key={cat} value={cat}>{cat}</option>
-              ))}
-            </select>
-          </div>
-          
-          {!readOnly && (
-            <div className="flex items-center gap-2">
-              {isAdmin && (
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="relative h-11 min-w-[240px]">
+              <Filter className="absolute right-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-stone-400" />
+              <select 
+                value={filterCategory}
+                onChange={(e) => setFilterCategory(e.target.value)}
+                className="w-full h-full pr-10 pl-4 bg-white border border-stone-200 rounded-xl focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 outline-none transition-all font-bold text-sm appearance-none cursor-pointer"
+              >
+                <option value="all">כל התפקידים הטכנולוגיים</option>
+                {additiveCategories.map(cat => (
+                  <option key={cat} value={cat}>{cat}</option>
+                ))}
+              </select>
+            </div>
+            <ChevronDown className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-stone-400 pointer-events-none" />
+            
+            {!readOnly && (
+              <div className="flex items-center gap-2 ml-auto">
+                {isAdmin && (
                 <>
                   <button 
                     onClick={handleCleanDuplicates}
@@ -422,6 +424,7 @@ export const FoodAdditivesManager: React.FC<FoodAdditivesManagerProps> = ({
             </div>
           )}
         </div>
+      </div>
       </div>
 
       {/* Main Table Content */}
@@ -551,8 +554,8 @@ export const FoodAdditivesManager: React.FC<FoodAdditivesManagerProps> = ({
                                       </tr>
                                     </thead>
                                     <tbody className="divide-y divide-stone-50">
-                                      {additiveLimits.map(limit => (
-                                        <tr key={limit.id}>
+                                      {additiveLimits.map((limit, lIdx) => (
+                                        <tr key={limit.id || `limit-${lIdx}`}>
                                           <td className="px-4 py-3 font-bold text-stone-700">
                                             {categories.find(c => c.id === limit.category_id)?.category_name_he || 'כללי'}
                                           </td>

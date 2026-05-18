@@ -66,6 +66,11 @@ interface NutritionLabelProps {
   onDeclarationsChange?: (declarations: string[]) => void;
   onArabicEnabledChange?: (enabled: boolean) => void;
   shelfLifeAiRecommendation?: ShelfLifeRecommendation | null;
+  calorieCalculationMethod?: 'standard' | 'formulated';
+  setCalorieCalculationMethod?: (method: 'standard' | 'formulated') => void;
+  energyValues?: { standard: number; formulated: number };
+  aiError?: string | null;
+  setAiError?: (error: string | null) => void;
 }
 
 export const NutritionLabel: React.FC<NutritionLabelProps> = ({ 
@@ -110,7 +115,12 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
   onArabicEnabledChange,
   shelfLifeAiRecommendation = null,
   isPrintExpirationEnabled = true,
-  setIsPrintExpirationEnabled
+  setIsPrintExpirationEnabled,
+  calorieCalculationMethod = 'standard',
+  setCalorieCalculationMethod,
+  energyValues = { standard: 0, formulated: 0 },
+  aiError,
+  setAiError
 }) => {
   const [isInternalExpanded, setIsInternalExpanded] = useState(false);
   const [showExplanation, setShowExplanation] = useState(false);
@@ -174,8 +184,11 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
           });
         }
       }
-    } catch (error) {
+    } catch (error: any) {
       console.error("AI Packaging Recommendation failed:", error);
+      if (error.message?.includes('429') || error.message?.includes('מכסה') || error.message?.includes('quota')) {
+        setAiError?.("חריגה ממכסת השימוש ב-AI (אריזה). אנא נסה שוב מחר.");
+      }
     } finally {
       setIsAiRecommending(false);
     }
@@ -261,7 +274,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
       <div className={`mt-4 text-right ${isForPrint ? 'text-[8pt] border-t border-black pt-2' : 'text-xs border-t border-stone-200 pt-3'}`} style={{ direction: 'rtl' }}>
         <span key="ingredients-label" className="font-bold">רכיבים: </span>
         {displayItems.map((item, idx) => (
-          <React.Fragment key={item.id}>
+          <React.Fragment key={`${item.id}-${idx}`}>
             <span className={item.isAllergen ? 'font-bold' : ''}>
               {item.text}
             </span>
@@ -351,12 +364,6 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
           )}
         </div>
 
-        {shelfLifeAiRecommendation && (
-          <div style={{ marginTop: '1mm', padding: '1mm', background: '#f0fdf4', borderRadius: '4px', border: '0.1mm solid #d1fae5' }}>
-            <span style={{ fontWeight: 'bold', fontSize: '0.9em' }}>תוצאת תאריכי תפוגה: </span>
-            <span style={{ fontSize: '0.9em' }}>{shelfLifeAiRecommendation.explanation}</span>
-          </div>
-        )}
 
         {uniqueDecs.length > 0 && (
           <div style={{ marginTop: '1.5mm' }}>
@@ -1453,6 +1460,36 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
           <h4 className="text-2xl font-black text-stone-800 tracking-tight">נתונים לבניית תווית</h4>
         </div>
 
+        {/* Calorie Calculation Method Selector */}
+        <div className="mb-8 bg-slate-50/50 rounded-[2rem] p-6 border border-stone-100 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1 text-right">
+            <label className="text-[10px] font-black text-stone-400 uppercase tracking-widest block">שיטת חישוב קלוריות לתווית</label>
+            <p className="text-[10px] text-stone-400">בחר את מקור הערך האנרגטי שיוצג בטבלה התזונתית (מוצג ל-100 גרם)</p>
+          </div>
+          <div className="flex gap-2 bg-white p-1 rounded-xl border border-stone-100">
+            <button
+              onClick={() => setCalorieCalculationMethod?.('standard')}
+              className={`px-4 py-2 rounded-lg transition-all flex flex-col items-center min-w-[120px] ${calorieCalculationMethod === 'standard' ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-900/10' : 'text-stone-400 hover:text-stone-600'}`}
+            >
+              <span className="text-[10px] font-black uppercase tracking-tight">לפי רכיבים</span>
+              <span className={`text-lg font-black ${calorieCalculationMethod === 'standard' ? 'text-white' : 'text-stone-600'}`}>
+                {Math.round(energyValues.standard)}
+              </span>
+              <span className="text-[9px] opacity-70">קלוריות</span>
+            </button>
+            <button
+              onClick={() => setCalorieCalculationMethod?.('formulated')}
+              className={`px-4 py-2 rounded-lg transition-all flex flex-col items-center min-w-[120px] ${calorieCalculationMethod === 'formulated' ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-900/10' : 'text-stone-400 hover:text-stone-600'}`}
+            >
+              <span className="text-[10px] font-black uppercase tracking-tight">לפי נוסחה</span>
+              <span className={`text-lg font-black ${calorieCalculationMethod === 'formulated' ? 'text-white' : 'text-stone-600'}`}>
+                {Math.round(energyValues.formulated)}
+              </span>
+              <span className="text-[9px] opacity-70">קלוריות</span>
+            </button>
+          </div>
+        </div>
+
         <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
           {/* Ingredients List Preview */}
           <div className="space-y-4">
@@ -1621,26 +1658,8 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                   // Final uniqueness filter
                   shelfLifeDeclarations = Array.from(new Set(shelfLifeDeclarations));
                   
-                  // Add AI recommended declarations if they are not already there
-                  if (shelfLifeAiRecommendation?.recommended_declarations) {
-                    shelfLifeAiRecommendation.recommended_declarations.forEach(dec => {
-                      if (!shelfLifeDeclarations.includes(dec)) {
-                        shelfLifeDeclarations.push(dec);
-                      }
-                    });
-                  }
-
                   return (
                     <div className="flex flex-col gap-6">
-                      {shelfLifeAiRecommendation && (
-                        <div className="pb-4 border-b border-stone-100/50">
-                          <label className="text-[9px] font-black text-emerald-600 uppercase tracking-widest block px-1 mb-2">תוצאת תאריכי תפוגה (AI)</label>
-                          <div className="text-xs font-bold text-stone-700 bg-emerald-50/50 p-3 rounded-xl border border-emerald-100/50 leading-relaxed">
-                            {shelfLifeAiRecommendation.explanation}
-                          </div>
-                        </div>
-                      )}
-                      
                       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
                         <div className="space-y-1">
                           <label className="text-[9px] font-black text-stone-400 uppercase tracking-widest block px-1">תאריך ייצור</label>
@@ -1671,7 +1690,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                           <label className="text-[9px] font-black text-stone-400 uppercase tracking-widest block px-1 mb-2">תנאי אחסון והצהרות חיי מדף</label>
                           <div className="flex flex-wrap gap-2">
                             {shelfLifeDeclarations.map((text, i) => (
-                              <span key={i} className="text-xs font-bold text-stone-700 bg-white px-3 py-1 rounded-full border border-stone-100 shadow-sm">
+                              <span key={`shelf-life-dec-${i}-${text.substring(0, 10)}`} className="text-xs font-bold text-stone-700 bg-white px-3 py-1 rounded-full border border-stone-100 shadow-sm">
                                 {text}
                               </span>
                             ))}
@@ -1803,7 +1822,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                                       const is100 = item.size === 100 && item.isAutomatic;
 
                                       return (
-                                        <th key={item.id || idx} className={`py-4 sm:py-6 text-center font-black border-l border-black/10 px-4 sm:px-8 min-w-[100px] sm:min-w-[140px] group relative ${is100 ? 'bg-emerald-50/50' : ''}`}>
+                                        <th key={`serving-head-${item.id || idx}-${idx}`} className={`py-4 sm:py-6 text-center font-black border-l border-black/10 px-4 sm:px-8 min-w-[100px] sm:min-w-[140px] group relative ${is100 ? 'bg-emerald-50/50' : ''}`}>
                                           <div className="flex flex-col items-center gap-1">
                                             <span className="whitespace-pre-line">{item.label}</span>
                                             {!item.isAutomatic && (
@@ -1870,7 +1889,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                                         </td>
                                         {displayServingSizes.map((item, sIdx) => {
                                           return (
-                                            <td key={item.id || sIdx} className={`py-4 sm:py-5 px-2 sm:px-4 text-center border-l border-black/5 whitespace-nowrap ${item.size === 100 && item.isAutomatic ? 'font-black' : ''}`} dir="ltr">
+                                            <td key={`serving-val-${item.id || sIdx}-${sIdx}`} className={`py-4 sm:py-5 px-2 sm:px-4 text-center border-l border-black/5 whitespace-nowrap ${item.size === 100 && item.isAutomatic ? 'font-black' : ''}`} dir="ltr">
                                               <div className="flex flex-col items-center">
                                                 <span>{getLabelValue(req as LabelRequirement, item.size) || '-'}</span>
                                               </div>

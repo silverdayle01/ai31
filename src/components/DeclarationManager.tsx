@@ -305,8 +305,8 @@ export const DeclarationManager: React.FC<DeclarationManagerProps> = ({ readOnly
                   </td>
                 </tr>
               ) : (
-                filteredDeclarations.map((declaration) => (
-                  <tr key={declaration.id} className="border-b border-stone-100 hover:bg-stone-50/50 transition-colors">
+                filteredDeclarations.map((declaration, index) => (
+                  <tr key={declaration.id || `declaration-${index}`} className="border-b border-stone-100 hover:bg-stone-50/50 transition-colors">
                     <td className="p-4">
                       {editingId === declaration.id ? (
                         <input
