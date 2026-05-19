@@ -119,8 +119,12 @@ export interface Recipe {
   sku?: string;
   packagingWeightGrams?: number;
   useByDays?: number;
+  shelf_life_after_opening_days?: number; // kept for legacy
   shelfLifeAfterOpeningDays?: number;
   entities?: EntityDetail[];
+  isPublic?: boolean;
+  sharedWith?: string[]; // Array of user UIDs
+  originalAuthorId?: string;
 }
 
 export interface CookingFactor {

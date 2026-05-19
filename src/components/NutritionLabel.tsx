@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
-import { X, Info, ChevronDown, ChevronUp, FileText, Maximize2, Minimize2, LayoutGrid, ShieldAlert, Download, Layers, Sparkles, Loader2, Calendar, Clock, Printer } from 'lucide-react';
+import { X, Info, ChevronDown, ChevronUp, FileText, Maximize2, Minimize2, LayoutGrid, ShieldAlert, Download, Layers, Sparkles, Loader2, Calendar, Clock, Printer, CheckCircle2, Building2 } from 'lucide-react';
 import { ALL_NUTRIENTS } from '../constants/nutrients';
 import { NUTRITION_LABELING_REQUIREMENTS, LabelRequirement } from '../constants/labelingRequirements';
 import { RecipeIngredient, EntityDetail, CustomServing } from '../types';
@@ -44,15 +44,21 @@ interface NutritionLabelProps {
   setIsPrintDeclarationsEnabled?: (enabled: boolean) => void;
   isPrintExpirationEnabled?: boolean;
   setIsPrintExpirationEnabled?: (enabled: boolean) => void;
+  isPrintKosherEnabled?: boolean;
+  setIsPrintKosherEnabled?: (enabled: boolean) => void;
+  isPrintEntitiesEnabled?: boolean;
+  setIsPrintEntitiesEnabled?: (enabled: boolean) => void;
   allergenUsage?: Record<string, { contains: Set<string>, mayContain: Set<string> }>;
   containsAllergens?: string[];
   mayContainAllergens?: string[];
   allergens?: any[];
+  kosherCertifications?: string[];
   selectedDeclarations?: string[];
   declarations?: any[];
   isIngredientInProductName?: (name: string) => boolean;
   showServingOnLabel?: boolean;
   isLiquid?: boolean;
+  onShowCalculationDetails?: (label: string, weight: number) => void;
   recipeName?: string;
   arabicName?: string;
   netWeight?: number;
@@ -102,6 +108,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
   isIngredientInProductName = (_name: string) => false,
   showServingOnLabel = false,
   isLiquid = false,
+  onShowCalculationDetails,
   recipeName = '',
   arabicName = '',
   recipeDescription = '',
@@ -117,6 +124,11 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
   isShelfLifeFromAi = false,
   isPrintExpirationEnabled = true,
   setIsPrintExpirationEnabled,
+  isPrintKosherEnabled = true,
+  setIsPrintKosherEnabled,
+  isPrintEntitiesEnabled = true,
+  setIsPrintEntitiesEnabled,
+  kosherCertifications = [],
   calorieCalculationMethod = 'standard',
   setCalorieCalculationMethod,
   energyValues = { standard: 0, formulated: 0 },
@@ -431,11 +443,27 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
     );
   };
 
+  const renderKosherInfo = (isForPrint: boolean = false) => {
+    if (!kosherCertifications || kosherCertifications.length === 0) return null;
+    if (!isPrintKosherEnabled) return null;
+    return (
+      <div className={`mt-4 space-y-1 text-right ${isForPrint ? 'text-[8pt]' : 'text-sm'}`}>
+        <p className="font-bold border-b border-stone-100 pb-1 mb-1">כשרות:</p>
+        <div className="flex flex-wrap gap-x-4 gap-y-1">
+          {kosherCertifications.map((cert, idx) => (
+            <span key={idx} className="italic text-stone-700">{cert}</span>
+          ))}
+        </div>
+      </div>
+    );
+  };
+
   const renderManufacturerInfo = (isForPrint: boolean = false) => {
     if (!entities || entities.length === 0) return null;
+    if (!isPrintEntitiesEnabled) return null;
     return (
       <div className={`mt-6 space-y-2 text-right ${isForPrint ? 'text-[8pt]' : 'text-sm'}`}>
-        <p className="font-bold border-b border-stone-100 pb-1 mb-2">פרטי יצרן / יבואן:</p>
+        <p className="font-bold border-b border-stone-100 pb-1 mb-2">פרטי יצרן / יבואן / משווק:</p>
         {entities.map((e, idx) => {
           let typeLabel = '';
           switch (e.type) {
@@ -1439,6 +1467,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
           )}
           
           <div style={{ marginTop: '30px' }}>
+            {renderKosherInfo(true)}
             {renderManufacturerInfo(true)}
             {renderShelfLifeLabelBlock(true)}
             {renderCategorizedDeclarations(true)}
@@ -1458,36 +1487,6 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
       <div id="label-building-data" className="bg-white rounded-[2rem] border border-stone-200 shadow-xl shadow-stone-100/50 p-6 sm:p-10 mt-8">
         <div className="flex items-center gap-3 pb-6 border-b-2 border-stone-100 mb-8">
           <FileText className="w-7 h-7 text-emerald-600" />
-        </div>
-
-        {/* Calorie Calculation Method Selector */}
-        <div className="mb-8 bg-slate-50/50 rounded-[2rem] p-6 border border-stone-100 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="space-y-1 text-right">
-            <label className="text-[10px] font-black text-stone-400 uppercase tracking-widest block">שיטת חישוב קלוריות לתווית</label>
-            <p className="text-[10px] text-stone-400">בחר את מקור הערך האנרגטי שיוצג בטבלה התזונתית (מוצג ל-100 גרם)</p>
-          </div>
-          <div className="flex gap-2 bg-white p-1 rounded-xl border border-stone-100">
-            <button
-              onClick={() => setCalorieCalculationMethod?.('standard')}
-              className={`px-4 py-2 rounded-lg transition-all flex flex-col items-center min-w-[120px] ${calorieCalculationMethod === 'standard' ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-900/10' : 'text-stone-400 hover:text-stone-600'}`}
-            >
-              <span className="text-[10px] font-black uppercase tracking-tight">לפי רכיבים</span>
-              <span className={`text-lg font-black ${calorieCalculationMethod === 'standard' ? 'text-white' : 'text-stone-600'}`}>
-                {Math.round(energyValues.standard)}
-              </span>
-              <span className="text-[9px] opacity-70">קלוריות</span>
-            </button>
-            <button
-              onClick={() => setCalorieCalculationMethod?.('formulated')}
-              className={`px-4 py-2 rounded-lg transition-all flex flex-col items-center min-w-[120px] ${calorieCalculationMethod === 'formulated' ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-900/10' : 'text-stone-400 hover:text-stone-600'}`}
-            >
-              <span className="text-[10px] font-black uppercase tracking-tight">לפי נוסחה</span>
-              <span className={`text-lg font-black ${calorieCalculationMethod === 'formulated' ? 'text-white' : 'text-stone-600'}`}>
-                {Math.round(energyValues.formulated)}
-              </span>
-              <span className="text-[9px] opacity-70">קלוריות</span>
-            </button>
-          </div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
@@ -1589,6 +1588,60 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
             <div className={`bg-stone-50/50 p-5 rounded-2xl border border-stone-100 shadow-sm transition-all min-h-[80px] flex items-center ${!isPrintLabelEnabled ? 'opacity-40 grayscale' : ''}`}>
                <p className="text-[11px] font-bold text-stone-500 italic leading-relaxed">
                  {isPrintLabelEnabled ? 'טבלת הערכים התזונתיים תצורף להדפסה' : 'טבלת הערכים התזונתיים לא תודפס (יוצגו רכיבים בלבד אם נבחרו)'}
+               </p>
+            </div>
+          </div>
+
+          {/* Kosher Print Toggle */}
+          <div className="space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-stone-400" />
+                <h5 className="text-[11px] font-black text-stone-600 uppercase tracking-widest">הדפסת כשרות</h5>
+              </div>
+              <label className="flex items-center gap-2 cursor-pointer group">
+                <div className="relative">
+                  <input 
+                    type="checkbox" 
+                    checked={isPrintKosherEnabled} 
+                    onChange={(e) => setIsPrintKosherEnabled?.(e.target.checked)}
+                    className="sr-only peer"
+                  />
+                  <div className="w-8 h-4.5 bg-stone-100 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-0.5 after:left-[2px] after:bg-white after:rounded-full after:h-3.5 after:w-3.5 after:transition-all peer-checked:bg-emerald-600 shadow-inner"></div>
+                </div>
+                <span className="text-[10px] font-black text-stone-400 uppercase tracking-tighter">פעיל להדפסה</span>
+              </label>
+            </div>
+            <div className={`bg-stone-50/50 p-5 rounded-2xl border border-stone-100 shadow-sm transition-all min-h-[80px] flex items-center ${!isPrintKosherEnabled ? 'opacity-40 grayscale' : ''}`}>
+               <p className="text-[11px] font-bold text-stone-500 italic leading-relaxed">
+                 {isPrintKosherEnabled ? 'מידע על כשרות יצורף להדפסה' : 'מידע על כשרות לא יודפס'}
+               </p>
+            </div>
+          </div>
+
+          {/* Business Info Print Toggle */}
+          <div className="space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Building2 className="w-4 h-4 text-stone-400" />
+                <h5 className="text-[11px] font-black text-stone-600 uppercase tracking-widest">הדפסת פרטי עסק</h5>
+              </div>
+              <label className="flex items-center gap-2 cursor-pointer group">
+                <div className="relative">
+                  <input 
+                    type="checkbox" 
+                    checked={isPrintEntitiesEnabled} 
+                    onChange={(e) => setIsPrintEntitiesEnabled?.(e.target.checked)}
+                    className="sr-only peer"
+                  />
+                  <div className="w-8 h-4.5 bg-stone-100 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-0.5 after:left-[2px] after:bg-white after:rounded-full after:h-3.5 after:w-3.5 after:transition-all peer-checked:bg-emerald-600 shadow-inner"></div>
+                </div>
+                <span className="text-[10px] font-black text-stone-400 uppercase tracking-tighter">פעיל להדפסה</span>
+              </label>
+            </div>
+            <div className={`bg-stone-50/50 p-5 rounded-2xl border border-stone-100 shadow-sm transition-all min-h-[80px] flex items-center ${!isPrintEntitiesEnabled ? 'opacity-40 grayscale' : ''}`}>
+               <p className="text-[11px] font-bold text-stone-500 italic leading-relaxed">
+                 {isPrintEntitiesEnabled ? 'פרטי יצרן/משווק/ארץ ייצור יצורפו להדפסה' : 'פרטי עסק לא יודפסו'}
                </p>
             </div>
           </div>
@@ -2111,6 +2164,8 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
 
                     {renderIngredientsList()}
                     {renderAllergensList()}
+                    {renderKosherInfo()}
+                    {renderManufacturerInfo()}
 
                     <div className="overflow-x-auto no-scrollbar border border-stone-100 rounded-2xl">
                       <table className={`w-full border-collapse text-sm ${!isPrintLabelEnabled ? 'opacity-30 grayscale' : ''}`} dir="rtl">
@@ -2122,15 +2177,21 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                                 {isArabicEnabled && <span className="text-[10px] text-stone-400 font-normal">بطاقة المعلومات الغذائية</span>}
                               </div>
                             </th>
-                            {displayServingSizes.map((item, idx) => {
-                              const size = typeof item === 'number' ? item : item.size;
-                              const label = typeof item === 'number' ? `ל-${size} ג'` : item.label;
-                              return (
-                                <th key={`inline-head-${size}-${idx}`} className="py-3 text-center font-black border-l border-black/10 px-4">
-                                  {label}
-                                </th>
-                              );
-                            })}
+                              {displayServingSizes.map((item, sIdx) => {
+                                const size = typeof item === 'number' ? item : item.size;
+                                const label = typeof item === 'number' ? `ל-${size} ג'` : item.label;
+                                return (
+                                  <th 
+                                    key={`inline-head-${size}-${sIdx}`} 
+                                    className="py-3 text-center font-black border-l border-black/10 px-4 group/col cursor-default hover:bg-stone-100 transition-colors"
+                                  >
+                                    <div className="flex flex-col">
+                                      <span>{label}</span>
+                                      <span className="text-[8px] text-stone-300 font-bold opacity-0 group-hover/col:opacity-100 transition-opacity">הדגשת עמודה</span>
+                                    </div>
+                                  </th>
+                                );
+                              })}
                           </tr>
                         </thead>
                         <tbody>
@@ -2178,8 +2239,16 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                                 {displayServingSizes.map((item, sIdx) => {
                                   const size = typeof item === 'number' ? item : item.size;
                                   return (
-                                    <td key={`inline-val-${size}-${sIdx}`} className="py-3 px-2 text-center border-l border-black/5" dir="ltr">
-                                      {getLabelValue(req as LabelRequirement, size) || '-'}
+                                    <td 
+                                      key={`inline-val-${size}-${sIdx}`} 
+                                      onClick={() => onShowCalculationDetails?.(req.item_he, size)}
+                                      className="py-3 px-2 text-center border-l border-black/5 hover:bg-emerald-50 hover:font-black cursor-pointer transition-all group/cell" 
+                                      dir="ltr"
+                                    >
+                                      <div className="relative">
+                                        {getLabelValue(req as LabelRequirement, size) || '-'}
+                                        <span className="absolute -top-4 left-1/2 -translate-x-1/2 text-[8px] text-emerald-600 font-black opacity-0 group-hover/cell:opacity-100 transition-opacity whitespace-nowrap">פירוט חישוב</span>
+                                      </div>
                                     </td>
                                   );
                                 })}
@@ -2191,6 +2260,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                     </div>
                     
                     <div className="space-y-4">
+                      {renderKosherInfo()}
                       {renderManufacturerInfo()}
                       {renderShelfLifeLabelBlock()}
                       {renderCategorizedDeclarations()}
@@ -2348,24 +2418,3 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
     };
 
 export default NutritionLabel;
-
-interface CheckCircle2Props {
-  className?: string;
-}
-
-const CheckCircle2: React.FC<CheckCircle2Props> = ({ className }) => (
-  <svg 
-    xmlns="http://www.w3.org/2000/svg" 
-    width="24" 
-    height="24" 
-    viewBox="0 0 24 24" 
-    fill="none" 
-    stroke="currentColor" 
-    strokeWidth="2" 
-    strokeLinecap="round" 
-    strokeLinejoin="round" 
-    className={className}
-  >
-    <path d="M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2 2 6.477 2 12s4.477 10 10 10z"/><path d="m9 12 2 2 4-4"/>
-  </svg>
-);

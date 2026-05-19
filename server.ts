@@ -29,15 +29,23 @@ async function retryWithBackoff<T>(fn: () => Promise<T>, maxRetries = 3): Promis
       return await fn();
     } catch (error: any) {
       lastError = error;
-      if (error?.status === 429 || error?.code === 429 || error?.message?.includes('429')) {
+      
+      // Retry on Rate Limit (429), Service Unavailable (503), or high demand
+      const isRateLimit = error?.status === 429 || error?.code === 429 || error?.message?.includes('429');
+      const isServiceUnavailable = error?.status === 503 || error?.code === 503 || error?.message?.includes('503');
+      const isHighDemand = error?.message?.toLowerCase().includes('high demand') || error?.message?.toLowerCase().includes('unavailable');
+
+      if (isRateLimit || isServiceUnavailable || isHighDemand) {
         // Check if it is a permanent quota exhaustion (Daily limit) vs transient rate limit
         if (error?.message?.toLowerCase().includes('quota') || error?.message?.toLowerCase().includes('exhausted')) {
           console.error(`[Gemini] Quota Exhausted: ${error.message}`);
           throw new Error("מכסת השימוש היומית בבינה מלאכותית הסתיימה. אנא נסה שוב מחר או השתמש במפתח API משלך.");
         }
 
+        if (i === maxRetries) throw error;
+
         const wait = Math.pow(2, i) * 1000 + Math.random() * 1000;
-        console.log(`[Gemini] Rate limited. Retrying in ${Math.round(wait)}ms (Attempt ${i + 1}/${maxRetries + 1})`);
+        console.log(`[Gemini] Transient error (${error.status || error.code}). Retrying in ${Math.round(wait)}ms (Attempt ${i + 1}/${maxRetries})`);
         await new Promise(resolve => setTimeout(resolve, wait));
         continue;
       }
@@ -148,7 +156,7 @@ async function startServer() {
   // Gemini API Routes
   app.post("/api/ai/analyze", async (req, res) => {
     try {
-      const { prompt, model = "gemini-flash-latest" } = req.body;
+      const { prompt, model = "gemini-3-flash-preview", config = {} } = req.body;
       console.log(`[Gemini] Starting analysis with model: ${model}`);
       
       if (!prompt) {
@@ -158,7 +166,10 @@ async function startServer() {
       const result = await retryWithBackoff(() => ai.models.generateContent({
         model: model,
         contents: prompt,
-        config: { responseMimeType: "application/json" }
+        config: { 
+          responseMimeType: "application/json",
+          ...config
+        }
       }));
 
       res.json({ text: result.text });
@@ -168,6 +179,123 @@ async function startServer() {
         error: error.message || "AI analysis failed",
         code: error.code || "unknown"
       });
+    }
+  });
+
+  app.post("/api/ai/recommend-shelf-life", async (req, res) => {
+    try {
+      const { name, description, ingredients, existingDeclarations } = req.body;
+      
+      const prompt = `
+        System Role:
+        אתה מומחה לבטיחות מזון וטכנולוגיית מזון. עליך להמליץ על חיי מדף (ימים) ועל הצהרות מתאימות למוצר מזון.
+        
+        Logic:
+        1. נתח את שם המוצר, התיאור והרכיבים כדי להבין את רמת הרגישות המיקרוביאלית (חלב, בשר, דגים -> רגישות גבוהה; רטבים, שימורים -> בינונית; יבשים -> נמוכה).
+        2. המלץ על מספר ימים ל"מומלץ לשימוש עד" (חיי מדף כלליים).
+        3. המלץ על מספר ימים ל"שימוש לאחר פתיחה".
+        4. המלץ על הצהרות בטיחותיות או תנאי אחסון שמתאימות למוצר וקשורות ישירות לחיי המדף (למשל: "יש לשמור בקירור", "לשמור במקום מוצל", "יש לצרוך תוך 3 ימים מהפתיחה"). אל תמליץ על הצהרות אלרגנים או הצהרות שיווקיות שאינן קשורות לתנאי שימור וחיי מדף.
+        5. הסבר את ההיגיון שלך בעברית, כולל התייחסות לרגישות המוצר.
+        
+        Input:
+        - שם המוצר: ${name}
+        - תיאור: ${description}
+        - רכיבים: ${ingredients.join(", ")}
+        - הצהרות קיימות: ${existingDeclarations.join(", ")}
+      `;
+
+      const result = await retryWithBackoff(() => ai.models.generateContent({
+        model: "gemini-3-flash-preview",
+        contents: prompt,
+        config: {
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: "OBJECT" as any, // Cast to any to avoid Type enum issues if not imported here
+            properties: {
+              best_before_days: { type: "NUMBER" as any },
+              shelf_life_after_opening_days: { type: "NUMBER" as any },
+              recommended_declarations: { 
+                type: "ARRAY" as any,
+                items: { type: "STRING" as any }
+              },
+              explanation: { type: "STRING" as any },
+              sensitivity: {
+                type: "OBJECT" as any,
+                properties: {
+                  level: { type: "STRING" as any, enum: ['high', 'medium', 'low'] },
+                  reason: { type: "STRING" as any }
+                },
+                required: ["level", "reason"]
+              }
+            },
+            required: ["best_before_days", "shelf_life_after_opening_days", "recommended_declarations", "explanation", "sensitivity"]
+          }
+        }
+      }));
+
+      res.json(JSON.parse(result.text));
+    } catch (error: any) {
+      console.error("[Gemini Shelf Life Error]:", error);
+      res.status(error.status || 500).json({ error: error.message });
+    }
+  });
+
+  app.post("/api/ai/recommend-packaging", async (req, res) => {
+    try {
+      const { name, description, weight } = req.body;
+      
+      const prompt = `
+        System Role:
+        אתה מומחה לאריזות מזון וטכנולוגיית ייצור. עליך להמליץ על סוג האריזה והמידות המתאימות ביותר למוצר מזון בהתבסס על השם, התיאור והמשקל שלו.
+        
+        Logic:
+        1. נתח את שם המוצר והתיאור כדי להבין את השוק והמוצרים הדומים לו (למשל: דגני בוקר -> תיבה, שתייה -> גליל, חטיף -> שקית שטוחה).
+        2. המלץ על סוג אריזה: 'box' (תיבה), 'cylinder' (גליל/בקבוק), או 'flat' (אריזה שטוחה/שקית).
+        3. המלץ על מידות הגיוניות בס"מ בהתאם למשקל (${weight} גרם).
+        4. ספק הסבר קצר בעברית למה בחרת באריזה זו ועל איזה מוצרים דומים זה מתבסס.
+        
+        Input:
+        - שם המוצר: ${name}
+        - תיאור: ${description}
+        - משקל נטו: ${weight} גרם
+        
+        Requirements:
+        - עבור 'box': ספק length, height, depth.
+        - עבור 'cylinder': ספק diameter, height.
+        - עבור 'flat': ספק width, height.
+        - כל המידות בס"מ.
+      `;
+
+      const result = await retryWithBackoff(() => ai.models.generateContent({
+        model: "gemini-3-flash-preview",
+        contents: prompt,
+        config: {
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: "OBJECT" as any,
+            properties: {
+              packaging_type: { type: "STRING" as any, enum: ['box', 'cylinder', 'flat'] },
+              dimensions: {
+                type: "OBJECT" as any,
+                properties: {
+                  length: { type: "NUMBER" as any },
+                  height: { type: "NUMBER" as any },
+                  depth: { type: "NUMBER" as any },
+                  diameter: { type: "NUMBER" as any },
+                  width: { type: "NUMBER" as any }
+                }
+              },
+              explanation: { type: "STRING" as any }
+            },
+            required: ["packaging_type", "dimensions", "explanation"]
+          }
+        }
+      }));
+
+      res.json(JSON.parse(result.text));
+    } catch (error: any) {
+      console.error("[Gemini Packaging Error]:", error);
+      res.status(error.status || 500).json({ error: error.message });
     }
   });
 
