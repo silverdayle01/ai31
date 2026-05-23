@@ -77,7 +77,9 @@ import {
   List,
   ArrowUpDown,
   Users,
-  User as UserIcon
+  User as UserIcon,
+  Lock,
+  Unlock,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { GoogleGenAI, Type, ThinkingLevel } from "@google/genai";
@@ -110,16 +112,535 @@ import { FoodCategoriesManager } from './components/FoodCategoriesManager';
 import { AllergenManager } from './components/AllergenManager';
 import { DeclarationManager } from './components/DeclarationManager';
 import { FontMaintenance } from './components/FontMaintenance';
+import { SaaSSettings } from './components/SaaSSettings';
+import { ANNEX_II_ALLERGENS, INITIAL_ALLERGEN_KEYWORDS } from './constants/allergens';
+import cookingFactorsJson from './constants/cooking_factors.json';
+
+// --- Static Fallbacks for Quota Limits ---
+const DEFAULT_COOKING_FACTORS: CookingFactor[] = (cookingFactorsJson as any[]).map((cf, i) => ({
+  id: `static_cf_${i}`,
+  category: cf.category || 'General',
+  process_name_he: cf.process_name_he,
+  process_name_en: cf.process_name_en || '',
+  yield_factor: cf.yield_factor,
+  description: cf.description || ''
+}));
+
+const DEFAULT_FOOD_ADDITIVES: FoodAdditive[] = [
+  { e_number: 'E202', name_he: 'פוטסיום סורבט', name_en: 'Potassium Sorbate', category_he: 'משמר', notes_he: 'נפוץ בריבות, רטבים ומאפים', is_allergen: false },
+  { e_number: 'E211', name_he: 'סודיום בנזואט', name_en: 'Sodium Benzoate', category_he: 'משמר', notes_he: 'מוגבל בכמות לפי קטגוריית מוצר', is_allergen: false },
+  { e_number: 'E300', name_he: 'חומצה אסקורבית', name_en: 'Ascorbic Acid', category_he: 'נוגד חמצון', notes_he: 'ויטמין C', is_allergen: false },
+  { e_number: 'E330', name_he: 'חומצת לימון', name_en: 'Citric Acid', category_he: 'מווסת חומציות', notes_he: 'שימוש נרחב מאוד', is_allergen: false },
+  { e_number: 'E415', name_he: 'קסנתן גאם', name_en: 'Xanthan Gum', category_he: 'מייצב ומסמיך', notes_he: 'GMP - מאושר ברוב המזונות', is_allergen: false },
+  { e_number: 'E440', name_he: 'פקטין', name_en: 'Pectin', category_he: 'מייצב ומקריש', notes_he: 'חיוני לייצור ריבות', is_allergen: false },
+  { e_number: 'E412', name_he: 'גואר גאם', name_en: 'Guar Gum', category_he: 'מסמיך', notes_he: 'מקור צמחי', is_allergen: false },
+  { e_number: 'E407', name_he: 'קראגינן', name_en: 'Carrageenan', category_he: 'מייצב', notes_he: 'נפוץ במוצרי חלב ורטבים', is_allergen: false },
+  { e_number: 'E422', name_he: 'גליצרול', name_en: 'Glycerol', category_he: 'חומר הלחה', notes_he: 'שומר על רכות במאפים', is_allergen: false },
+  { e_number: 'E500', name_he: 'סודיום קרבונט', name_en: 'Sodium Carbonates', category_he: 'מתפיח', notes_he: 'אבקת אפייה / סודה לשתייה', is_allergen: false },
+  { e_number: 'E150d', name_he: 'קרמל סולפיט אמוניה', name_en: 'Caramel IV', category_he: 'צבע מאכל', notes_he: 'מכיל סולפיטים - חשד לאלרגן בריכוז גבוה', is_allergen: true },
+  { e_number: 'E160a', name_he: 'בטא-קרוטן', name_en: 'Beta-carotene', category_he: 'צבע מאכל', notes_he: 'צבע צהוב-כתום טבעי', is_allergen: false },
+  { e_number: 'E162', name_he: 'אדום סלק', name_en: 'Beetroot Red', category_he: 'צבע מאכל', notes_he: 'צבע אדום טבעי', is_allergen: false },
+  { e_number: 'E220', name_he: 'גופרית דו-חמצנית', name_en: 'Sulphur Dioxide', category_he: 'משמר', notes_he: 'אלרגן חובה לסימון (סולפיטים)', is_allergen: true },
+  { e_number: 'E621', name_he: 'מונוסודיום גלוטמט', name_en: 'Monosodium Glutamate', category_he: 'מחזק טעם', notes_he: 'נפוץ בתבלינים וחטיפים', is_allergen: false },
+  { e_number: 'E950', name_he: 'אצסולפאם K', name_en: 'Acesulfame K', category_he: 'ממתיק', notes_he: 'ממתיק מלאכותי', is_allergen: false },
+  { e_number: 'E955', name_he: 'סוכרלוז', name_en: 'Sucralose', category_he: 'ממתיק', notes_he: 'יציב בחום', is_allergen: false },
+  { e_number: 'E322', name_he: 'לציטין', name_en: 'Lecithin', category_he: 'מתחלב', notes_he: 'בדרך כלל מסויה - אלרגן חובה לסימון', is_allergen: true },
+  { e_number: 'E450', name_he: 'דיפוספטים', name_en: 'Diphosphates', category_he: 'מתפיח ומייצב', notes_he: 'נפוץ בבשרים ומאפים', is_allergen: false },
+  { e_number: 'E471', name_he: 'מונו ודי-גליצרידים', name_en: 'Mono- and diglycerides', category_he: 'מתחלב', notes_he: 'משפר מרקם בלחם וגלידות', is_allergen: false }
+].map((add, i) => ({
+  id: `static_add_${i}`,
+  ...add
+}));
+
+const DEFAULT_FOOD_CATEGORIES: FoodCategory[] = [
+  { id: '1', category_name_he: 'משקאות קלים', description: 'משקאות לא אלכוהוליים בטעמים' },
+  { id: '2', category_name_he: 'מוצרי מאפה', description: 'לחמים, עוגות ומאפים' },
+  { id: '3', category_name_he: 'ממתקים', description: 'סוכריות, שוקולד ומוצרי קקאו' },
+  { id: '4', category_name_he: 'שימורי פירות וירקות', description: 'פירות וירקות מעובדים וארוזים' },
+  { id: '5', category_name_he: 'מוצרי בשר', description: 'בשר טחון, מעובד או מוכן לאכילה' },
+  { id: '6', category_name_he: 'שמנים ושומנים', description: 'מרגרינה, שמנים ותחליפי שמן' },
+  { id: '7', category_name_he: 'מוצרי חלב', description: 'גבינות, שמנת וקינוחי חלב' },
+  { id: '8', category_name_he: 'רטבים ותבלינים', description: 'מיונז, קטשופ ותערובות תיבול' },
+  { id: '9', category_name_he: 'גלידות וקינוחים', description: 'גלידות, קרחונים וקינוחים קפואים' },
+  { id: '10', category_name_he: 'חטיפים', description: 'חטיפים על בסיס דגנים או תפוחי אדמה' }
+];
+
+const DEFAULT_ALLERGENS: AllergenMaster[] = ANNEX_II_ALLERGENS.map(a => ({
+  id: a.id,
+  name_he: a.name_he,
+  name_en: a.name_en,
+  eu_ref_code: a.eu_ref_code,
+  is_active: a.is_active
+}));
+
+const DEFAULT_ALLERGEN_KEYWORDS: AllergenKeyword[] = Object.entries(INITIAL_ALLERGEN_KEYWORDS).flatMap(([allergen_id, list]) =>
+  list.map((kw, idx) => ({
+    id: `static_kw_${allergen_id}_${idx}`,
+    allergen_id,
+    keyword: kw.keyword,
+    is_exemption: kw.is_exemption,
+    notes: kw.notes
+  }))
+);
+
+const DEFAULT_DECLARATIONS_LIST: Declaration[] = [
+  'ללא שומן',
+  'ללא שומן רווי',
+  'דל כולסטרול',
+  'ללא סוכרים',
+  'דל נתרן',
+  'מופחת נתרן',
+  'מופחת קלוריות',
+  'עשיר בסידן',
+  'עשיר בברזל',
+  'ללא חומר משמר',
+  'מרכיבים טבעיים',
+  'לשמור במקום קריר יבש ומוצל',
+  'כדי לשמור על פריכות יש לסגור היטב',
+  'עלול להכיל עצמות',
+  'בתוספת ממתיק(ים)',
+  'דל שומן',
+  'דל שומן רווי',
+  'ללא שומן טראנס',
+  'דל סוכרים',
+  'ללא תוספת מלח',
+  'דל מאוד בנתרן',
+  'עשיר בחלבונים',
+  'עשיר בסיבים',
+  'ללא גלוטן',
+  'ללא צבעי מאכל',
+  'לאחר הפתיחה לשמור בכלי אטום',
+  'מוצר בהקפאה יש לשמור ב 18- מעלות',
+  'צריכת ילדים מומלצת בהשגחת מבוגר',
+  'צריכה מופרזת עלולה לגרום לפעילות מעיים מוגברת',
+  'בתוספת סוכר(ים) וממתיק(ים)'
+].map((text, i) => ({
+  id: `static_decl_${i}`,
+  text,
+  category: 'כללי'
+}));
+
+const DEFAULT_ADDITIVE_LIMITS: AdditiveLimit[] = [
+  { id: 'static_lim_1', additive_id: 'E202', category_id: '1', max_level_mg_kg: 1000, is_gmp: false },
+  { id: 'static_lim_2', additive_id: 'E211', category_id: '1', max_level_mg_kg: 150, is_gmp: false },
+  { id: 'static_lim_3', additive_id: 'E202', category_id: '2', max_level_mg_kg: 2000, is_gmp: false },
+  { id: 'static_lim_4', additive_id: 'E202', category_id: '4', max_level_mg_kg: 1000, is_gmp: false },
+  { id: 'static_lim_5', additive_id: 'E300', category_id: '2', is_gmp: true },
+  { id: 'static_lim_6', additive_id: 'E330', category_id: '2', is_gmp: true }
+];
+
+const DEFAULT_FOODS: Food[] = [
+  {
+    id: `static_food_flour`,
+    source: 'USDA',
+    sourceRecordId: '123456',
+    dataType: 'sr_legacy',
+    nameEn: 'Wheat flour, white',
+    nameHe: 'קמח חיטה לבן',
+    category: 'מוצרי מאפה',
+    baseUnit: 'g',
+    publicationDate: '2023-01-01',
+    lastSyncedAt: new Date().toISOString(),
+    containsAllergens: ['1'],
+    mayContainAllergens: [],
+    nutrients: [
+      { code: 'energy_kcal', name_en: 'Energy', name_he: 'אנרגיה', value: 364, unit_en: 'kcal', unit_he: 'קלוריות', basis: '100g' },
+      { code: 'protein_g', name_en: 'Protein', name_he: 'חלבונים', value: 10.3, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+      { code: 'carbs_g', name_en: 'Total Carbohydrate', name_he: 'סך הפחמימות', value: 76.3, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+      { code: 'sugars_g', name_en: 'Sugars', name_he: 'סוכרים', value: 0.27, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+      { code: 'fat_g', name_en: 'Total Fat', name_he: 'סך השומנים', value: 0.98, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+      { code: 'saturated_fat_g', name_en: 'Saturated Fat', name_he: 'חומצות שומן רוויות', value: 0.15, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+      { code: 'sodium_mg', name_en: 'Sodium', name_he: 'נתרן', value: 2, unit_en: 'mg', unit_he: 'מיליגרם', basis: '100g' }
+    ],
+    nutrientsSummary: {
+      energy_kcal: 364,
+      protein_g: 10.3,
+      carbs_g: 76.3,
+      sugars_g: 0.27,
+      fat_g: 0.98,
+      saturated_fat_g: 0.15,
+      sodium_mg: 2
+    }
+  },
+  {
+    id: `static_food_sugar`,
+    source: 'USDA',
+    sourceRecordId: '123457',
+    dataType: 'sr_legacy',
+    nameEn: 'Sugar, granulated',
+    nameHe: 'סוכר לבן',
+    category: 'ממתקים',
+    baseUnit: 'g',
+    publicationDate: '2023-01-01',
+    lastSyncedAt: new Date().toISOString(),
+    containsAllergens: [],
+    mayContainAllergens: [],
+    nutrients: [
+      { code: 'energy_kcal', name_en: 'Energy', name_he: 'אנרגיה', value: 387, unit_en: 'kcal', unit_he: 'קלוריות', basis: '100g' },
+      { code: 'protein_g', name_en: 'Protein', name_he: 'חלבונים', value: 0, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+      { code: 'carbs_g', name_en: 'Total Carbohydrate', name_he: 'סך הפחמימות', value: 99.98, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+      { code: 'sugars_g', name_en: 'Sugars', name_he: 'סוכרים', value: 99.98, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+      { code: 'fat_g', name_en: 'Total Fat', name_he: 'סך השומנים', value: 0, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+      { code: 'saturated_fat_g', name_en: 'Saturated Fat', name_he: 'חומצות שומן רוויות', value: 0, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+      { code: 'sodium_mg', name_en: 'Sodium', name_he: 'נתרן', value: 1, unit_en: 'mg', unit_he: 'מיליגרם', basis: '100g' }
+    ],
+    nutrientsSummary: {
+      energy_kcal: 387,
+      protein_g: 0,
+      carbs_g: 99.98,
+      sugars_g: 99.98,
+      fat_g: 0,
+      saturated_fat_g: 0,
+      sodium_mg: 1
+    }
+  },
+  {
+    id: `static_food_water`,
+    source: 'USDA',
+    sourceRecordId: '123458',
+    dataType: 'sr_legacy',
+    nameEn: 'Water, tap',
+    nameHe: 'מים',
+    category: 'משקאות קלים',
+    baseUnit: 'g',
+    publicationDate: '2023-01-01',
+    lastSyncedAt: new Date().toISOString(),
+    containsAllergens: [],
+    mayContainAllergens: [],
+    nutrients: [
+      { code: 'energy_kcal', name_en: 'Energy', name_he: 'אנרגיה', value: 0, unit_en: 'kcal', unit_he: 'קלוריות', basis: '100g' },
+      { code: 'protein_g', name_en: 'Protein', name_he: 'חלבונים', value: 0, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+      { code: 'carbs_g', name_en: 'Total Carbohydrate', name_he: 'סך הפחמימות', value: 0, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+      { code: 'sugars_g', name_en: 'Sugars', name_he: 'סוכרים', value: 0, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+      { code: 'fat_g', name_en: 'Total Fat', name_he: 'סך השומנים', value: 0, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+      { code: 'saturated_fat_g', name_en: 'Saturated Fat', name_he: 'חומצות שומן רוויות', value: 0, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+      { code: 'sodium_mg', name_en: 'Sodium', name_he: 'נתרן', value: 0, unit_en: 'mg', unit_he: 'מיליגרם', basis: '100g' }
+    ],
+    nutrientsSummary: {
+      energy_kcal: 0,
+      protein_g: 0,
+      carbs_g: 0,
+      sugars_g: 0,
+      fat_g: 0,
+      saturated_fat_g: 0,
+      sodium_mg: 0
+    }
+  },
+  {
+    id: `static_food_oil`,
+    source: 'USDA',
+    sourceRecordId: '123459',
+    dataType: 'sr_legacy',
+    nameEn: 'Canola oil',
+    nameHe: 'שמן קנולה',
+    category: 'שמנים ושומנים',
+    baseUnit: 'g',
+    publicationDate: '2023-01-01',
+    lastSyncedAt: new Date().toISOString(),
+    containsAllergens: [],
+    mayContainAllergens: [],
+    nutrients: [
+      { code: 'energy_kcal', name_en: 'Energy', name_he: 'אנרגיה', value: 884, unit_en: 'kcal', unit_he: 'קלוריות', basis: '100g' },
+      { code: 'protein_g', name_en: 'Protein', name_he: 'חלבונים', value: 0, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+      { code: 'carbs_g', name_en: 'Total Carbohydrate', name_he: 'סך הפחמימות', value: 0, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+      { code: 'sugars_g', name_en: 'Sugars', name_he: 'סוכרים', value: 0, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+      { code: 'fat_g', name_en: 'Total Fat', name_he: 'סך השומנים', value: 100, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+      { code: 'saturated_fat_g', name_en: 'Saturated Fat', name_he: 'חומצות שומן רוויות', value: 7.37, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+      { code: 'sodium_mg', name_en: 'Sodium', name_he: 'נתרן', value: 0, unit_en: 'mg', unit_he: 'מיליגרם', basis: '100g' }
+    ],
+    nutrientsSummary: {
+      energy_kcal: 884,
+      protein_g: 0,
+      carbs_g: 0,
+      sugars_g: 0,
+      fat_g: 100,
+      saturated_fat_g: 7.37,
+      sodium_mg: 0
+    }
+  },
+  {
+    id: `static_food_salt`,
+    source: 'USDA',
+    sourceRecordId: '123460',
+    dataType: 'sr_legacy',
+    nameEn: 'Salt, table',
+    nameHe: 'מלח שולחני',
+    category: 'רטבים ותבלינים',
+    baseUnit: 'g',
+    publicationDate: '2023-01-01',
+    lastSyncedAt: new Date().toISOString(),
+    containsAllergens: [],
+    mayContainAllergens: [],
+    nutrients: [
+      { code: 'energy_kcal', name_en: 'Energy', name_he: 'אנרגיה', value: 0, unit_en: 'kcal', unit_he: 'קלוריות', basis: '100g' },
+      { code: 'protein_g', name_en: 'Protein', name_he: 'חלבונים', value: 0, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+      { code: 'carbs_g', name_en: 'Total Carbohydrate', name_he: 'סך הפחמימות', value: 0, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+      { code: 'sugars_g', name_en: 'Sugars', name_he: 'סוכרים', value: 0, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+      { code: 'fat_g', name_en: 'Total Fat', name_he: 'סך השומנים', value: 0, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+      { code: 'saturated_fat_g', name_en: 'Saturated Fat', name_he: 'חומצות שומן רוויות', value: 0, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+      { code: 'sodium_mg', name_en: 'Sodium', name_he: 'נתרן', value: 38758, unit_en: 'mg', unit_he: 'מיליגרם', basis: '100g' }
+    ],
+    nutrientsSummary: {
+      energy_kcal: 0,
+      protein_g: 0,
+      carbs_g: 0,
+      sugars_g: 0,
+      fat_g: 0,
+      saturated_fat_g: 0,
+      sodium_mg: 38758
+    }
+  },
+  {
+    id: `static_food_strawberry`,
+    source: 'USDA',
+    sourceRecordId: '123461',
+    dataType: 'sr_legacy',
+    nameEn: 'Strawberries, raw',
+    nameHe: 'תות שדה טרי',
+    category: 'שימורי פירות וירקות',
+    baseUnit: 'g',
+    publicationDate: '2023-01-01',
+    lastSyncedAt: new Date().toISOString(),
+    containsAllergens: [],
+    mayContainAllergens: [],
+    nutrients: [
+      { code: 'energy_kcal', name_en: 'Energy', name_he: 'אנרגיה', value: 32, unit_en: 'kcal', unit_he: 'קלוריות', basis: '100g' },
+      { code: 'protein_g', name_en: 'Protein', name_he: 'חלבונים', value: 0.67, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+      { code: 'carbs_g', name_en: 'Total Carbohydrate', name_he: 'סך הפחמימות', value: 7.68, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+      { code: 'sugars_g', name_en: 'Sugars', name_he: 'סוכרים', value: 4.89, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+      { code: 'fat_g', name_en: 'Total Fat', name_he: 'סך השומנים', value: 0.3, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+      { code: 'saturated_fat_g', name_en: 'Saturated Fat', name_he: 'חומצות שומן רוויות', value: 0.015, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+      { code: 'sodium_mg', name_en: 'Sodium', name_he: 'נתרן', value: 1, unit_en: 'mg', unit_he: 'מיליגרם', basis: '100g' }
+    ],
+    nutrientsSummary: {
+      energy_kcal: 32,
+      protein_g: 0.67,
+      carbs_g: 7.68,
+      sugars_g: 4.89,
+      fat_g: 0.3,
+      saturated_fat_g: 0.015,
+      sodium_mg: 1
+    }
+  },
+  {
+    id: `static_food_milk`,
+    source: 'USDA',
+    sourceRecordId: '123462',
+    dataType: 'sr_legacy',
+    nameEn: 'Milk, whole, 3.25% milkfat',
+    nameHe: 'חלב בקר 3%',
+    category: 'מוצרי חלב',
+    baseUnit: 'g',
+    publicationDate: '2023-01-01',
+    lastSyncedAt: new Date().toISOString(),
+    containsAllergens: ['7'],
+    mayContainAllergens: [],
+    nutrients: [
+      { code: 'energy_kcal', name_en: 'Energy', name_he: 'אנרגיה', value: 61, unit_en: 'kcal', unit_he: 'קלוריות', basis: '100g' },
+      { code: 'protein_g', name_en: 'Protein', name_he: 'חלבונים', value: 3.15, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+      { code: 'carbs_g', name_en: 'Total Carbohydrate', name_he: 'סך הפחמימות', value: 4.8, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+      { code: 'sugars_g', name_en: 'Sugars', name_he: 'סוכרים', value: 5.05, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+      { code: 'fat_g', name_en: 'Total Fat', name_he: 'סך השומנים', value: 3.25, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+      { code: 'saturated_fat_g', name_en: 'Saturated Fat', name_he: 'חומצות שומן רוויות', value: 1.86, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+      { code: 'sodium_mg', name_en: 'Sodium', name_he: 'נתרן', value: 44, unit_en: 'mg', unit_he: 'מיליגרם', basis: '100g' }
+    ],
+    nutrientsSummary: {
+      energy_kcal: 61,
+      protein_g: 3.15,
+      carbs_g: 4.8,
+      sugars_g: 5.05,
+      fat_g: 3.25,
+      saturated_fat_g: 1.86,
+      sodium_mg: 44
+    }
+  },
+  {
+    id: `static_food_yeast`,
+    source: 'USDA',
+    sourceRecordId: '123463',
+    dataType: 'sr_legacy',
+    nameEn: 'Yeast, dry',
+    nameHe: 'שמרים יבשים',
+    category: 'מוצרי מאפה',
+    baseUnit: 'g',
+    publicationDate: '2023-01-01',
+    lastSyncedAt: new Date().toISOString(),
+    containsAllergens: [],
+    mayContainAllergens: [],
+    nutrients: [
+      { code: 'energy_kcal', name_en: 'Energy', name_he: 'אנרגיה', value: 325, unit_en: 'kcal', unit_he: 'קלוריות', basis: '100g' },
+      { code: 'protein_g', name_en: 'Protein', name_he: 'חלבונים', value: 40.4, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+      { code: 'carbs_g', name_en: 'Total Carbohydrate', name_he: 'סך הפחמימות', value: 41.2, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+      { code: 'sugars_g', name_en: 'Sugars', name_he: 'סוכרים', value: 0, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+      { code: 'fat_g', name_en: 'Total Fat', name_he: 'סך השומנים', value: 7.6, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+      { code: 'saturated_fat_g', name_en: 'Saturated Fat', name_he: 'חומצות שומן רוויות', value: 1.4, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+      { code: 'sodium_mg', name_en: 'Sodium', name_he: 'נתרן', value: 51, unit_en: 'mg', unit_he: 'מיליגרם', basis: '100g' }
+    ],
+    nutrientsSummary: {
+      energy_kcal: 325,
+      protein_g: 40.4,
+      carbs_g: 41.2,
+      sugars_g: 0,
+      fat_g: 7.6,
+      saturated_fat_g: 1.4,
+      sodium_mg: 51
+    }
+  }
+];
+
+const DEFAULT_RECIPES: Recipe[] = [
+  {
+    id: 'static_recipe_bread',
+    name: 'לחם לבן מסורתי',
+    totalWeight: 1000,
+    status: 'active',
+    userId: 'default',
+    isCompositeIngredient: false,
+    ingredients: [
+      {
+        instanceId: 'bread_ing_1',
+        foodId: 'static_food_flour',
+        nameHe: 'קמח חיטה לבן',
+        weight: 600,
+        nutrients: [
+          { code: 'energy_kcal', name_en: 'Energy', name_he: 'אנרגיה', value: 364, unit_en: 'kcal', unit_he: 'קלוריות', basis: '100g' },
+          { code: 'protein_g', name_en: 'Protein', name_he: 'חלבונים', value: 10.3, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+          { code: 'carbs_g', name_en: 'Total Carbohydrate', name_he: 'סך הפחמימות', value: 76.3, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+          { code: 'sugars_g', name_en: 'Sugars', name_he: 'סוכרים', value: 0.27, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+          { code: 'fat_g', name_en: 'Total Fat', name_he: 'סך השומנים', value: 0.98, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+          { code: 'saturated_fat_g', name_en: 'Saturated Fat', name_he: 'חומצות שומן רוויות', value: 0.15, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+          { code: 'sodium_mg', name_en: 'Sodium', name_he: 'נתרן', value: 2, unit_en: 'mg', unit_he: 'מיליגרם', basis: '100g' }
+        ]
+      },
+      {
+        instanceId: 'bread_ing_2',
+        foodId: 'static_food_water',
+        nameHe: 'מים',
+        weight: 370,
+        nutrients: [
+          { code: 'energy_kcal', name_en: 'Energy', name_he: 'אנרגיה', value: 0, unit_en: 'kcal', unit_he: 'קלוריות', basis: '100g' },
+          { code: 'protein_g', name_en: 'Protein', name_he: 'חלבונים', value: 0, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+          { code: 'carbs_g', name_en: 'Total Carbohydrate', name_he: 'סך הפחמימות', value: 0, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+          { code: 'sugars_g', name_en: 'Sugars', name_he: 'סוכרים', value: 0, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+          { code: 'fat_g', name_en: 'Total Fat', name_he: 'סך השומנים', value: 0, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+          { code: 'saturated_fat_g', name_en: 'Saturated Fat', name_he: 'חומצות שומן רוויות', value: 0, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+          { code: 'sodium_mg', name_en: 'Sodium', name_he: 'נתרן', value: 0, unit_en: 'mg', unit_he: 'מיליגרם', basis: '100g' }
+        ]
+      },
+      {
+        instanceId: 'bread_ing_3',
+        foodId: 'static_food_yeast',
+        nameHe: 'שמרים יבשים',
+        weight: 15,
+        nutrients: [
+          { code: 'energy_kcal', name_en: 'Energy', name_he: 'אנרגיה', value: 325, unit_en: 'kcal', unit_he: 'קלוריות', basis: '100g' },
+          { code: 'protein_g', name_en: 'Protein', name_he: 'חלבונים', value: 40.4, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+          { code: 'carbs_g', name_en: 'Total Carbohydrate', name_he: 'סך הפחמימות', value: 41.2, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+          { code: 'sugars_g', name_en: 'Sugars', name_he: 'סוכרים', value: 0, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+          { code: 'fat_g', name_en: 'Total Fat', name_he: 'סך השומנים', value: 7.6, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+          { code: 'saturated_fat_g', name_en: 'Saturated Fat', name_he: 'חומצות שומן רוויות', value: 1.4, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+          { code: 'sodium_mg', name_en: 'Sodium', name_he: 'נתרן', value: 51, unit_en: 'mg', unit_he: 'מיליגרם', basis: '100g' }
+        ]
+      },
+      {
+        instanceId: 'bread_ing_4',
+        foodId: 'static_food_salt',
+        nameHe: 'מלח שולחני',
+        weight: 15,
+        nutrients: [
+          { code: 'energy_kcal', name_en: 'Energy', name_he: 'אנרגיה', value: 0, unit_en: 'kcal', unit_he: 'קלוריות', basis: '100g' },
+          { code: 'protein_g', name_en: 'Protein', name_he: 'חלבונים', value: 0, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+          { code: 'carbs_g', name_en: 'Total Carbohydrate', name_he: 'סך הפחמימות', value: 0, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+          { code: 'sugars_g', name_en: 'Sugars', name_he: 'סוכרים', value: 0, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+          { code: 'fat_g', name_en: 'Total Fat', name_he: 'סך השומנים', value: 0, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+          { code: 'saturated_fat_g', name_en: 'Saturated Fat', name_he: 'חומצות שומן רוויות', value: 0, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+          { code: 'sodium_mg', name_en: 'Sodium', name_he: 'נתרן', value: 38758, unit_en: 'mg', unit_he: 'מיליגרם', basis: '100g' }
+        ]
+      }
+    ],
+    nutrientsSummary: {
+      energy_kcal: 224,
+      protein_g: 6.8,
+      carbs_g: 46.5,
+      sugars_g: 0.16,
+      fat_g: 0.7,
+      saturated_fat_g: 0.1,
+      sodium_mg: 582
+    },
+    labelConfig: {
+      selectedNutrients: ['energy_kcal', 'protein_g', 'carbs_g', 'sugars_g', 'fat_g', 'saturated_fat_g', 'sodium_mg'],
+      servingSize: 100,
+      showLabel: true
+    }
+  },
+  {
+    id: 'static_recipe_jam',
+    name: 'ריבת תות שדה',
+    totalWeight: 1000,
+    status: 'active',
+    userId: 'default',
+    isCompositeIngredient: false,
+    ingredients: [
+      {
+        instanceId: 'jam_ing_1',
+        foodId: 'static_food_strawberry',
+        nameHe: 'תות שדה טרי',
+        weight: 600,
+        nutrients: [
+          { code: 'energy_kcal', name_en: 'Energy', name_he: 'אנרגיה', value: 32, unit_en: 'kcal', unit_he: 'קלוריות', basis: '100g' },
+          { code: 'protein_g', name_en: 'Protein', name_he: 'חלבונים', value: 0.67, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+          { code: 'carbs_g', name_en: 'Total Carbohydrate', name_he: 'סך הפחמימות', value: 7.68, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+          { code: 'sugars_g', name_en: 'Sugars', name_he: 'סוכרים', value: 4.89, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+          { code: 'fat_g', name_en: 'Total Fat', name_he: 'סך השומנים', value: 0.3, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+          { code: 'saturated_fat_g', name_en: 'Saturated Fat', name_he: 'חומצות שומן רוויות', value: 0.015, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+          { code: 'sodium_mg', name_en: 'Sodium', name_he: 'נתרן', value: 1, unit_en: 'mg', unit_he: 'מיליגרם', basis: '100g' }
+        ]
+      },
+      {
+        instanceId: 'jam_ing_2',
+        foodId: 'static_food_sugar',
+        nameHe: 'סוכר לבן',
+        weight: 400,
+        nutrients: [
+          { code: 'energy_kcal', name_en: 'Energy', name_he: 'אנרגיה', value: 387, unit_en: 'kcal', unit_he: 'קלוריות', basis: '100g' },
+          { code: 'protein_g', name_en: 'Protein', name_he: 'חלבונים', value: 0, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+          { code: 'carbs_g', name_en: 'Total Carbohydrate', name_he: 'סך הפחמימות', value: 99.98, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+          { code: 'sugars_g', name_en: 'Sugars', name_he: 'סוכרים', value: 99.98, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+          { code: 'fat_g', name_en: 'Total Fat', name_he: 'סך השומנים', value: 0, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+          { code: 'saturated_fat_g', name_en: 'Saturated Fat', name_he: 'חומצות שומן רוויות', value: 0, unit_en: 'g', unit_he: 'גרם', basis: '100g' },
+          { code: 'sodium_mg', name_en: 'Sodium', name_he: 'נתרן', value: 1, unit_en: 'mg', unit_he: 'מיליגרם', basis: '100g' }
+        ]
+      }
+    ],
+    nutrientsSummary: {
+      energy_kcal: 174,
+      protein_g: 0.4,
+      carbs_g: 44.6,
+      sugars_g: 42.9,
+      fat_g: 0.18,
+      saturated_fat_g: 0.01,
+      sodium_mg: 1
+    },
+    labelConfig: {
+      selectedNutrients: ['energy_kcal', 'protein_g', 'carbs_g', 'sugars_g', 'fat_g', 'saturated_fat_g', 'sodium_mg'],
+      servingSize: 100,
+      showLabel: true
+    }
+  }
+];
 
 // --- Error Handling ---
-enum OperationType {
-  CREATE = 'create',
-  UPDATE = 'update',
-  DELETE = 'delete',
-  LIST = 'list',
-  GET = 'get',
-  WRITE = 'write',
-}
+const OperationType = {
+  CREATE: 'create',
+  UPDATE: 'update',
+  DELETE: 'delete',
+  LIST: 'list',
+  GET: 'get',
+  WRITE: 'write',
+  READ: 'read'
+} as const;
+
+type OperationType = typeof OperationType[keyof typeof OperationType];
 
 interface FirestoreErrorInfo {
   error: string;
@@ -142,14 +663,24 @@ interface FirestoreErrorInfo {
 
 function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null) {
   const errorMessage = error instanceof Error ? error.message : String(error);
+  const lowerMessage = errorMessage.toLowerCase();
   
-  // Check for quota exceeded error
-  const isQuotaExceeded = errorMessage.includes('resource-exhausted') || 
-                          errorMessage.includes('Quota exceeded') ||
-                          errorMessage.includes('quota metric');
+  // Check for quota exceeded error in a robust, case-insensitive way
+  const isQuotaExceeded = lowerMessage.includes('quota') || 
+                          lowerMessage.includes('resource-exhausted') ||
+                          lowerMessage.includes('מכסת');
+
+  let hebrewErrorMessage = errorMessage;
+  if (isQuotaExceeded) {
+    if (operationType === OperationType.LIST || operationType === OperationType.READ) {
+      hebrewErrorMessage = 'מכסת הקריאה היומית של Firestore הסתיימה. אם שידרגת לתוכנית Blaze כרגע, ייתכן שיידרשו מספר דקות לעדכון המערכת. נסה לרענן את הדף.';
+    } else {
+      hebrewErrorMessage = 'מכסת הכתיבה היומית של Firestore הסתיימה. אם שידרגת לתוכנית Blaze כרגע, ייתכן שיידרשו מספר דקות לעדכון המערכת. נסה לרענן את הדף.';
+    }
+  }
 
   const errInfo: FirestoreErrorInfo = {
-    error: isQuotaExceeded ? 'מכסת הכתיבה היומית של Firestore הסתיימה. הפעולה הופסקה. תוכל להמשיך מחר או לשדרג את התוכנית.' : errorMessage,
+    error: hebrewErrorMessage,
     authInfo: {
       userId: auth.currentUser?.uid,
       email: auth.currentUser?.email,
@@ -166,7 +697,22 @@ function handleFirestoreError(error: unknown, operationType: OperationType, path
     operationType,
     path
   }
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  
+  console.error('Firestore Error Details:', errInfo);
+
+  if (isQuotaExceeded) {
+    // Notify the UI using a custom event and return gracefully to avoid crashing the app
+    const event = new CustomEvent('firestore-quota-exceeded', { 
+      detail: { 
+        message: hebrewErrorMessage,
+        operationType 
+      } 
+    });
+    window.dispatchEvent(event);
+    return;
+  }
+  
+  // If it's a regular error, we throw to let ErrorBoundary catch if it's top-level
   throw new Error(JSON.stringify(errInfo));
 }
 
@@ -206,7 +752,7 @@ class ErrorBoundary extends (React.Component as any) {
       try {
         const errorData = JSON.parse(this.state.error.message);
         errorMessage = errorData.error;
-        if (errorMessage.includes('מכסת הכתיבה היומית')) {
+        if (errorMessage.includes('מכסת הכתיבה היומית') || errorMessage.includes('מכסת הקריאה היומית')) {
           isQuotaError = true;
         }
       } catch (e) {
@@ -261,7 +807,8 @@ function App() {
     foods: 'read',
     maintenance: 'read',
     users: 'none',
-    settings: 'none'
+    settings: 'none',
+    help: 'read'
   });
 
   const hasPermission = (module: keyof UserPermissions, type: 'read' | 'write' = 'read') => {
@@ -273,7 +820,18 @@ function App() {
   };
 
   const [isAuthReady, setIsAuthReady] = useState(false);
-  const [foods, setFoods] = useState<Food[]>([]);
+  const [foods, setFoods] = useState<Food[]>(() => {
+    const cached = localStorage.getItem('cached_foods');
+    if (cached) {
+      try {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      } catch (e) {
+        console.error("Failed to parse cached foods, using defaults:", e);
+      }
+    }
+    return DEFAULT_FOODS;
+  });
   const [users, setUsers] = useState<any[]>([]);
   const [loginError, setLoginError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
@@ -314,17 +872,43 @@ function App() {
   const [foodToDelete, setFoodToDelete] = useState<Food | null>(null);
   const [activeTab, setActiveTab] = useState<AppTab>('dashboard');
   const [maintenanceTab, setMaintenanceTab] = useState<'cooking_factors' | 'food_additives' | 'allergens' | 'food_categories' | 'declarations' | 'font_standards'>('cooking_factors');
-  const [recipes, setRecipes] = useState<Recipe[]>([]);
-  const [cookingFactors, setCookingFactors] = useState<CookingFactor[]>([]);
-  const [foodAdditives, setFoodAdditives] = useState<FoodAdditive[]>([]);
-  const [foodCategories, setFoodCategories] = useState<FoodCategory[]>([]);
-  const [additiveLimits, setAdditiveLimits] = useState<AdditiveLimit[]>([]);
-  const [allergens, setAllergens] = useState<AllergenMaster[]>([]);
-  const [allergenKeywords, setAllergenKeywords] = useState<AllergenKeyword[]>([]);
-  const [declarations, setDeclarations] = useState<Declaration[]>([]);
+  const [recipes, setRecipes] = useState<Recipe[]>(() => {
+    const cached = localStorage.getItem('cached_recipes');
+    if (cached) {
+      try {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      } catch (e) {
+        console.error("Failed to parse cached recipes, using defaults:", e);
+      }
+    }
+    return DEFAULT_RECIPES;
+  });
+  const [cookingFactors, setCookingFactors] = useState<CookingFactor[]>(DEFAULT_COOKING_FACTORS);
+  const [foodAdditives, setFoodAdditives] = useState<FoodAdditive[]>(DEFAULT_FOOD_ADDITIVES);
+  const [foodCategories, setFoodCategories] = useState<FoodCategory[]>(DEFAULT_FOOD_CATEGORIES);
+  const [additiveLimits, setAdditiveLimits] = useState<AdditiveLimit[]>(DEFAULT_ADDITIVE_LIMITS);
+  const [allergens, setAllergens] = useState<AllergenMaster[]>(DEFAULT_ALLERGENS);
+  const [allergenKeywords, setAllergenKeywords] = useState<AllergenKeyword[]>(DEFAULT_ALLERGEN_KEYWORDS);
+  const [declarations, setDeclarations] = useState<Declaration[]>(DEFAULT_DECLARATIONS_LIST);
   const [isSeeding, setIsSeeding] = useState(false);
-  const [isRecipeModalOpen, setIsRecipeModalOpen] = useState(false);
-  const [editingRecipe, setEditingRecipe] = useState<Recipe | null>(null);
+  const [activeRecipeEditors, setActiveRecipeEditors] = useState<{ id: string, initialRecipe: Recipe | null }[]>([]);
+  const openRecipeEditor = (recipe: Recipe | null = null) => {
+    // If recipe is already being edited, focus that editor
+    if (recipe && recipe.id) {
+      const existing = activeRecipeEditors.find(e => e.initialRecipe?.id === recipe.id);
+      if (existing) {
+        // Move to end to bring to front
+        setActiveRecipeEditors(prev => [...prev.filter(e => e.id !== existing.id), existing]);
+        return;
+      }
+    }
+    setActiveRecipeEditors(prev => [...prev, { id: `editor-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`, initialRecipe: recipe }]);
+  };
+
+  const closeRecipeEditor = (editorId: string) => {
+    setActiveRecipeEditors(prev => prev.filter(e => e.id !== editorId));
+  };
   const [newlyCreatedFoodForRecipe, setNewlyCreatedFoodForRecipe] = useState<Food | null>(null);
   const [recipeToDelete, setRecipeToDelete] = useState<Recipe | null>(null);
   const [userToEditPermissions, setUserToEditPermissions] = useState<SystemUser | null>(null);
@@ -339,12 +923,26 @@ function App() {
   const [recipeSortConfig, setRecipeSortConfig] = useState<{ key: string; direction: 'asc' | 'desc' }>({ key: 'name', direction: 'asc' });
   const [foodViewMode, setFoodViewMode] = useState<'grid' | 'table'>('grid');
   const [foodSortConfig, setFoodSortConfig] = useState<{ key: string; direction: 'asc' | 'desc' }>({ key: 'nameHe', direction: 'asc' });
+  const [quotaError, setQuotaError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const handleQuotaErrorEvent = (e: Event) => {
+      const customEvent = e as CustomEvent;
+      if (customEvent.detail?.message) {
+        setQuotaError(customEvent.detail.message);
+      }
+    };
+    window.addEventListener('firestore-quota-exceeded', handleQuotaErrorEvent);
+    return () => {
+      window.removeEventListener('firestore-quota-exceeded', handleQuotaErrorEvent);
+    };
+  }, []);
 
   // Scroll restoration
   const scrollPositionRef = useRef(0);
 
   useEffect(() => {
-    if (isRecipeModalOpen || isModalOpen) {
+    if (activeRecipeEditors.length > 0 || isModalOpen) {
       scrollPositionRef.current = window.scrollY;
     } else {
       // Restore scroll position after modal closes
@@ -358,7 +956,7 @@ function App() {
         return () => clearTimeout(timer);
       }
     }
-  }, [isRecipeModalOpen, isModalOpen]);
+  }, [activeRecipeEditors, isModalOpen]);
 
   // USDA Import States
   const [isDebugMinimized, setIsDebugMinimized] = useState(false);
@@ -372,6 +970,7 @@ function App() {
     { id: 'maintenance', label: 'תחזוקה', icon: Wrench },
     { id: 'users', label: 'ניהול משתמשים', icon: Users },
     { id: 'settings', label: 'הגדרות', icon: Settings },
+    { id: 'help', label: 'עזרה', icon: Info },
   ] as { id: AppTab; label: string; icon: any }[];
 
   const sortedRecipes = React.useMemo(() => {
@@ -553,14 +1152,16 @@ function App() {
               foods: 'write',
               maintenance: 'write',
               users: 'write',
-              settings: 'write'
+              settings: 'write',
+              help: 'write'
             } : {
               dashboard: 'read',
               recipes: 'read',
               foods: 'read',
               maintenance: 'read',
               users: 'none',
-              settings: 'read'
+              settings: 'read',
+              help: 'read'
             };
 
             await setDoc(userDocRef, {
@@ -605,6 +1206,17 @@ function App() {
             } else {
               setCurrentUserPermissions(data.permissions);
             }
+
+            if (data.status === 'suspended') {
+              console.log("User is suspended, logging out");
+              await signOut(auth);
+              setUser(null);
+              setIsAdmin(false);
+              setCurrentUserPermissions(null);
+              alert("חשבונך הושעה. פנה למנהל המערכת לבירור.");
+              return;
+            }
+
             await updateDoc(userDocRef, updates);
           }
         } catch (error: any) {
@@ -656,6 +1268,28 @@ function App() {
       setUserToEditPermissions(null);
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `users/${userId}`);
+    }
+  };
+
+  const handleToggleUserSuspension = async (userId: string, currentStatus?: string) => {
+    try {
+      const newStatus = currentStatus === 'suspended' ? 'active' : 'suspended';
+      await updateDoc(doc(db, 'users', userId), { status: newStatus });
+      if (userToEditPermissions && userToEditPermissions.id === userId) {
+        setUserToEditPermissions({ ...userToEditPermissions, status: newStatus as any });
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `users/${userId}`);
+    }
+  };
+
+  const handleDeleteUser = async (userId: string) => {
+    if (!window.confirm('האם אתה בטוח שברצונך למחוק משתמש זה? פעולה זו אינה ניתנת לביטול.')) return;
+    try {
+      await deleteDoc(doc(db, 'users', userId));
+      setUserToEditPermissions(null);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `users/${userId}`);
     }
   };
 
@@ -771,6 +1405,7 @@ function App() {
       
       console.log("Firestore connection test: SUCCESS (or document not found, which is fine)");
       setIsOffline(false);
+      setQuotaError(null);
     } catch (error: any) {
       console.warn("Firestore connection test result:", error);
       
@@ -796,15 +1431,17 @@ function App() {
         }
         console.error("Firebase Connection Error: The client is offline or server unreachable.");
         setIsOffline(true);
+      } else if (error?.message?.includes('Quota exceeded') || error?.message?.includes('resource-exhausted')) {
+        setQuotaError('מכסת הקריאה היומית הסתיימה. אם שידרגת ל-Blaze כרגע, ייתכן שיידרשו מספר דקות לעדכון. נסה ללחוץ על "התחבר מחדש".');
       } else {
         console.error("Unexpected Firestore error during connection test:", error);
-        // Don't mark as offline for unknown errors, just log it
       }
     }
   };
 
   const handleReconnect = async () => {
     setIsRetryingConnection(true);
+    setQuotaError(null);
     console.log("Manual reconnect triggered...");
     try {
       // Force termination and restart of the SDK connection
@@ -857,20 +1494,40 @@ function App() {
 
     const q = query(collection(db, 'users'), orderBy('lastLogin', 'desc'));
     const unsubscribe = onSnapshot(q, (snapshot) => {
-      console.log(`Users snapshot received: ${snapshot.size} documents`);
+      setQuotaError(null);
       const usersData = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
       const uniqueUsers = Array.from(new Map(usersData.map(item => [item.id, item])).values());
       setUsers(uniqueUsers);
     }, (error) => {
-      console.error("Error in users snapshot:", error);
-      handleFirestoreError(error, OperationType.LIST, 'users');
+      const msg = error.message.toLowerCase();
+      const isQuota = msg.includes('quota') || msg.includes('resource-exhausted') || msg.includes('מכסת');
+      if (isQuota) {
+        console.warn("Firestore Quota exceeded - using offline fallback for users");
+        setQuotaError('מכסת הקריאה היומית של Firestore הסתיימה. רשימת המשתמשים תעבוד מקומית.');
+        if (user) {
+          setUsers([{
+            id: user.uid,
+            uid: user.uid,
+            email: user.email || '',
+            displayName: user.displayName || 'משתמש',
+            role: isAdmin ? 'admin' : 'user',
+            createdAt: new Date().toISOString(),
+            lastLogin: new Date().toISOString()
+          }]);
+        }
+      } else {
+        console.error("Error in users snapshot:", error);
+        handleFirestoreError(error, OperationType.LIST, 'users');
+      }
     });
     return () => unsubscribe();
   }, [isAuthReady, user, isAdmin]);
 
   useEffect(() => {
     if (!isAuthReady || !user) {
-      setFoods([]);
+      if (isAuthReady && !user) {
+        setFoods([]);
+      }
       setIsLoading(false);
       return;
     }
@@ -879,7 +1536,7 @@ function App() {
     const q = query(collection(db, 'foods'));
     
     const unsubscribe = onSnapshot(q, (snapshot) => {
-      console.log(`Foods snapshot received: ${snapshot.size} documents`);
+      setQuotaError(null);
       try {
         const foodsData = snapshot.docs.map((foodDoc) => {
           const data = foodDoc.data();
@@ -949,14 +1606,34 @@ function App() {
         const uniqueFoods = Array.from(new Map(foodsData.map(item => [item.id, item])).values());
         setFoods(uniqueFoods);
         setIsLoading(false);
+        // Cache foods
+        localStorage.setItem('cached_foods', JSON.stringify(uniqueFoods));
       } catch (err) {
         console.error('Error processing onSnapshot data:', err);
         handleFirestoreError(err, OperationType.LIST, 'foods');
         setIsLoading(false);
       }
     }, (error) => {
-      console.error("Error in foods snapshot:", error);
-      handleFirestoreError(error, OperationType.LIST, 'foods');
+      const msg = error.message.toLowerCase();
+      const isQuota = msg.includes('quota') || msg.includes('resource-exhausted') || msg.includes('מכסת');
+      if (isQuota) {
+        console.warn("Firestore Quota exceeded - using offline fallback for foods");
+        setQuotaError('מכסת הקריאה היומית של Firestore הסתיימה. הופעלה עבודה אופליין עבור רשימת הרכיבים.');
+        const cached = localStorage.getItem('cached_foods');
+        if (cached) {
+          try {
+            setFoods(JSON.parse(cached));
+          } catch (e) {
+            console.error("Failed to parse cached foods:", e);
+            setFoods(DEFAULT_FOODS);
+          }
+        } else {
+          setFoods(DEFAULT_FOODS);
+        }
+      } else {
+        console.error("Error in foods snapshot:", error);
+        handleFirestoreError(error, OperationType.LIST, 'foods');
+      }
       setIsLoading(false);
     });
 
@@ -966,7 +1643,9 @@ function App() {
   // --- Recipe Fetching ---
   useEffect(() => {
     if (!isAuthReady || !user) {
-      setRecipes([]);
+      if (isAuthReady && !user) {
+        setRecipes([]);
+      }
       return;
     }
 
@@ -975,18 +1654,45 @@ function App() {
       // Admins see all recipes
       q = query(collection(db, 'recipes'), orderBy('updatedAt', 'desc'));
     } else {
-      // Regular users see only their own OR public ones
-      q = query(collection(db, 'recipes'), or(where('userId', '==', user.uid), where('isPublic', '==', true)));
+      // Regular users see only their own OR public ones OR specifically shared with them
+      q = query(
+        collection(db, 'recipes'), 
+        or(
+          where('userId', '==', user.uid), 
+          where('isPublic', '==', true),
+          where('sharedWith', 'array-contains', user.uid)
+        )
+      );
     }
 
     const unsubscribe = onSnapshot(q, (snapshot) => {
-      console.log(`Recipes snapshot received: ${snapshot.size} documents`);
+      setQuotaError(null);
       const recipeList = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Recipe));
       const uniqueRecipes = Array.from(new Map(recipeList.map(item => [item.id, item])).values());
       setRecipes(uniqueRecipes);
+      // Cache recipes
+      localStorage.setItem('cached_recipes', JSON.stringify(uniqueRecipes));
     }, (error) => {
-      console.error("Error in recipes snapshot:", error);
-      handleFirestoreError(error, OperationType.LIST, 'recipes');
+      const msg = error.message.toLowerCase();
+      const isQuota = msg.includes('quota') || msg.includes('resource-exhausted') || msg.includes('מכסת');
+      if (isQuota) {
+        console.warn("Firestore Quota exceeded - using offline fallback for recipes");
+        setQuotaError('מכסת הקריאה היומית של Firestore הסתיימה. הופעלה עבודה אופליין עבור המתכונים שלך.');
+        const cached = localStorage.getItem('cached_recipes');
+        if (cached) {
+          try {
+            setRecipes(JSON.parse(cached));
+          } catch (e) {
+            console.error("Failed to parse cached recipes:", e);
+            setRecipes(DEFAULT_RECIPES);
+          }
+        } else {
+          setRecipes(DEFAULT_RECIPES);
+        }
+      } else {
+        console.error("Error in recipes snapshot:", error);
+        handleFirestoreError(error, OperationType.LIST, 'recipes');
+      }
     });
 
     return () => unsubscribe();
@@ -1132,12 +1838,15 @@ function App() {
   // --- Cooking Factors Fetching ---
   useEffect(() => {
     if (!isAuthReady || !user) {
-      setCookingFactors([]);
+      if (isAuthReady && !user) {
+        setCookingFactors([]);
+      }
       return;
     }
 
     const q = query(collection(db, 'cooking_factors'), orderBy('process_name_he', 'asc'));
     const unsubscribe = onSnapshot(q, (snapshot) => {
+      setQuotaError(null);
       const factorsList = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as CookingFactor));
       // Deduplicate by both name and value to prevent identical options showing up multiple times
       const uniqueFactorsMap = new Map<string, CookingFactor>();
@@ -1149,8 +1858,16 @@ function App() {
       });
       setCookingFactors(Array.from(uniqueFactorsMap.values()));
     }, (error) => {
-      console.error("Error in cooking factors snapshot:", error);
-      handleFirestoreError(error, OperationType.LIST, 'cooking_factors');
+      const msg = error.message.toLowerCase();
+      const isQuota = msg.includes('quota') || msg.includes('resource-exhausted') || msg.includes('מכסת');
+      if (isQuota) {
+        console.warn("Firestore Quota exceeded - using offline fallback for cooking factors");
+        setQuotaError('מכסת הקריאה היומית של Firestore הסתיימה. הופעלו מקדמי בישול כברירת מחדל.');
+        setCookingFactors(DEFAULT_COOKING_FACTORS);
+      } else {
+        console.error("Error in cooking factors snapshot:", error);
+        handleFirestoreError(error, OperationType.LIST, 'cooking_factors');
+      }
     });
 
     return () => unsubscribe();
@@ -1159,18 +1876,29 @@ function App() {
   // --- Food Additives Fetching ---
   useEffect(() => {
     if (!isAuthReady || !user) {
-      setFoodAdditives([]);
+      if (isAuthReady && !user) {
+        setFoodAdditives([]);
+      }
       return;
     }
 
     const q = query(collection(db, 'food_additives'), orderBy('e_number', 'asc'));
     const unsubscribe = onSnapshot(q, (snapshot) => {
+      setQuotaError(null);
       const additivesList = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as FoodAdditive));
       const uniqueAdditives = Array.from(new Map(additivesList.map(item => [item.id, item])).values());
       setFoodAdditives(uniqueAdditives);
     }, (error) => {
-      console.error("Error in food additives snapshot:", error);
-      handleFirestoreError(error, OperationType.LIST, 'food_additives');
+      const msg = error.message.toLowerCase();
+      const isQuota = msg.includes('quota') || msg.includes('resource-exhausted') || msg.includes('מכסת');
+      if (isQuota) {
+        console.warn("Firestore Quota exceeded - using offline fallback for food additives");
+        setQuotaError('מכסת הקריאה היומית של Firestore הסתיימה. הופעלו תוספי מזון כברירת מחדל.');
+        setFoodAdditives(DEFAULT_FOOD_ADDITIVES);
+      } else {
+        console.error("Error in food additives snapshot:", error);
+        handleFirestoreError(error, OperationType.LIST, 'food_additives');
+      }
     });
 
     return () => unsubscribe();
@@ -1179,12 +1907,15 @@ function App() {
   // --- Food Categories Fetching ---
   useEffect(() => {
     if (!isAuthReady || !user) {
-      setFoodCategories([]);
+      if (isAuthReady && !user) {
+        setFoodCategories([]);
+      }
       return;
     }
 
     const q = query(collection(db, 'food_categories'), orderBy('category_name_he', 'asc'));
     const unsubscribe = onSnapshot(q, (snapshot) => {
+      setQuotaError(null);
       const categoriesList = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as FoodCategory));
       // Deduplicate by name to prevent identical options showing up multiple times
       const uniqueCategoriesMap = new Map<string, FoodCategory>();
@@ -1195,8 +1926,16 @@ function App() {
       });
       setFoodCategories(Array.from(uniqueCategoriesMap.values()));
     }, (error) => {
-      console.error("Error in food categories snapshot:", error);
-      handleFirestoreError(error, OperationType.LIST, 'food_categories');
+      const msg = error.message.toLowerCase();
+      const isQuota = msg.includes('quota') || msg.includes('resource-exhausted') || msg.includes('מכסת');
+      if (isQuota) {
+        console.warn("Firestore Quota exceeded - using offline fallback for food categories");
+        setQuotaError('מכסת הקריאה היומית של Firestore הסתיימה. הופעלו קטגוריות מזון כברירת מחדל.');
+        setFoodCategories(DEFAULT_FOOD_CATEGORIES);
+      } else {
+        console.error("Error in food categories snapshot:", error);
+        handleFirestoreError(error, OperationType.LIST, 'food_categories');
+      }
     });
 
     return () => unsubscribe();
@@ -1205,18 +1944,29 @@ function App() {
   // --- Additive Limits Fetching ---
   useEffect(() => {
     if (!isAuthReady || !user) {
-      setAdditiveLimits([]);
+      if (isAuthReady && !user) {
+        setAdditiveLimits([]);
+      }
       return;
     }
 
     const q = query(collection(db, 'additive_limits'));
     const unsubscribe = onSnapshot(q, (snapshot) => {
+      setQuotaError(null);
       const limitsList = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as AdditiveLimit));
       const uniqueLimits = Array.from(new Map(limitsList.map(item => [item.id, item])).values());
       setAdditiveLimits(uniqueLimits);
     }, (error) => {
-      console.error("Error in additive limits snapshot:", error);
-      handleFirestoreError(error, OperationType.LIST, 'additive_limits');
+      const msg = error.message.toLowerCase();
+      const isQuota = msg.includes('quota') || msg.includes('resource-exhausted') || msg.includes('מכסת');
+      if (isQuota) {
+        console.warn("Firestore Quota exceeded - using offline fallback for additive limits");
+        setQuotaError('מכסת הקריאה היומית של Firestore הסתיימה. הופעלו מגבלות תוספי מזון כברירת מחדל.');
+        setAdditiveLimits(DEFAULT_ADDITIVE_LIMITS);
+      } else {
+        console.error("Error in additive limits snapshot:", error);
+        handleFirestoreError(error, OperationType.LIST, 'additive_limits');
+      }
     });
 
     return () => unsubscribe();
@@ -1225,39 +1975,68 @@ function App() {
   // --- Allergens Fetching ---
   useEffect(() => {
     if (!isAuthReady || !user) {
-      setAllergens([]);
-      setAllergenKeywords([]);
+      if (isAuthReady && !user) {
+        setAllergens([]);
+        setAllergenKeywords([]);
+      }
       return;
     }
 
     const qAllergens = query(collection(db, 'allergens_master'), orderBy('eu_ref_code', 'asc'));
     const unsubscribeAllergens = onSnapshot(qAllergens, (snapshot) => {
+      setQuotaError(null);
       const allergenList = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as AllergenMaster));
       const uniqueAllergens = Array.from(new Map(allergenList.map(item => [item.id, item])).values());
       setAllergens(uniqueAllergens);
     }, (error) => {
-      console.error("Error in allergens snapshot:", error);
-      handleFirestoreError(error, OperationType.LIST, 'allergens_master');
+      const msg = error.message.toLowerCase();
+      const isQuota = msg.includes('quota') || msg.includes('resource-exhausted') || msg.includes('מכסת');
+      if (isQuota) {
+        console.warn("Firestore Quota exceeded - using offline fallback for allergens");
+        setQuotaError('מכסת הקריאה היומית של Firestore הסתיימה. הופעלו אלרגנים כברירת מחדל.');
+        setAllergens(DEFAULT_ALLERGENS);
+      } else {
+        console.error("Error in allergens snapshot:", error);
+        handleFirestoreError(error, OperationType.LIST, 'allergens_master');
+      }
     });
 
     const qKeywords = query(collection(db, 'allergen_keywords'));
     const unsubscribeKeywords = onSnapshot(qKeywords, (snapshot) => {
+      setQuotaError(null);
       const keywordsList = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as AllergenKeyword));
       const uniqueKeywords = Array.from(new Map(keywordsList.map(item => [item.id, item])).values());
       setAllergenKeywords(uniqueKeywords);
     }, (error) => {
-      console.error("Error in keywords snapshot:", error);
-      handleFirestoreError(error, OperationType.LIST, 'allergen_keywords');
+      const msg = error.message.toLowerCase();
+      const isQuota = msg.includes('quota') || msg.includes('resource-exhausted') || msg.includes('מכסת');
+      if (isQuota) {
+        console.warn("Firestore Quota exceeded - using offline fallback for allergen keywords");
+        setQuotaError('מכסת הקריאה היומית של Firestore הסתיימה. הופעלו מילות מפתח לאלרגנים כברירת מחדל.');
+        setAllergenKeywords(DEFAULT_ALLERGEN_KEYWORDS);
+      } else {
+        console.error("Error in keywords snapshot:", error);
+        handleFirestoreError(error, OperationType.LIST, 'allergen_keywords');
+      }
     });
 
     const qDeclarations = query(collection(db, 'declarations'), orderBy('text', 'asc'));
     const unsubscribeDeclarations = onSnapshot(qDeclarations, (snapshot) => {
+      setQuotaError(null);
       const declarationsList = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Declaration));
       const uniqueDeclarations = Array.from(new Map(declarationsList.map(item => [item.id, item])).values());
       setDeclarations(uniqueDeclarations);
     }, (error) => {
-      console.error("Error in declarations snapshot:", error);
-      handleFirestoreError(error, OperationType.LIST, 'declarations');
+      const msg = error.message.toLowerCase();
+      const isQuota = msg.includes('quota') || msg.includes('resource-exhausted') || msg.includes('מכסת');
+      if (isQuota) {
+        console.warn("Firestore Quota exceeded - using offline fallback for declarations");
+        setQuotaError('מכסת הקריאה היומית של Firestore הסתיימה. הופעלו הצהרות ברירת מחדל.');
+        setDeclarations(DEFAULT_DECLARATIONS_LIST);
+      } else {
+        console.error("Error in declarations snapshot:", error);
+        handleFirestoreError(error, OperationType.LIST, 'declarations');
+      }
     });
 
     return () => {
@@ -1421,7 +2200,7 @@ function App() {
         transaction.set(foodRef, foodData);
 
         // If we are in recipe builder, mark this food to be added to the recipe
-        if (isRecipeModalOpen) {
+        if (activeRecipeEditors.length > 0) {
           // Convert to Food type (camelCase)
           const newFood: Food = {
             id: foodId,
@@ -2881,8 +3660,7 @@ function App() {
           <div className="space-y-4">
              {recipes.slice(0, 5).map((recipe, idx) => (
                <div key={`recent-recipe-${recipe.id || 'no-id'}-${idx}`} className="flex items-center justify-between p-4 bg-stone-50 rounded-2xl hover:bg-stone-100 transition-all cursor-pointer group" onClick={() => {
-                 setEditingRecipe(recipe);
-                 setIsRecipeModalOpen(true);
+                 openRecipeEditor(recipe);
                }}>
                  <div className="flex items-center gap-4">
                    <div className="w-10 h-10 bg-white rounded-xl flex items-center justify-center text-stone-400 border border-stone-200">
@@ -2984,8 +3762,7 @@ function App() {
           <div className="mt-6 pt-6 border-t border-stone-100 space-y-4">
             <button
                onClick={() => {
-                 setEditingRecipe(null);
-                 setIsRecipeModalOpen(true);
+                 openRecipeEditor();
                }}
                className="w-full flex items-center justify-center gap-2 px-6 py-4 rounded-2xl font-medium bg-blue-600 text-white shadow-xl shadow-blue-100 hover:bg-blue-700 transition-all hover:-translate-y-0.5 active:scale-95"
             >
@@ -3028,6 +3805,81 @@ function App() {
 
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col h-full overflow-hidden relative">
+        <AnimatePresence>
+          {quotaError && (
+            <motion.div 
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: 'auto', opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              className="bg-amber-50 border-b border-amber-200 p-4 md:p-6 z-50 shrink-0 text-slate-800"
+            >
+              <div className="max-w-6xl mx-auto flex flex-col md:flex-row gap-4 items-start justify-between">
+                <div className="flex gap-3 leading-relaxed">
+                  <div className="p-2 bg-amber-100 text-amber-600 rounded-xl mt-0.5">
+                    <AlertTriangle className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h4 className="font-extrabold text-amber-900 text-[15px] mb-1">
+                      שדרגת לתוכנית Blaze אך המכסה של גוגל עדיין מוגבלת? הנה הסיבה והפתרון:
+                    </h4>
+                    <p className="text-[13px] text-amber-800 font-medium mb-3">
+                      מכיוון שהמכסה החינמית נגמרה, רק רשימת הרכיבים (370 פריטים) הספיקה להיטען ראשונה. שאר הנתונים (קטגוריות, מגבלות, מתכונים ועוד) נחסמו על ידי גוגל ויעלו ברגע שתשחרר את המגבלה.
+                    </p>
+                    <div className="bg-white/70 border border-amber-200/50 rounded-xl p-3 text-[12px] space-y-1.5 font-medium text-amber-900/90 shadow-sm">
+                      <div className="flex gap-1.5 items-center">
+                        <span className="w-1.5 h-1.5 bg-amber-500 rounded-full" />
+                        <span>לוקח לגוגל מספר דקות עד מספר שעות לסנכרן רשתית את עדכון החשבון לתוכנית ה-Blaze.</span>
+                      </div>
+                      <div className="flex gap-1.5 items-center">
+                        <span className="w-1.5 h-1.5 bg-amber-500 rounded-full" />
+                        <span><strong>שים לב!</strong> אם מוגדר ב-Google Cloud Console תקציב יומי (Spending Cap) בגובה $0 או נמוך, גוגל תמשיך להגביל אותך למכסה החינמית כהגנה מפני חיובים.</span>
+                      </div>
+                      <div className="flex gap-1.5 items-center">
+                        <span className="w-1.5 h-1.5 bg-amber-500 rounded-full" />
+                        <span>יש לגשת ללשונית "Quotas" (מכסות) ב-Google Cloud תחת API של Firestore ולהסיר מגבלות יומיות מותאמות אישית.</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                
+                <div className="flex flex-col sm:flex-row md:flex-col gap-2 w-full md:w-auto shrink-0 justify-end pt-2">
+                  <a 
+                    href="https://console.firebase.google.com/project/gen-lang-client-0745025405/firestore/databases/ai-studio-02242e0c-ceef-4f67-aea2-cb22e5d3a257/data?openUpgradeDialog=true"
+                    target="_blank" 
+                    rel="noopener noreferrer"
+                    className="flex items-center justify-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl shadow-md shadow-blue-200 transition-all text-center"
+                  >
+                    פתור מגבלת מכסה ב-Firebase Console ➜
+                  </a>
+                  <div className="flex gap-2">
+                    <button 
+                      onClick={handleReconnect}
+                      disabled={isRetryingConnection}
+                      className="flex-1 px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-xl transition-all disabled:opacity-50"
+                    >
+                      {isRetryingConnection ? 'בודק חיבור...' : 'נסה להתחבר מחדש'}
+                    </button>
+                    <button 
+                      onClick={() => window.location.reload()}
+                      className="flex-1 px-3 py-1.5 bg-white border border-amber-300 text-amber-700 hover:bg-amber-50 font-bold text-xs rounded-xl transition-all"
+                    >
+                      רענן דף ↺
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div className="max-w-6xl mx-auto flex justify-end mt-1">
+                <button 
+                  onClick={() => setQuotaError(null)} 
+                  className="text-[11px] font-bold text-amber-600 hover:text-amber-800 hover:underline flex items-center gap-1"
+                >
+                  הסתר התראה זו ✕
+                </button>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
         {/* Global Search Header */}
         <header className="h-20 bg-white border-b border-stone-100 flex items-center px-4 sm:px-10 justify-between shrink-0 sticky top-0 z-40">
            <div className="flex items-center gap-4 flex-1">
@@ -3054,6 +3906,74 @@ function App() {
 
         <div className="flex-1 overflow-y-auto p-4 sm:p-10 bg-[#F8FAFC]">
           {activeTab === 'dashboard' && renderDashboard()}
+          {activeTab === 'help' && (
+            <div className="max-w-4xl mx-auto space-y-12 py-10" dir="rtl">
+              <div className="text-center space-y-4">
+                <div className="w-20 h-20 bg-emerald-100 rounded-3xl flex items-center justify-center text-emerald-600 mx-auto shadow-xl shadow-emerald-50">
+                  <Info className="w-10 h-10" />
+                </div>
+                <h1 className="text-4xl font-black text-stone-900 leading-tight">מרכז העזרה והדרכה</h1>
+                <p className="text-lg text-stone-500 font-medium max-w-2xl mx-auto">כאן תוכל למצוא מידע על השימוש במערכת NutriCalc Pro, ניהול מתכונים וחישוב ערכים תזונתיים.</p>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+                <div className="bg-white p-8 rounded-[2.5rem] border border-stone-100 shadow-sm hover:shadow-xl transition-all duration-500 group">
+                  <div className="w-12 h-12 bg-blue-50 rounded-2xl flex items-center justify-center text-blue-600 mb-6 group-hover:scale-110 transition-transform">
+                    <BookOpen className="w-6 h-6" />
+                  </div>
+                  <h3 className="text-xl font-black text-stone-900 mb-2">ניהול מתכונים</h3>
+                  <p className="text-stone-500 text-sm leading-relaxed">
+                    במערכת זו תוכלו לבנות מתכונים מורכבים הכוללים רכיבים ממאגר הנתונים. המערכת מחשבת באופן אוטומטי את הערכים התזונתיים לכל 100 גרם וליחידה.
+                  </p>
+                </div>
+
+                <div className="bg-white p-8 rounded-[2.5rem] border border-stone-100 shadow-sm hover:shadow-xl transition-all duration-500 group">
+                  <div className="w-12 h-12 bg-emerald-50 rounded-2xl flex items-center justify-center text-emerald-600 mb-6 group-hover:scale-110 transition-transform">
+                    <Database className="w-6 h-6" />
+                  </div>
+                  <h3 className="text-xl font-black text-stone-900 mb-2">מאגר רכיבים</h3>
+                  <p className="text-stone-500 text-sm leading-relaxed">
+                    {hasPermission('foods', 'write') 
+                      ? 'ניתן להוסיף רכיבים חדשים למאגר או לייבא נתונים ממאגרים חיצוניים כמו USDA. כל רכיב כולל פירוט מלא של חלבונים, פחמימות, שומנים ואלרגנים.'
+                      : 'חפש במאגר רכיבים של ארה"ב וישראל והוסף רכיבים שלך. המידע כולל פירוט מלא של חלבונים, פחמימות, שומנים ואלרגנים.'}
+                  </p>
+                </div>
+
+                <div className="bg-white p-8 rounded-[2.5rem] border border-stone-100 shadow-sm hover:shadow-xl transition-all duration-500 group">
+                  <div className="w-12 h-12 bg-amber-50 rounded-2xl flex items-center justify-center text-amber-600 mb-6 group-hover:scale-110 transition-transform">
+                    <Scale className="w-6 h-6" />
+                  </div>
+                  <h3 className="text-xl font-black text-stone-900 mb-2">שינוי משקל בבישול</h3>
+                  <p className="text-stone-500 text-sm leading-relaxed">
+                    המערכת תומכת בחישוב אובדן נוזלים או ספיגת שמן במהלך הבישול, מה שמשפיע על ריכוז הערכים התזונתיים במוצר הסופי.
+                  </p>
+                </div>
+
+                <div className="bg-white p-8 rounded-[2.5rem] border border-stone-100 shadow-sm hover:shadow-xl transition-all duration-500 group">
+                  <div className="w-12 h-12 bg-red-50 rounded-2xl flex items-center justify-center text-red-600 mb-6 group-hover:scale-110 transition-transform">
+                    <Settings className="w-6 h-6" />
+                  </div>
+                  <h3 className="text-xl font-black text-stone-900 mb-2">הגדרות מתקדמות</h3>
+                  <p className="text-stone-500 text-sm leading-relaxed">
+                    בדף ההגדרות ניתן לנהל הצהרות בריאותיות, אלרגנים, קטגוריות ופרמטרים של תחזוקת המערכת.
+                  </p>
+                </div>
+              </div>
+
+              <div className="bg-stone-900 text-white p-10 rounded-[3rem] shadow-2xl relative overflow-hidden">
+                <div className="absolute top-0 right-0 w-64 h-64 bg-emerald-500/10 rounded-full blur-3xl -mr-32 -mt-32" />
+                <div className="relative z-10 flex flex-col md:flex-row items-center justify-between gap-8">
+                  <div className="space-y-4 text-right">
+                    <h3 className="text-2xl font-black italic">צריכים עזרה נוספת?</h3>
+                    <p className="text-stone-400 font-medium">צוות התמיכה שלנו זמין עבורכם לכל שאלה או בעיה טכנית.</p>
+                  </div>
+                  <button className="px-8 py-4 bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl font-black transition-all shadow-lg shadow-emerald-900/40">
+                    צור קשר עם התמיכה
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
           
           {activeTab === 'foods' && (
           <>
@@ -3638,10 +4558,7 @@ function App() {
                 
                 {hasPermission('recipes', 'write') && (
                   <button
-                    onClick={() => {
-                      setEditingRecipe(null);
-                      setIsRecipeModalOpen(true);
-                    }}
+                    onClick={() => openRecipeEditor()}
                     className="flex-1 lg:flex-none flex items-center justify-center gap-3 bg-stone-900 text-white px-10 py-5 rounded-[1.5rem] font-medium hover:bg-emerald-600 transition-all active:scale-95 shadow-2xl shadow-stone-200 group text-sm"
                   >
                     <Plus className="w-6 h-6 group-hover:rotate-90 transition-transform" />
@@ -3667,7 +4584,7 @@ function App() {
                 </p>
                 {hasPermission('recipes', 'write') && (
                   <button
-                    onClick={() => setIsRecipeModalOpen(true)}
+                    onClick={() => openRecipeEditor()}
                     className="bg-emerald-600 text-white px-12 py-5 rounded-[1.5rem] font-black hover:bg-emerald-700 transition-all shadow-2xl shadow-emerald-100 text-lg active:scale-95"
                   >
                     צור מתכון ראשון עכשיו
@@ -3685,18 +4602,14 @@ function App() {
                     transition={{ delay: index * 0.08, duration: 0.5, ease: "easeOut" }}
                     whileHover={{ y: -8 }}
                     className="group bg-white border border-stone-200 rounded-[2.5rem] overflow-hidden shadow-sm hover:shadow-3xl transition-all duration-500 flex flex-col h-full cursor-pointer relative"
-                    onClick={() => {
-                      setEditingRecipe(recipe);
-                      setIsRecipeModalOpen(true);
-                    }}
+                    onClick={() => openRecipeEditor(recipe)}
                   >
                     <div className="p-10 flex flex-col h-full relative">
                       <div className="absolute top-8 left-8 flex gap-2 opacity-0 group-hover:opacity-100 transition-all duration-300 transform scale-90 group-hover:scale-100 z-10">
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
-                            setEditingRecipe(recipe);
-                            setIsRecipeModalOpen(true);
+                            openRecipeEditor(recipe);
                           }}
                           className="p-2.5 text-stone-400 hover:text-emerald-600 hover:bg-emerald-50 rounded-xl transition-all shadow-sm bg-white border border-stone-100"
                           title="ערוך מתכון"
@@ -3943,10 +4856,7 @@ function App() {
                       <tr 
                         key={`recipe-table-row-${recipe.id || 'no-id'}-${index}`} 
                         className="border-b border-stone-100 hover:bg-stone-50 transition-colors cursor-pointer group"
-                        onClick={() => {
-                          setEditingRecipe(recipe);
-                          setIsRecipeModalOpen(true);
-                        }}
+                        onClick={() => openRecipeEditor(recipe)}
                       >
                         <td className="p-6">
                           <div className="flex flex-col gap-1">
@@ -4003,8 +4913,7 @@ function App() {
                             <button
                               onClick={(e) => {
                                 e.stopPropagation();
-                                setEditingRecipe(recipe);
-                                setIsRecipeModalOpen(true);
+                                openRecipeEditor(recipe);
                               }}
                               className="p-2 text-stone-400 hover:text-emerald-600 hover:bg-emerald-50 rounded-xl transition-all"
                             >
@@ -4166,6 +5075,14 @@ function App() {
                   </div>
                   <div className="space-y-4">
                     <div className="flex justify-between items-center py-3 border-b border-stone-50">
+                      <span className="text-[10px] font-black text-stone-400 uppercase tracking-widest">סטטוס</span>
+                      <span className={`px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-widest ${
+                        u.status === 'suspended' ? 'bg-red-100 text-red-700' : 'bg-emerald-100 text-emerald-700'
+                      }`}>
+                        {u.status === 'suspended' ? 'מושהה' : 'פעיל'}
+                      </span>
+                    </div>
+                    <div className="flex justify-between items-center py-3 border-b border-stone-50">
                       <span className="text-[10px] font-black text-stone-400 uppercase tracking-widest">תפקיד</span>
                       <span className={`px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-widest ${
                         u.role === 'admin' ? 'bg-emerald-100 text-emerald-700' : 'bg-stone-100 text-stone-600'
@@ -4200,6 +5117,10 @@ function App() {
               ))}
             </div>
           </div>
+        )}
+
+        {activeTab === 'settings' && (
+          <SaaSSettings isAdmin={isAdmin} />
         )}
 
         </div>
@@ -4315,6 +5236,7 @@ function App() {
                     { id: 'maintenance', label: 'תחזוקה', icon: Wrench },
                     { id: 'users', label: 'ניהול משתמשים', icon: Users },
                     { id: 'settings', label: 'הגדרות', icon: Settings },
+                    { id: 'help', label: 'עזרה', icon: Info },
                   ].map((module) => {
                     const currentPerm = userToEditPermissions.permissions?.[module.id as keyof UserPermissions] || 'none';
                     return (
@@ -4349,6 +5271,7 @@ function App() {
                                   newPerms.maintenance = newPerms.maintenance || 'read';
                                   newPerms.users = newPerms.users || 'none';
                                   newPerms.settings = newPerms.settings || 'none';
+                                  newPerms.help = newPerms.help || 'read';
                                 }
                                 newPerms[module.id as keyof UserPermissions] = p;
                                 setUserToEditPermissions({ ...userToEditPermissions, permissions: newPerms });
@@ -4368,6 +5291,30 @@ function App() {
                       </div>
                     );
                   })}
+                </div>
+
+                {/* User Status and Delete Actions */}
+                <div className="pt-8 border-t border-stone-200">
+                  <div className="flex flex-col sm:flex-row gap-4">
+                    <button 
+                      onClick={() => handleToggleUserSuspension(userToEditPermissions.id, userToEditPermissions.status)}
+                      className={`flex-1 py-4 rounded-2xl font-black uppercase tracking-wider transition-all flex items-center justify-center gap-3 ${
+                        userToEditPermissions.status === 'suspended' 
+                          ? 'bg-emerald-50 text-emerald-600 hover:bg-emerald-100'
+                          : 'bg-amber-50 text-amber-600 hover:bg-amber-100'
+                      }`}
+                    >
+                      {userToEditPermissions.status === 'suspended' ? <Unlock className="w-5 h-5" /> : <Lock className="w-5 h-5" />}
+                      {userToEditPermissions.status === 'suspended' ? 'בטל השהייה' : 'השהה משתמש'}
+                    </button>
+                    <button 
+                      onClick={() => handleDeleteUser(userToEditPermissions.id)}
+                      className="flex-1 py-4 bg-red-50 text-red-600 rounded-2xl font-black uppercase tracking-wider hover:bg-red-100 transition-all flex items-center justify-center gap-3"
+                    >
+                      <Trash2 className="w-5 h-5" />
+                      מחיקת משתמש
+                    </button>
+                  </div>
                 </div>
               </div>
 
@@ -4710,28 +5657,44 @@ function App() {
         )}
       </AnimatePresence>
 
-      {/* Recipe Modal */}
-      <RecipeBuilder
-        isOpen={isRecipeModalOpen}
-        onClose={() => setIsRecipeModalOpen(false)}
-        onSave={handleSaveRecipe}
-        foods={foods}
-        additives={foodAdditives}
-        foodCategories={foodCategories}
-        additiveLimits={additiveLimits}
-        initialRecipe={editingRecipe}
-        userId={user?.uid || ''}
-        isAdmin={isAdmin}
-        cookingFactors={cookingFactors}
-        allergens={allergens}
-        allergenKeywords={allergenKeywords}
-        declarations={declarations}
-        onAddNewIngredient={(name) => openModal(undefined, name)}
-        onViewFood={(food) => openModal(food)}
-        newlyCreatedIngredient={newlyCreatedFoodForRecipe}
-        onClearNewlyCreatedIngredient={() => setNewlyCreatedFoodForRecipe(null)}
-        readOnly={!hasPermission('recipes', 'write')}
-      />
+      {/* Recipe Modals */}
+      {activeRecipeEditors.map((editor, index) => (
+        <RecipeBuilder
+          key={editor.id}
+          isOpen={true}
+          onClose={() => setActiveRecipeEditors(prev => prev.filter(e => e.id !== editor.id))}
+          onSave={handleSaveRecipe}
+          foods={foods}
+          additives={foodAdditives}
+          foodCategories={foodCategories}
+          additiveLimits={additiveLimits}
+          initialRecipe={editor.initialRecipe}
+          userId={user?.uid || ''}
+          isAdmin={isAdmin}
+          systemUsers={users}
+          cookingFactors={cookingFactors}
+          allergens={allergens}
+          allergenKeywords={allergenKeywords}
+          declarations={declarations}
+          onAddNewIngredient={(name) => openModal(undefined, name)}
+          onViewFood={(food) => {
+            if (!food) {
+              // Internal hint from RecipeBuilder to focus
+              const existing = activeRecipeEditors.find(e => e.id === editor.id);
+              if (existing) {
+                setActiveRecipeEditors(prev => [...prev.filter(e => e.id !== editor.id), existing]);
+              }
+            } else {
+              openModal(food);
+            }
+          }}
+          newlyCreatedIngredient={newlyCreatedFoodForRecipe}
+          onClearNewlyCreatedIngredient={() => setNewlyCreatedFoodForRecipe(null)}
+          readOnly={!hasPermission('recipes', 'write')}
+          zIndex={150 + index * 10}
+          minimizedOffset={index}
+        />
+      ))}
 
       {/* Recipe Delete Confirmation */}
       <AnimatePresence>

@@ -37,9 +37,9 @@ export class PackagingAiService {
       }
       
       return await response.json();
-    } catch (error) {
+    } catch (error: any) {
       console.error("Failed to generate packaging recommendation:", error);
-      return null;
+      throw error;
     }
   }
 
@@ -52,14 +52,26 @@ export class PackagingAiService {
       });
       
       if (!response.ok) {
-        const error = await response.json();
-        throw new Error(error.error || 'Failed to get shelf life recommendation');
+        let errorMessage = 'Failed to get shelf life recommendation';
+        try {
+          const error = await response.json();
+          errorMessage = error.error || errorMessage;
+        } catch (e) {
+          // If not JSON, get text
+          const text = await response.text();
+          if (text.includes('<!DOCTYPE html>')) {
+            errorMessage = 'שרת ה-AI אינו זמין כרגע (שגיאת שרת).';
+          } else {
+            errorMessage = text || errorMessage;
+          }
+        }
+        throw new Error(errorMessage);
       }
       
       return await response.json();
-    } catch (error) {
+    } catch (error: any) {
       console.error("Failed to generate shelf life recommendation:", error);
-      return null;
+      throw error;
     }
   }
 }

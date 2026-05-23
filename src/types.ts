@@ -156,7 +156,7 @@ export interface FoodCategory {
   evaporation_factor?: number; // Added for Water Loss calculation (0-1)
 }
 
-export type AppTab = 'dashboard' | 'recipes' | 'builder' | 'foods' | 'maintenance' | 'users' | 'settings';
+export type AppTab = 'dashboard' | 'recipes' | 'builder' | 'foods' | 'maintenance' | 'users' | 'settings' | 'help';
 
 export type PermissionType = 'none' | 'read' | 'write';
 
@@ -167,6 +167,7 @@ export interface UserPermissions {
   maintenance: PermissionType;
   users: PermissionType;
   settings: PermissionType;
+  help: PermissionType;
 }
 
 export interface SystemUser {
@@ -177,6 +178,7 @@ export interface SystemUser {
   photoURL?: string;
   role: 'admin' | 'user';
   permissions?: UserPermissions;
+  status?: 'active' | 'suspended';
   createdAt: any;
   lastLogin: any;
 }

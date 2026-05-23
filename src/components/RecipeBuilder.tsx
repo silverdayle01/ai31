@@ -6,6 +6,7 @@ import {
   AlertCircle,
   HelpCircle,
   X, 
+  User,
   Plus, 
   Search, 
   Trash2, 
@@ -29,6 +30,7 @@ import {
   EyeOff,
   RefreshCw,
   Database,
+  Users,
   Tag,
   Hash,
   LayoutDashboard,
@@ -52,22 +54,42 @@ import {
   Lock,
   Languages,
   Zap,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { cleanFirestoreData } from '../utils/firestore';
 import { PackagingAiService, ShelfLifeRecommendation } from '../services/ai/packaging-service';
 import { db, auth } from '../firebase';
-import { collection, addDoc, updateDoc, doc, serverTimestamp, setDoc, query, where, getDocs, orderBy } from 'firebase/firestore';
+import { collection, addDoc, updateDoc, doc, serverTimestamp, setDoc, query, where, getDocs, orderBy, onSnapshot } from 'firebase/firestore';
 import { Food, Recipe, RecipeIngredient, CookingFactor, FoodAdditive, FoodCategory, AdditiveLimit, SubIngredient, FoodNutrient, AllergenMaster, AllergenKeyword, LabelVersion, Declaration, EntityDetail, CustomServing } from '../types';
 import { ALL_NUTRIENTS, MANDATORY_NUTRIENTS } from '../constants/nutrients';
 import { CATEGORIES, getCategoryHebrew as getStandardCategoryHebrew, normalizeCategory } from '../constants/categories';
 import { NUTRITION_LABELING_REQUIREMENTS, LabelRequirement } from '../constants/labelingRequirements';
 import { NutritionLabel } from './NutritionLabel';
 import { AllergenLabel } from './AllergenLabel';
+import { AuditReport } from './AuditReport';
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
 
 // AI helper for server-side analysis
+const formatAiError = (error: any): string => {
+  if (!error) return 'אירעה שגיאה בחיבור לשרת ה-AI. אנא נסה שוב.';
+  const msg = typeof error === 'string' ? error : (error.message || '').toString();
+  const lowercaseMsg = msg.toLowerCase();
+  
+  if (lowercaseMsg.includes('quota') || lowercaseMsg.includes('exhausted') || lowercaseMsg.includes('limit') || lowercaseMsg.includes('429')) {
+    return 'חריגה ממכסת הקריאות של ה-AI (Gemini 3.5 Flash). כדי למנוע את הפסקת השירות עבור המשתמשים, באפשרותכם להפעיל מסלול בתשלום (Pay-as-you-go) ב-Google AI Studio על ידי הגדרת כרטיס אשראי לפרויקט.';
+  }
+  if (lowercaseMsg.includes('api key') || lowercaseMsg.includes('missing_api_key') || lowercaseMsg.includes('מפתח') || lowercaseMsg.includes('key')) {
+    return 'מפתח ה-Gemini API אינו מוגדר כראוי או חסר במערכת. אנא ודאו שטענתם מפתח תקני ב-AI Studio Settings.';
+  }
+  return msg || 'שרת ה-AI אינו זמין כרגע. אנא נסה שוב בעוד מספר רגעים.';
+};
+
 const callAiAnalyze = async (prompt: string) => {
+  if (!navigator.onLine) {
+    throw new Error('חיבור האינטרנט שלך אינו תקין. אנא בדוק את החיבור ונסה שוב.');
+  }
+
   try {
     const response = await fetch('/api/ai/analyze', {
       method: 'POST',
@@ -88,13 +110,20 @@ const callAiAnalyze = async (prompt: string) => {
     }
     
     if (contentType && contentType.includes('application/json')) {
-      return await response.json();
+      const data = await response.json();
+      if (!data || (!data.text && !data.result)) {
+        throw new Error('התקבלה תשובה ריקה מהבינה המלאכותית.');
+      }
+      return data;
     } else {
       throw new Error('תגובת השרת אינה בפורמט צפוי (JSON)');
     }
   } catch (error: any) {
     console.error('callAiAnalyze failed:', error);
-    throw error;
+    if (error.name === 'TypeError' && error.message === 'Failed to fetch') {
+      throw new Error('שגיאת תקשורת: לא ניתן להגיע לשרת. אנא וודא שהחיבור פעיל.');
+    }
+    throw new Error(formatAiError(error));
   }
 };
 
@@ -290,6 +319,7 @@ interface RecipeBuilderProps {
   userId: string;
   onAddNewIngredient: (name?: string) => void;
   onViewFood: (food: Food) => void;
+  systemUsers?: any[];
   newlyCreatedIngredient?: Food | null;
   onClearNewlyCreatedIngredient?: () => void;
   cookingFactors: CookingFactor[];
@@ -298,6 +328,8 @@ interface RecipeBuilderProps {
   declarations: Declaration[];
   readOnly?: boolean;
   isAdmin?: boolean;
+  zIndex?: number;
+  minimizedOffset?: number;
 }
 
 export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
@@ -312,6 +344,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
   userId,
   onAddNewIngredient,
   onViewFood,
+  systemUsers = [],
   newlyCreatedIngredient,
   onClearNewlyCreatedIngredient,
   cookingFactors,
@@ -320,9 +353,14 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
   declarations,
   readOnly = false,
   isAdmin = false,
+  zIndex = 150,
+  minimizedOffset = 0,
 }) => {
   const [name, setName] = useState('');
   const [nameArabic, setNameArabic] = useState<string>('');
+  const [isPublic, setIsPublic] = useState(initialRecipe?.isPublic || false);
+  const [sharedWith, setSharedWith] = useState<string[]>(initialRecipe?.sharedWith || []);
+  const [showSharingPanel, setShowSharingPanel] = useState(false);
   const [totalWeight, setTotalWeight] = useState<number>(0);
   const [netWeight, setNetWeight] = useState<number | undefined>(undefined);
   const [selectedCookingFactorId, setSelectedCookingFactorId] = useState<string>('');
@@ -331,6 +369,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
   const [searchTerm, setSearchTerm] = useState('');
   const [searchCategory, setSearchCategory] = useState<string>('הכל');
   const [searchSource, setSearchSource] = useState<string>('all');
+  const [isFilterPopoverOpen, setIsFilterPopoverOpen] = useState<boolean>(false);
   const [isSaving, setIsSaving] = useState(false);
   const [showNutrientsSummary, setShowNutrientsSummary] = useState(false);
   const [showCalculationDetails, setShowCalculationDetails] = useState<{ nutrientId: string, label: string, unit: string, targetWeight?: number } | null>(null);
@@ -380,6 +419,10 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
   const [declarationAiSuggestions, setDeclarationAiSuggestions] = useState<Record<string, string>>({});
   const [productDescription, setProductDescription] = useState<string>('');
   const [isLiquid, setIsLiquid] = useState<boolean>(false);
+  const [manuallySelectedAllergens, setManuallySelectedAllergens] = useState<Set<string>>(new Set());
+  const [manuallySelectedDeclarations, setManuallySelectedDeclarations] = useState<Set<string>>(new Set());
+  const [allergenAiMessage, setAllergenAiMessage] = useState<string | null>(null);
+  const [declarationAiMessage, setDeclarationAiMessage] = useState<string | null>(null);
   const standardLabelRef = React.useRef<HTMLDivElement>(null);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [shelfLifeAiRecommendation, setShelfLifeAiRecommendation] = useState<ShelfLifeRecommendation | null>(null);
@@ -399,7 +442,9 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
       }
     } catch (error: any) {
       console.error("AI Shelf Life Recommendation failed:", error);
-      setAiError(error.message || "נכשלנו בהמלצת חיי המדף בעזרת בינה מלאכותית.");
+      const friendlyError = formatAiError(error);
+      setAiError(friendlyError);
+      alert(friendlyError);
     } finally {
       setIsShelfLifeAiRecommending(false);
     }
@@ -435,8 +480,14 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
       // EXPLICITLY CLEAR all manual values and related declarations first
       clearAllShelfLifeData();
 
-      // Note: We no longer set shelf life days (best_before/use_by) from AI 
-      // as per user request to remove AI-generated expiry dates.
+      // Populate shelf life values from the AI recommendation
+      if (shelfLifeAiRecommendation.sensitivity.level === 'high') {
+        setUseByDays(shelfLifeAiRecommendation.best_before_days);
+        setBestBeforeDays(undefined);
+      } else {
+        setBestBeforeDays(shelfLifeAiRecommendation.best_before_days);
+        setUseByDays(undefined);
+      }
       
       setShelfLifeAfterOpeningDays(shelfLifeAiRecommendation.shelf_life_after_opening_days);
       setIsShelfLifeFromAi(true);
@@ -502,8 +553,30 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
   }
 
   const handleFirestoreError = (error: unknown, operationType: OperationType, path: string | null) => {
+    const errorMessage = error instanceof Error ? error.message : String(error);
+    const lowerMessage = errorMessage.toLowerCase();
+    const isQuotaExceeded = lowerMessage.includes('quota') || 
+                            lowerMessage.includes('resource-exhausted') ||
+                            lowerMessage.includes('מכסת');
+
+    if (isQuotaExceeded) {
+      const msg = operationType === OperationType.LIST || operationType === OperationType.GET
+        ? 'מכסת הקריאה היומית של Firestore הסתיימה. אם שידרגת לתוכנית Blaze כרגע, ייתכן שיידרשו מספר דקות לעדכון המערכת. נסה לרענן את הדף.'
+        : 'מכסת הכתיבה היומית של Firestore הסתיימה. אם שידרגת לתוכנית Blaze כרגע, ייתכן שיידרשו מספר דקות לעדכון המערכת. נסה לרענן את הדף.';
+
+      const event = new CustomEvent('firestore-quota-exceeded', { 
+        detail: { 
+          message: msg,
+          operationType 
+        } 
+      });
+      window.dispatchEvent(event);
+      console.warn('Firestore Quota Exceeded handled gracefully (RecipeBuilder):', errorMessage);
+      return;
+    }
+
     const errInfo: FirestoreErrorInfo = {
-      error: error instanceof Error ? error.message : String(error),
+      error: errorMessage,
       authInfo: {
         userId: userId,
       },
@@ -519,6 +592,10 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
 
   const [ingredientsViewMode, setIngredientsViewMode] = useState<'cards' | 'table'>('table');
   const [isIngredientsExpanded, setIsIngredientsExpanded] = useState(false);
+  const [isTableColumnsExpanded, setIsTableColumnsExpanded] = useState<boolean>(false);
+  const visibleNutrients = isTableColumnsExpanded 
+    ? ALL_NUTRIENTS 
+    : MANDATORY_NUTRIENTS.filter(n => n.id === 'water_g' || n.id === 'energy_kcal');
   const [showServingOnLabel, setShowServingOnLabel] = useState<boolean>(true);
   const [productionDate, setProductionDate] = useState<string>(new Date().toISOString().split('T')[0]);
   const [bestBeforeDays, setBestBeforeDays] = useState<number | undefined>(undefined);
@@ -599,7 +676,9 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
       setComplianceResult(data);
     } catch (err) {
       console.error('Compliance check failed:', err);
-      setComplianceError(err instanceof Error ? err.message : 'אירעה שגיאה בבדיקת התאימות. אנא נסה שוב.');
+      const friendlyError = formatAiError(err);
+      setComplianceError(friendlyError);
+      alert(friendlyError);
     } finally {
       setIsCheckingCompliance(false);
     }
@@ -609,23 +688,36 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
     return ['all', ...Array.from(new Set(foods.map(f => f.source).filter(Boolean)))];
   }, [foods]);
 
-  const fetchLabelVersions = async () => {
-    if (!initialRecipe?.id) return;
-    setIsVersionsLoading(true);
-    try {
-      const q = query(
-        collection(db, 'label_versions'), 
-        where('recipeId', '==', initialRecipe.id),
-        orderBy('createdAt', 'desc')
-      );
-      const snapshot = await getDocs(q);
-      setLabelVersions(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as LabelVersion)));
-    } catch (e) {
-      handleFirestoreError(e, OperationType.LIST, 'label_versions');
-    } finally {
-      setIsVersionsLoading(false);
+  useEffect(() => {
+    if (!initialRecipe?.id || (!showNutritionLabel && !showAllergenLabel)) {
+      setLabelVersions([]);
+      return;
     }
-  };
+
+    setIsVersionsLoading(true);
+    const q = query(
+      collection(db, 'label_versions'), 
+      where('recipeId', '==', initialRecipe.id),
+      orderBy('createdAt', 'desc')
+    );
+
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      setLabelVersions(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as LabelVersion)));
+      setIsVersionsLoading(false);
+    }, (e) => {
+      console.error("Error in label versions snapshot:", e);
+      const msg = e.message.toLowerCase();
+      if (msg.includes('quota exceeded') || msg.includes('resource-exhausted')) {
+        // Silently fail or log, don't crash
+        console.warn("Label versions quota exceeded");
+      } else {
+        handleFirestoreError(e, OperationType.LIST, 'label_versions');
+      }
+      setIsVersionsLoading(false);
+    });
+
+    return () => unsubscribe();
+  }, [initialRecipe?.id, showNutritionLabel, showAllergenLabel]);
 
   const handleSaveAllergenLabelVersion = async (title: string) => {
     if (!initialRecipe?.id) return;
@@ -635,12 +727,13 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
         title,
         type: 'allergen',
         userId,
-        contains: containsAllergens,
-        mayContain: mayContainAllergens,
+        content: {
+          contains: containsAllergens,
+          mayContain: mayContainAllergens
+        },
         createdAt: serverTimestamp()
       };
       await addDoc(collection(db, 'label_versions'), versionData);
-      await fetchLabelVersions();
     } catch (e) {
       handleFirestoreError(e, OperationType.CREATE, 'label_versions');
     }
@@ -659,12 +752,6 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
       setIsMinimized(false);
     }
   }, [isOpen]);
-
-  useEffect(() => {
-    if ((showNutritionLabel || showAllergenLabel) && initialRecipe?.id) {
-      fetchLabelVersions();
-    }
-  }, [showNutritionLabel, showAllergenLabel, initialRecipe?.id]);
 
   // Automatic AI Allergen analysis - DISABLED to save quota
   useEffect(() => {
@@ -700,7 +787,6 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
         createdAt: serverTimestamp()
       };
       await addDoc(collection(db, 'label_versions'), versionData);
-      await fetchLabelVersions();
     } catch (e) {
       console.error("Error saving label version:", e);
       throw e;
@@ -1247,7 +1333,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
 
       setAiSuggestions(nextAiSuggestions);
 
-      // Auto-select AI suggested allergens
+      // Clear manual marker for these suggested ones so they show as AI recommended
       const suggestedContains = Object.entries(nextAiSuggestions)
         .filter(([_, data]) => data.type === 'contains')
         .map(([id]) => id);
@@ -1255,6 +1341,20 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
         .filter(([_, data]) => data.type === 'may_contain')
         .map(([id]) => id);
 
+      setManuallySelectedAllergens(prev => {
+        const next = new Set(prev);
+        suggestedContains.forEach(id => next.delete(id));
+        suggestedMayContain.forEach(id => next.delete(id));
+        return next;
+      });
+
+      if (suggestedContains.length === 0 && suggestedMayContain.length === 0) {
+        setAllergenAiMessage("שים לב: ניתוח ה-AI לא זיהה אלרגנים מומלצים על פי רכיבי המתכון הנוכחיים. באפשרותך לסמן אלרגנים ידנית ברשימה.");
+      } else {
+        setAllergenAiMessage(null);
+      }
+
+      // Auto-select AI suggested allergens
       if (suggestedContains.length > 0 || suggestedMayContain.length > 0) {
         setContainsAllergens(prev => {
           const next = [...prev];
@@ -1274,7 +1374,9 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
 
     } catch (error: any) {
       console.error("AI Allergen analysis failed:", error);
-      setAiError(error.message || "נכשלנו בניתוח האלרגנים בעזרת בינה מלאכותית.");
+      const friendlyError = formatAiError(error);
+      setAiError(friendlyError);
+      alert(friendlyError);
     } finally {
       setIsAiLoading(false);
     }
@@ -1335,8 +1437,22 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
       
       setDeclarationAiSuggestions(suggestions);
       
-      // Auto-select suggested declarations
       const suggestedIds = Object.keys(suggestions);
+
+      // Clear manual tracking for these AI suggested declarations so they display as AI recommended
+      setManuallySelectedDeclarations(prev => {
+        const next = new Set(prev);
+        suggestedIds.forEach(id => next.delete(id));
+        return next;
+      });
+
+      if (suggestedIds.length === 0) {
+        setDeclarationAiMessage("שים לב: ניתוח ה-AI לא מצא הצהרות מומלצות על פי רכיבי וערכי המתכון הנוכחיים. באפשרותך לסמן הצהרות ידנית ברשימה.");
+      } else {
+        setDeclarationAiMessage(null);
+      }
+      
+      // Auto-select suggested declarations
       if (suggestedIds.length > 0) {
         setSelectedDeclarations(prev => {
           const next = [...prev];
@@ -1349,7 +1465,9 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
 
     } catch (error: any) {
       console.error("AI Declaration analysis failed:", error);
-      setAiError(error.message || "נכשלנו בניתוח ההצהרות בעזרת בינה מלאכותית.");
+      const friendlyError = formatAiError(error);
+      setAiError(friendlyError);
+      alert(friendlyError);
     } finally {
       setIsDeclarationAiLoading(false);
     }
@@ -1597,16 +1715,28 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
     const newIngs = [...selectedIngredients];
     const ing = { ...newIngs[ingIndex] };
     
-    // Check if the nutrient exists on the ingredient - only allow updating existing ones
-    const existingNutrient = (ing.nutrients || []).find(n => n.code === nutrientCode);
-    if (!existingNutrient) return;
+    const currentNutrients = ing.nutrients || [];
+    const existingNutrient = currentNutrients.find(n => n.code === nutrientCode);
 
-    const newNutrients = (ing.nutrients || []).map(n => {
-      if (n.code === nutrientCode) {
-        return { ...n, value: newValue };
-      }
-      return n;
-    });
+    let newNutrients;
+    if (existingNutrient) {
+      newNutrients = currentNutrients.map(n => {
+        if (n.code === nutrientCode) {
+          return { ...n, value: newValue };
+        }
+        return n;
+      });
+    } else {
+      newNutrients = [
+        ...currentNutrients,
+        {
+          code: nutrientCode,
+          name: nutrientCode,
+          value: newValue,
+          unit: ''
+        }
+      ];
+    }
 
     ing.nutrients = newNutrients;
 
@@ -2068,15 +2198,37 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
         backgroundColor: '#ffffff',
         logging: false,
         onclone: (clonedDoc) => {
-          // CRITICAL: Remove all external style tags and link tags 
-          // that might contain oklch colors which html2canvas cannot parse.
-          const styles = clonedDoc.getElementsByTagName('style');
-          for (let i = styles.length - 1; i >= 0; i--) {
-            const s = styles[i];
-            if (s.innerHTML.includes('oklch')) {
-              s.remove();
+          // Comprehensive override of oklch-based Tailwind base vars so computed styles fallback safely
+          const styleOverride = clonedDoc.createElement('style');
+          styleOverride.textContent = `
+            :root, * {
+              --background: #ffffff !important;
+              --foreground: #0f172a !important;
+              --card: #ffffff !important;
+              --card-foreground: #0f172a !important;
+              --border: #e2e8f0 !important;
+              --input: #e2e8f0 !important;
             }
-          }
+          `;
+          clonedDoc.head.appendChild(styleOverride);
+
+          // Deep clean all stylesheets
+          const styles = clonedDoc.querySelectorAll('style');
+          styles.forEach(s => {
+            if (s.textContent?.includes('oklch')) {
+              s.textContent = s.textContent.replace(/oklch\s*\([^)]+\)/g, '#1e293b');
+            }
+          });
+
+          // Inline styles scan & sanitize
+          const elementsWithInlineStyle = clonedDoc.querySelectorAll('[style]');
+          elementsWithInlineStyle.forEach(el => {
+            const styleAttr = el.getAttribute('style') || '';
+            if (styleAttr.includes('oklch')) {
+              el.setAttribute('style', styleAttr.replace(/oklch\s*\([^)]+\)/g, '#1e293b'));
+            }
+          });
+
           const links = clonedDoc.getElementsByTagName('link');
           for (let i = links.length - 1; i >= 0; i--) {
             const l = links[i];
@@ -2199,7 +2351,8 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
         isCompositeIngredient,
         status,
         linkedFoodId: linkedFoodId || null,
-        isPublic: initialRecipe?.isPublic || false,
+        isPublic,
+        sharedWith,
         originalAuthorId: initialRecipe?.userId !== userId ? initialRecipe?.userId : (initialRecipe?.originalAuthorId || null),
         labelConfig: {
           selectedNutrients: Array.from(selectedLabelNutrients),
@@ -2241,12 +2394,17 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
       //    b. If they are NOT the owner (initialRecipe.userId !== userId) AND it's a public recipe -> SAVE AS NEW (copy)
       
       const isOwner = initialRecipe?.userId === userId;
+      const isShared = initialRecipe?.sharedWith?.includes(userId);
       
-      if (initialRecipe?.id && (isAdmin || isOwner)) {
+      if (initialRecipe?.id && (isAdmin || isOwner || isShared)) {
         recipe.id = initialRecipe.id;
-        // Keep the original creator if admin is editing
-        if (isAdmin && initialRecipe.userId) {
+        // Keep the original creator if admin or shared user is editing
+        if ((isAdmin || isShared) && initialRecipe.userId) {
           recipe.userId = initialRecipe.userId;
+        }
+        // Preserve shared list if modifying original
+        if (initialRecipe.sharedWith) {
+          recipe.sharedWith = initialRecipe.sharedWith;
         }
       } else {
         // Saving as new (null ID) if not owner and not admin
@@ -2344,7 +2502,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
 
     } catch (err: any) {
       console.error('AI Recommendation failed:', err);
-      setAiError(err.message || 'נכשלנו בקבלת המלצת AI. אנא נסה שנית.');
+      setAiError(formatAiError(err));
     } finally {
       setIsAiLoading(false);
     }
@@ -2352,15 +2510,23 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
 
   if (isMinimized) {
     return (
-      <div className="fixed bottom-4 right-4 z-[200]">
+      <div 
+        className="fixed bottom-4 left-4 flex flex-col gap-2 pointer-events-none" 
+        style={{ 
+          zIndex: zIndex + 50,
+          transform: `translateY(${-minimizedOffset * 60}px)`,
+          transition: 'transform 0.3s ease-out'
+        }}
+        dir="rtl"
+      >
         <button
           onClick={() => setIsMinimized(false)}
-          className="bg-emerald-600 text-white p-4 rounded-2xl shadow-2xl hover:bg-emerald-700 transition-all flex items-center gap-3 group animate-bounce"
+          className="pointer-events-auto bg-emerald-600 text-white p-3 pr-4 rounded-2xl shadow-2xl hover:bg-emerald-700 transition-all flex items-center gap-3 group animate-in slide-in-from-left duration-300"
         >
-          <ChefHat className="w-6 h-6" />
-          <span className="font-bold">המשך עריכת מתכון: {name || 'ללא שם'}</span>
+          <ChefHat className="w-5 h-5" />
+          <span className="font-bold text-sm whitespace-nowrap">עריכה: {name || 'ללא שם'}</span>
           <div className="bg-white/20 p-1 rounded-lg">
-            <Maximize2 className="w-4 h-4" />
+            <Maximize2 className="w-3.5 h-3.5" />
           </div>
         </button>
       </div>
@@ -2371,26 +2537,42 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
 
   return (
     <>
-      <AnimatePresence>
-      <motion.div
-        initial={{ opacity: 0, scale: 0.95, y: 20 }}
-        animate={{ opacity: 1, scale: 1, y: 0 }}
-        exit={{ opacity: 0, scale: 0.95, y: 20 }}
-        className={`fixed inset-0 z-[150] flex items-center justify-center bg-stone-900/60 backdrop-blur-md transition-all duration-300 ${isMaximized ? "p-0" : "p-4 md:p-6 lg:p-8"}`}
+      <div 
+        className="fixed inset-0 pointer-events-none" 
+        style={{ zIndex }}
       >
-        <div
-          dir="rtl"
-          className={`relative w-full bg-white shadow-2xl overflow-hidden flex flex-col transition-all duration-300 ${
-            isMaximized 
-              ? 'h-full max-w-full rounded-none' 
-              : 'max-w-[98%] lg:max-w-[95%] xl:max-w-[1600px] rounded-3xl h-[95vh] md:h-[90vh]'
-          }`}
-        >
+        <AnimatePresence>
+          <motion.div
+            initial={{ opacity: 0, scale: 0.95, y: 20 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.95, y: 20 }}
+            className={`fixed inset-0 flex items-center justify-center transition-all duration-300 ${isMaximized ? "p-0" : "p-4 md:p-6 lg:p-8"}`}
+          >
+            {/* Backdrop area - catches clicks to focus current window */}
+            <div 
+              className="absolute inset-0 bg-stone-900/10 backdrop-blur-[2px] pointer-events-auto" 
+              onMouseDown={() => {
+                onViewFood(undefined as any);
+              }}
+            />
+
+            <div
+              dir="rtl"
+              onMouseDown={(e) => {
+                e.stopPropagation();
+                onViewFood(undefined as any);
+              }}
+              className={`relative w-full bg-white shadow-2xl overflow-hidden flex flex-col transition-all duration-300 pointer-events-auto ${
+                isMaximized 
+                  ? 'h-full max-w-full rounded-none' 
+                  : 'max-w-[98%] lg:max-w-[95%] xl:max-w-[1600px] rounded-3xl h-[95vh] md:h-[90vh]'
+              }`}
+            >
           {/* Header */}
           <div className="px-8 py-6 bg-emerald-600 text-white flex justify-between items-center shrink-0">
             <div className="flex items-center gap-3">
               <ChefHat className="w-8 h-8" />
-              <h2 className="text-[22px] font-semibold font-['Assistant']">{initialRecipe ? 'עריכת מתכון' : 'בניית מתכון חדש'}</h2>
+              <h2 className="text-2xl font-bold font-rubik tracking-tight">{initialRecipe ? 'עריכת מתכון' : 'בניית מתכון חדש'}</h2>
             </div>
             <div className="flex items-center gap-2">
               <button 
@@ -2413,6 +2595,37 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
             </div>
           </div>
 
+          {/* Sticky Global AI Error Notification */}
+          <AnimatePresence>
+            {(aiError || complianceError) && (
+              <motion.div
+                initial={{ height: 0, opacity: 0 }}
+                animate={{ height: 'auto', opacity: 1 }}
+                exit={{ height: 0, opacity: 0 }}
+                className="bg-amber-100 border-b border-amber-200 overflow-hidden shrink-0"
+              >
+                <div className="px-8 py-3 flex items-center justify-between gap-4">
+                  <div className="flex items-center gap-3 text-amber-900">
+                    <ShieldAlert className="w-5 h-5 text-amber-600 shrink-0" />
+                    <p className="text-xs font-black">
+                      <span className="opacity-60 ml-1">שגיאת בינה מלאכותית:</span>
+                      {aiError || complianceError}
+                    </p>
+                  </div>
+                  <button 
+                    onClick={() => {
+                      setAiError(null);
+                      setComplianceError(null);
+                    }}
+                    className="p-1.5 hover:bg-amber-200 rounded-full transition-colors"
+                  >
+                    <X className="w-4 h-4 text-amber-600" />
+                  </button>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
           <div className="flex-1 overflow-y-auto p-4 lg:p-8 relative">
             <div className="w-full space-y-10">
               
@@ -2426,48 +2639,50 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                   
                   <div className="relative z-10">
                     <div className="flex flex-col gap-8">
-                      {/* Main Name Row */}
+                      {/* Outer Name & Status Section Wrapper */}
                       <div className="flex flex-col gap-2 mb-4">
-                        {/* Labels Row */}
-                        <div className="flex items-center justify-between gap-6 px-1">
-                          <div className="flex items-center gap-2">
-                            <Tag className="w-3.5 h-3.5 text-emerald-500" />
-                            <label className="block text-[13px] font-semibold text-slate-600 uppercase tracking-wide">שם המתכון המסחרי</label>
-                          </div>
-                          <div className="w-48 flex items-center gap-2">
-                            <Activity className="w-3.5 h-3.5 text-stone-400" />
-                            <label className="block text-[11px] font-bold text-stone-500 uppercase tracking-wide">סטטוס פיתוח</label>
-                          </div>
-                        </div>
-
-                        {/* Controls Row */}
-                        <div className="flex items-center justify-between gap-6">
-                          <div className="flex-1 relative group">
-                            <div className="absolute -inset-1 bg-gradient-to-r from-blue-500/10 to-indigo-500/10 blur-xl group-focus-within:opacity-100 opacity-0 transition-opacity rounded-2xl" />
-                            <input 
-                              type="text" 
-                              value={name}
-                              onChange={(e) => {
-                                setName(e.target.value);
-                                setIsComplianceApplied(false);
-                              }}
-                              className="w-full bg-white border border-gray-200 rounded-md px-6 py-4 text-[22px] font-semibold text-stone-900 focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 outline-none transition-all placeholder:text-gray-400 pr-6 pl-6 relative z-10"
-                              placeholder="הזן שם מסחרי למתכון..."
-                            />
-                          </div>
+                        
+                        {/* Main Name & Status Row Layout */}
+                        <div className="flex flex-col sm:flex-row gap-4 sm:gap-6">
                           
-                          {/* Status Select Box - Centered with Input */}
-                          <div className="w-48">
+                          {/* Development Status Block - Displayed first on mobile (order-1), and to the side/left on desktop (order-2/last) */}
+                          <div className="w-full sm:w-48 flex flex-col gap-2 order-1 sm:order-2 shrink-0">
+                            <div className="flex items-center gap-2 px-1">
+                              <Activity className="w-3.5 h-3.5 text-stone-400" />
+                              <label className="block text-xs sm:text-[11px] font-bold text-stone-500 uppercase tracking-wide">סטטוס פיתוח</label>
+                            </div>
                             <select 
                               value={developmentStatus}
                               onChange={(e) => setDevelopmentStatus(e.target.value as any)}
-                              className="w-full bg-gray-100 border border-gray-200 rounded-lg px-3 py-2 text-xs font-bold text-gray-700 outline-none appearance-none cursor-pointer transition-all hover:bg-gray-200 text-center"
+                              className="w-full bg-gray-100 border border-gray-200 rounded-lg px-3 py-3 text-xs font-bold text-gray-700 outline-none appearance-none cursor-pointer transition-all hover:bg-gray-200 text-center"
                             >
                               <option value="draft">שלבי פיתוח (Draft)</option>
                               <option value="active">מאושר לייצור (Active)</option>
                               <option value="archived">בארכיון (Archived)</option>
                             </select>
                           </div>
+
+                          {/* Commercial Recipe Name Block - Displayed second on mobile (order-2), and main/first on desktop (order-1/first) */}
+                          <div className="flex-1 w-full flex flex-col gap-2 order-2 sm:order-1">
+                            <div className="flex items-center gap-2 px-1">
+                              <Tag className="w-3.5 h-3.5 text-emerald-500" />
+                              <label className="block text-xs sm:text-[13px] font-semibold text-slate-600 uppercase tracking-wide">שם המתכון המסחרי</label>
+                            </div>
+                            <div className="relative group">
+                              <div className="absolute -inset-1 bg-gradient-to-r from-blue-500/10 to-indigo-500/10 blur-xl group-focus-within:opacity-100 opacity-0 transition-opacity rounded-2xl" />
+                              <input 
+                                type="text" 
+                                value={name}
+                                onChange={(e) => {
+                                  setName(e.target.value);
+                                  setIsComplianceApplied(false);
+                                }}
+                                className="w-full bg-white border border-gray-200 rounded-lg px-4 py-3 sm:px-6 sm:py-4 text-base sm:text-[22px] font-semibold text-stone-900 focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 outline-none transition-all placeholder:text-gray-400 pr-4 pl-4 sm:pr-6 sm:pl-6 relative z-10"
+                                placeholder="הזן שם מסחרי למתכון..."
+                              />
+                            </div>
+                          </div>
+
                         </div>
 
                         {/* Compliance Action */}
@@ -2588,7 +2803,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                           dir="rtl"
                           value={nameArabic}
                           onChange={(e) => setNameArabic(e.target.value)}
-                          className="w-full bg-white border border-gray-200 rounded-md px-6 py-4 text-[22px] font-semibold text-stone-900 focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 outline-none transition-all placeholder:text-gray-400 pr-6 pl-6"
+                          className="w-full bg-white border border-gray-200 rounded-lg px-4 py-3 sm:px-6 sm:py-4 text-lg sm:text-[22px] font-semibold text-stone-900 focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 outline-none transition-all placeholder:text-gray-400 pr-4 pl-4 sm:pr-6 sm:pl-6 relative z-10"
                           placeholder="اسم المنتج بالלغة العربية..."
                         />
                       </div>
@@ -2729,6 +2944,142 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                         <ChevronDown className="absolute left-5 top-1/2 -translate-y-1/2 w-4 h-4 text-stone-400 pointer-events-none" />
                       </div>
                     </div>
+
+                    {/* Admin Only Sharing Controls */}
+                    {isAdmin && (
+                      <div className="pt-8 mt-8 border-t border-stone-100 flex flex-col gap-6">
+                        <div className="flex flex-col sm:flex-row items-center justify-between gap-6">
+                          <div className="flex flex-wrap gap-4">
+                            {/* Public Toggle */}
+                            <button
+                              onClick={() => setIsPublic(!isPublic)}
+                              className={`flex items-center gap-3 px-6 py-3 rounded-2xl text-[13px] font-black tracking-wide transition-all shadow-sm ${
+                                isPublic ? 'bg-emerald-600 text-white shadow-emerald-200' : 'bg-stone-100 text-stone-500 hover:bg-stone-200'
+                              }`}
+                            >
+                              {isPublic ? <Languages className="w-4 h-4" /> : <Lock className="w-4 h-4" />}
+                              {isPublic ? 'מתכון ציבורי (תבנית)' : 'הפוך למתכון ציבורי'}
+                            </button>
+
+                            {/* Sharing Panel Toggle */}
+                            <button
+                              onClick={() => setShowSharingPanel(!showSharingPanel)}
+                              className={`flex items-center gap-3 px-6 py-3 rounded-2xl text-[13px] font-black tracking-wide transition-all shadow-sm ${
+                                sharedWith.length > 0 ? 'bg-blue-600 text-white shadow-blue-200' : 'bg-stone-100 text-stone-500 hover:bg-stone-200'
+                              }`}
+                            >
+                              <Users className="w-4 h-4" />
+                              {sharedWith.length > 0 ? `${sharedWith.length} משתמשים משתפים` : 'שתף עם משתמש ספציפי'}
+                            </button>
+                          </div>
+
+                          {/* Selected Users Summary */}
+                          {sharedWith.length > 0 && (
+                            <div className="flex -space-x-2 space-x-reverse">
+                              {sharedWith.map((swId, idx) => {
+                                const u = systemUsers.find(user => user.id === swId);
+                                return (
+                                  <div 
+                                    key={`shared-avatar-${swId}-${idx}`} 
+                                    className="w-10 h-10 rounded-full border-2 border-white bg-stone-200 overflow-hidden relative group/avatar shadow-sm" 
+                                    title={u?.email}
+                                  >
+                                    {u?.photoURL ? (
+                                      <img src={u.photoURL} alt="" className="w-full h-full object-cover" />
+                                    ) : (
+                                      <div className="w-full h-full flex items-center justify-center text-[10px] font-black text-stone-500 bg-stone-100">
+                                        {u?.email?.[0].toUpperCase() || '?'}
+                                      </div>
+                                    )}
+                                    <div className="absolute inset-0 bg-stone-900/40 opacity-0 group-hover/avatar:opacity-100 transition-opacity flex items-center justify-center">
+                                      <button 
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setSharedWith(prev => prev.filter(id => id !== swId));
+                                        }}
+                                        className="text-white"
+                                      >
+                                        <X className="w-3 h-3" />
+                                      </button>
+                                    </div>
+                                  </div>
+                                )
+                              })}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Sharing User Selection Panel */}
+                        <AnimatePresence>
+                          {showSharingPanel && isAdmin && (
+                            <motion.div
+                              initial={{ height: 0, opacity: 0 }}
+                              animate={{ height: 'auto', opacity: 1 }}
+                              exit={{ height: 0, opacity: 0 }}
+                              className="p-8 bg-stone-50 rounded-[2rem] border border-stone-200 overflow-hidden shadow-inner"
+                            >
+                              <div className="flex items-center justify-between mb-6">
+                                <div className="flex items-center gap-3">
+                                  <div className="w-1.5 h-4 bg-blue-500 rounded-full" />
+                                  <h4 className="text-sm font-black text-stone-800 uppercase tracking-[0.2em]">בחר משתמשים לשיתוף ועריכה משותפת</h4>
+                                </div>
+                                <button onClick={() => setShowSharingPanel(false)} className="p-2 hover:bg-stone-200 rounded-full transition-colors">
+                                  <X className="w-4 h-4 text-stone-400" />
+                                </button>
+                              </div>
+                              
+                              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
+                                {systemUsers.filter(u => u.id !== userId).length === 0 ? (
+                                  <div className="col-span-full py-8 text-center text-stone-400 text-sm font-medium border-2 border-dashed border-stone-200 rounded-[1.5rem]">
+                                    אין משתמשים אחרים במערכת לשיתוף
+                                  </div>
+                                ) : (
+                                  systemUsers.filter(u => u.id !== userId).map(u => {
+                                    const isSelected = sharedWith.includes(u.id);
+                                    return (
+                                      <button
+                                        key={`user-select-${u.id}`}
+                                        onClick={() => {
+                                          setSharedWith(prev => 
+                                            prev.includes(u.id) ? prev.filter(id => id !== u.id) : [...prev, u.id]
+                                          );
+                                        }}
+                                        className={`flex items-center gap-4 p-4 rounded-[1.5rem] border-2 transition-all text-right group ${
+                                          isSelected 
+                                            ? 'bg-blue-600 border-blue-600 text-white shadow-xl shadow-blue-100 scale-[1.02]' 
+                                            : 'bg-white border-stone-100 text-stone-600 hover:border-blue-200 hover:bg-blue-50/10'
+                                        }`}
+                                      >
+                                        <div className={`w-10 h-10 rounded-full overflow-hidden shrink-0 border-2 ${isSelected ? 'border-white/30' : 'border-stone-100'}`}>
+                                          {u.photoURL ? (
+                                            <img src={u.photoURL} alt="" className="w-full h-full object-cover" />
+                                          ) : (
+                                            <div className={`w-full h-full flex items-center justify-center text-xs font-black ${isSelected ? 'text-white' : 'text-stone-400'}`}>
+                                              {u.email?.[0].toUpperCase()}
+                                            </div>
+                                          )}
+                                        </div>
+                                        <div className="flex flex-col truncate">
+                                          <span className="text-xs font-black truncate">{u.displayName || u.email.split('@')[0]}</span>
+                                          <span className={`text-[10px] font-bold truncate opacity-70 ${isSelected ? 'text-blue-50' : 'text-stone-400'}`}>
+                                            {u.email}
+                                          </span>
+                                        </div>
+                                        {isSelected && (
+                                          <div className="mr-auto">
+                                            <CheckCircle2 className="w-4 h-4 text-white" />
+                                          </div>
+                                        )}
+                                      </button>
+                                    )
+                                  })
+                                )}
+                              </div>
+                            </motion.div>
+                          )}
+                        </AnimatePresence>
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -2824,7 +3175,19 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                       <div className="bg-stone-50/50 rounded-2xl p-5 border border-stone-100 flex items-center justify-between group/weight hover:border-orange-200 transition-all">
                          <div className="flex flex-col">
                           <div className="flex items-center gap-1.5 mb-1">
-                            <span className="text-[13px] font-semibold text-slate-600 uppercase tracking-wide">פחת תהליכי</span>
+                            <div className="group relative flex items-center gap-1.5 cursor-help">
+                              <span className="text-[13px] font-semibold text-slate-600 uppercase tracking-wide">פחת תהליכי</span>
+                              <Info className="w-3.5 h-3.5 text-stone-400" />
+                              <div className="absolute bottom-full right-0 mb-2 w-64 p-3 bg-stone-900 text-white text-[11px] rounded-xl opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-50 shadow-xl leading-relaxed text-right font-sans">
+                                <p className="font-bold mb-1 font-rubik text-orange-400">כיצד מחושב אחוז הפחת?</p>
+                                <p>אחוז הפחת מייצג את איבוד המשקל בתהליך הייצור (בישול, אפייה, אידוי וכו').</p>
+                                <p className="mt-1.5 bg-stone-800 p-2 rounded text-[10px] font-mono border border-stone-700 leading-normal text-left" dir="ltr">
+                                  % loss = [ (Gross - Net) / Gross ] × 100
+                                </p>
+                                <p className="mt-1.5 leading-normal">הפרש המשקל כאן הוא <strong className="text-orange-300 font-bold">{netWeight ? Math.abs(Math.round(totalWeight - netWeight)) : 0} ג'</strong> מתוך סה"כ משקל גולמי ({Math.round(totalWeight)} ג').</p>
+                                <div className="absolute bottom-[-4px] right-4 w-2 h-2 bg-stone-900 rotate-45"></div>
+                              </div>
+                            </div>
                           </div>
                            <span className="text-xl font-black text-stone-800 tabular-nums">{netWeight ? Math.abs(Math.round(totalWeight - netWeight)) : 0} ג'</span>
                          </div>
@@ -2853,31 +3216,6 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                 </div>
                               </div>
                             </div>
-
-                            <div className="flex items-center gap-4">
-                                <div className="flex items-center bg-stone-50 rounded-2xl p-1 border border-stone-100">
-                                  <select
-                                    value={searchCategory}
-                                    onChange={(e) => setSearchCategory(e.target.value)}
-                                    className="px-4 py-2 bg-transparent text-xs font-black text-stone-600 outline-none cursor-pointer border-l border-stone-100"
-                                  >
-                                    <option value="הכל">כל הקטגוריות</option>
-                                    {CATEGORIES.map(cat => (
-                                      <option key={cat.id} value={cat.id}>{cat.he}</option>
-                                    ))}
-                                  </select>
-                                  <select
-                                    value={searchSource}
-                                    onChange={(e) => setSearchSource(e.target.value)}
-                                    className="px-4 py-2 bg-transparent text-xs font-black text-stone-600 outline-none cursor-pointer"
-                                  >
-                                    <option value="all">כל המאגרים</option>
-                                    <option value="USDA">USDA (ארה"ב)</option>
-                                    <option value="ISR">ISR (ישראלי)</option>
-                                    <option value="user">רכיבי משתמש</option>
-                                  </select>
-                                </div>
-                            </div>
                           </div>
                         </div>
 
@@ -2901,79 +3239,201 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                     <X className="w-6 h-6" />
                                   </button>
                                 )}
-                                <button onClick={() => onAddNewIngredient(searchTerm)} className="hidden lg:flex items-center gap-3 px-8 py-5 bg-stone-900 text-white rounded-[1.75rem] text-sm font-black hover:bg-emerald-600 transition-all shadow-xl shadow-stone-200 active:scale-95 shrink-0 group/manual">
-                                  <PlusSquare className="w-5 h-5 group-hover/manual:rotate-90 transition-transform" />
-                                  הוספת רכיב חדש למאגר
-                                </button>
-                              </div>
-                            </div>
 
-                            {/* Search Results Dropdown */}
-                            <AnimatePresence>
-                              {searchTerm.trim().length >= 2 && filteredItems.length > 0 && (
-                                <motion.div
-                                  initial={{ opacity: 0, y: -10 }}
-                                  animate={{ opacity: 1, y: 0 }}
-                                  exit={{ opacity: 0, y: -10 }}
-                                  className="absolute top-full left-0 right-0 z-[160] mt-4 bg-white rounded-3xl shadow-2xl border border-stone-100 overflow-hidden"
-                                >
-                                  <div className="max-h-[400px] overflow-y-auto overflow-x-hidden scrollbar-hide">
-                                    <div className="p-3 border-b border-stone-50 bg-stone-50/50 flex items-center justify-between">
-                                      <span className="text-[10px] font-black text-stone-400 uppercase tracking-widest px-3">תוצאות חיפוש ({filteredItems.length})</span>
-                                      <div className="flex gap-2">
-                                        <div className="flex items-center gap-1">
-                                          <div className="w-2 h-2 rounded-full bg-emerald-500" />
-                                          <span className="text-[9px] font-bold text-stone-400">רכיב</span>
-                                        </div>
-                                        <div className="flex items-center gap-1">
-                                          <div className="w-2 h-2 rounded-full bg-amber-500" />
-                                          <span className="text-[9px] font-bold text-stone-400">תוסף</span>
-                                        </div>
-                                      </div>
-                                    </div>
-                                    <div className="grid grid-cols-1 divide-y divide-stone-50">
-                                      {filteredItems.map((item, idx) => (
-                                        <button
-                                          key={idx}
-                                          onClick={() => {
-                                            if (item.type === 'food') {
-                                              addIngredient(item.data);
-                                            } else {
-                                              addAdditive(item.data);
-                                            }
-                                            setSearchTerm('');
-                                          }}
-                                          className="w-full flex items-center justify-between p-5 hover:bg-emerald-50 transition-all text-right group"
+                                {/* Custom UX/UI Filter popover button (Deep Blue with SlidersHorizontal) */}
+                                <div className="relative">
+                                  <button
+                                    type="button"
+                                    onClick={() => setIsFilterPopoverOpen(!isFilterPopoverOpen)}
+                                    className="flex items-center justify-center w-14 h-14 rounded-2xl bg-[#002f5c] hover:bg-[#001e3b] text-white shadow-xl transition-all duration-300 active:scale-95 shrink-0 relative"
+                                    title="סינון קטגוריות ומאגרים"
+                                  >
+                                    <SlidersHorizontal className="w-6 h-6" />
+                                    {(searchCategory !== 'הכל' || searchSource !== 'all') && (
+                                      <span className="absolute -top-1 -right-1 flex h-4.5 w-4.5 items-center justify-center rounded-full bg-orange-500 text-[10px] font-black text-white ring-2 ring-white">
+                                        !
+                                      </span>
+                                    )}
+                                  </button>
+                                  
+                                  <AnimatePresence>
+                                    {isFilterPopoverOpen && (
+                                      <>
+                                        {/* Click outside backdrop close handler */}
+                                        <div 
+                                          className="fixed inset-0 z-[140]" 
+                                          onClick={() => setIsFilterPopoverOpen(false)} 
+                                        />
+                                        <motion.div
+                                          initial={{ opacity: 0, scale: 0.95, y: 15 }}
+                                          animate={{ opacity: 1, scale: 1, y: 0 }}
+                                          exit={{ opacity: 0, scale: 0.95, y: 15 }}
+                                          className="absolute top-full left-0 z-[150] mt-4 w-80 bg-white rounded-3xl shadow-2xl border border-stone-100 p-6 text-right"
+                                          dir="rtl"
                                         >
-                                          <div className="flex items-center gap-5">
-                                            <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-transform group-hover:scale-110 ${item.type === 'food' ? 'bg-emerald-50 text-emerald-600' : 'bg-amber-50 text-amber-600'}`}>
-                                              {item.type === 'food' ? <Database className="w-5 h-5" /> : <Zap className="w-5 h-5" />}
+                                          <div className="mb-4 pb-3 border-b border-stone-100 flex items-center justify-between">
+                                            <span className="font-rubik text-[14px] font-semibold text-[#2d3748]">מאפייני סינון חיפוש</span>
+                                            <button 
+                                              type="button" 
+                                              onClick={() => {
+                                                setSearchCategory('הכל');
+                                                setSearchSource('all');
+                                              }}
+                                              className="text-[11px] font-bold text-red-500 hover:text-red-700 transition-colors"
+                                            >
+                                              איפוס סינונים
+                                            </button>
+                                          </div>
+                                          
+                                          <div className="space-y-4">
+                                            <div className="space-y-1.5 flex flex-col items-start w-full">
+                                              <label className="text-[11px] font-bold text-[#718096]">קטגוריית מזון</label>
+                                              <div className="relative w-full">
+                                                <select
+                                                  value={searchCategory}
+                                                  onChange={(e) => setSearchCategory(e.target.value)}
+                                                  className="w-full pl-10 pr-4 py-2.5 bg-stone-50 hover:bg-stone-100/50 border border-stone-200 rounded-xl font-rubik text-xs font-semibold text-stone-800 outline-none cursor-pointer appearance-none text-right"
+                                                >
+                                                  <option value="הכל">כל הקטגוריות</option>
+                                                  {CATEGORIES.map(cat => (
+                                                    <option key={cat.id} value={cat.id}>{cat.he}</option>
+                                                  ))}
+                                                </select>
+                                                <div className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-stone-400">
+                                                  <ChevronDown className="w-4 h-4" />
+                                                </div>
+                                              </div>
                                             </div>
-                                            <div className="flex flex-col">
-                                              <span className="text-lg font-black text-stone-900 group-hover:text-emerald-700 transition-colors">
-                                                {item.matchedName}
-                                              </span>
-                                              <div className="flex items-center gap-3">
-                                                 <span className="text-[10px] font-bold text-stone-400 uppercase tracking-wide">
-                                                  {item.type === 'food' ? (item.data.category ? getCategoryHebrew(item.data.category) : 'כללי') : 'תוסף תזונה E-Number'}
-                                                </span>
-                                                {item.type === 'food' && item.data.source === 'USDA' && (
-                                                  <span className="text-[9px] font-black bg-blue-50 text-blue-600 px-2 py-0.5 rounded-md uppercase">USDA</span>
-                                                )}
+
+                                            <div className="space-y-1.5 flex flex-col items-start w-full">
+                                              <label className="text-[11px] font-bold text-[#718096]">מאגר מידע מקור</label>
+                                              <div className="relative w-full">
+                                                <select
+                                                  value={searchSource}
+                                                  onChange={(e) => setSearchSource(e.target.value)}
+                                                  className="w-full pl-10 pr-4 py-2.5 bg-stone-50 hover:bg-stone-100/50 border border-stone-200 rounded-xl font-rubik text-xs font-semibold text-stone-800 outline-none cursor-pointer appearance-none text-right"
+                                                >
+                                                  <option value="all">כל המאגרים</option>
+                                                  <option value="USDA">USDA (ארה"ב)</option>
+                                                  <option value="ISR">ISR (ישראלי)</option>
+                                                  <option value="user">רכיבי משתמש</option>
+                                                </select>
+                                                <div className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-stone-400">
+                                                  <ChevronDown className="w-4 h-4" />
+                                                </div>
                                               </div>
                                             </div>
                                           </div>
-                                          <Plus className="w-6 h-6 text-stone-200 group-hover:text-emerald-500 transition-colors" />
+                                          
+                                          <div className="mt-5 pt-3 border-t border-stone-100 flex justify-end">
+                                            <button
+                                              type="button"
+                                              onClick={() => setIsFilterPopoverOpen(false)}
+                                              className="px-5 py-2.5 bg-stone-950 hover:bg-stone-800 text-white rounded-xl text-xs font-black transition-all active:scale-95"
+                                            >
+                                              סגור
+                                            </button>
+                                          </div>
+                                        </motion.div>
+                                      </>
+                                    )}
+                                  </AnimatePresence>
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* Search Results / Professional Empty State Dropdown */}
+                            <AnimatePresence>
+                                {searchTerm.trim().length >= 2 && (
+                                  <motion.div
+                                    initial={{ opacity: 0, y: -10 }}
+                                    animate={{ opacity: 1, y: 0 }}
+                                    exit={{ opacity: 0, y: -10 }}
+                                    className="absolute top-full left-0 right-0 z-[160] mt-4 bg-white rounded-3xl shadow-2xl border border-stone-100 overflow-hidden"
+                                  >
+                                    {filteredItems.length > 0 ? (
+                                      <div className="max-h-[400px] overflow-y-auto overflow-x-hidden scrollbar-hide">
+                                        <div className="p-3 border-b border-stone-50 bg-stone-50/50 flex items-center justify-between">
+                                          <span className="text-[10px] font-black text-stone-400 uppercase tracking-widest px-3">תוצאות חיפוש ({filteredItems.length})</span>
+                                          <div className="flex gap-2">
+                                            <div className="flex items-center gap-1">
+                                              <div className="w-2 h-2 rounded-full bg-emerald-500" />
+                                              <span className="text-[9px] font-bold text-stone-400">רכיב</span>
+                                            </div>
+                                            <div className="flex items-center gap-1">
+                                              <div className="w-2 h-2 rounded-full bg-amber-500" />
+                                              <span className="text-[9px] font-bold text-stone-400">תוסף</span>
+                                            </div>
+                                          </div>
+                                        </div>
+                                        <div className="grid grid-cols-1 divide-y divide-stone-50">
+                                          {filteredItems.map((item, idx) => (
+                                            <button
+                                              key={idx}
+                                              onClick={() => {
+                                                if (item.type === 'food') {
+                                                  addIngredient(item.data);
+                                                } else {
+                                                  addAdditive(item.data);
+                                                }
+                                                setSearchTerm('');
+                                              }}
+                                              className="w-full flex items-center justify-between p-5 hover:bg-emerald-50 transition-all text-right group pointer-events-auto"
+                                            >
+                                              <div className="flex items-center gap-5">
+                                                <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-transform group-hover:scale-110 ${item.type === 'food' ? 'bg-emerald-50 text-emerald-600' : 'bg-amber-50 text-amber-600'}`}>
+                                                  {item.type === 'food' ? <Database className="w-5 h-5" /> : <Zap className="w-5 h-5" />}
+                                                </div>
+                                                <div className="flex flex-col">
+                                                  <span className="text-lg font-black text-stone-900 group-hover:text-emerald-700 transition-colors">
+                                                    {item.matchedName}
+                                                  </span>
+                                                  <div className="flex items-center gap-3">
+                                                    <span className="text-[10px] font-bold text-stone-400 uppercase tracking-wide">
+                                                      {item.type === 'food' ? (item.data.category ? getCategoryHebrew(item.data.category) : 'כללי') : 'תוסף תזונה E-Number'}
+                                                    </span>
+                                                    {item.type === 'food' && item.data.source === 'USDA' && (
+                                                      <span className="text-[9px] font-black bg-blue-50 text-blue-600 px-2 py-0.5 rounded-md uppercase">USDA</span>
+                                                    )}
+                                                  </div>
+                                                </div>
+                                              </div>
+                                              <Plus className="w-6 h-6 text-stone-200 group-hover:text-emerald-500 transition-colors" />
+                                            </button>
+                                          ))}
+                                        </div>
+                                      </div>
+                                    ) : (
+                                      <div className="p-8 md:p-12 text-center flex flex-col items-center justify-center bg-stone-50/30">
+                                        <div className="w-16 h-16 bg-amber-50 rounded-2xl flex items-center justify-center text-amber-500 mb-4 border border-amber-100/50">
+                                          <Database className="w-8 h-8 opacity-80" />
+                                        </div>
+                                        <h4 className="font-rubik text-base md:text-lg font-bold text-stone-800 mb-2">
+                                          הרכיב "{searchTerm}" לא נמצא במאגר המידע
+                                        </h4>
+                                        <p className="font-sans text-xs md:text-sm text-stone-500 max-w-md mb-6 leading-relaxed">
+                                          חיפשנו בתוך כל מאגרי המזון והתוספים, אך לא נמצאה התאמה. 
+                                          באפשרותך להקים רכיב חדש זה במאגר הפרטי שלך ברגע אחד, עם כל הערכים התזונתיים הדרושים!
+                                        </p>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            onAddNewIngredient(searchTerm);
+                                            setSearchTerm('');
+                                          }}
+                                          className="flex items-center justify-center gap-2.5 px-6 py-4 bg-[#002f5c] hover:bg-[#001e3b] text-white rounded-2xl text-xs md:text-sm font-black transition-all duration-300 shadow-xl active:scale-95 w-full sm:w-auto"
+                                        >
+                                          <PlusSquare className="w-5 h-5 text-emerald-400" />
+                                          <span>הקמת הרכיב "{searchTerm}" והוספת ערכים תזונתיים</span>
                                         </button>
-                                      ))}
-                                    </div>
-                                  </div>
-                                </motion.div>
-                              )}
-                            </AnimatePresence>
+                                      </div>
+                                    )}
+                                  </motion.div>
+                                )}
+                              </AnimatePresence>
+                            </div>
                           </div>
                         </div>
-                      </div>
 
 
                     </div>
@@ -3019,6 +3479,21 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                 </button>
                               </div>
 
+                              {ingredientsViewMode === 'table' && (
+                                <button
+                                  onClick={() => setIsTableColumnsExpanded(!isTableColumnsExpanded)}
+                                  className={`flex items-center gap-1.5 px-3.5 py-2.5 rounded-2xl text-xs font-black border transition-all ${
+                                    isTableColumnsExpanded 
+                                      ? 'bg-blue-600 border-blue-600 text-white shadow-sm hover:bg-blue-700' 
+                                      : 'bg-white border-stone-200 text-stone-700 shadow-sm hover:bg-stone-50'
+                                  }`}
+                                  title={isTableColumnsExpanded ? "צמצם את תצוגת העמודות" : "הרחב את תצוגת העמודות (כולל ויטמינים)"}
+                                >
+                                  <SlidersHorizontal className="w-4 h-4" />
+                                  <span>{isTableColumnsExpanded ? 'תצוגה מצומצמת' : 'הרחב עמודות (ויטמינים וערכים)'}</span>
+                                </button>
+                              )}
+
                               {selectedIngredients.length > 1 && (
                                 <button
                                   onClick={autoSortIngredients}
@@ -3059,35 +3534,67 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                 className="bg-white rounded-[2.5rem] border border-stone-200 overflow-hidden shadow-sm font-sans w-full"
                               >
                                 <div className="overflow-x-auto w-full relative">
-                                  <table className="w-full text-right border-separate border-spacing-0 min-w-[900px] lg:min-w-[1100px]" dir="rtl">
+                                  <table className={`w-full text-right border-separate border-spacing-0 transition-all duration-300 ${isTableColumnsExpanded ? 'min-w-[1600px] lg:min-w-[2400px]' : 'min-w-[800px]'}`} dir="rtl">
                                     <thead className="relative z-20">
                                       <tr className="bg-stone-50 border-b border-stone-100">
-                                        <th className="sticky top-0 z-30 bg-stone-50 p-3 md:p-4 text-[9px] md:text-[10px] font-black text-stone-400 uppercase tracking-widest text-center w-16 border-b border-stone-100">סדר</th>
-                                        <th className="sticky top-0 z-30 bg-stone-50 p-3 md:p-4 text-[9px] md:text-[10px] font-black text-stone-400 uppercase tracking-widest text-right border-b border-stone-100">רכיב</th>
-                                        <th className="sticky top-0 z-30 bg-stone-50 p-3 md:p-4 text-[9px] md:text-[10px] font-black text-stone-400 uppercase tracking-widest text-center w-32 border-b border-stone-100">משקל (גרם)</th>
-                                        {MANDATORY_NUTRIENTS.map((n, idx) => (
-                                          <th key={`header-${n.id}-${idx}`} className="sticky top-0 z-30 p-3 md:p-4 text-[9px] md:text-[10px] font-black text-emerald-600 uppercase tracking-widest text-center bg-emerald-50 border-b border-stone-100 group/th relative">
-                                            <div className="flex flex-col items-center gap-1">
-                                              <span>{n.labelHe} {n.id !== 'water_g' && <span className="text-[8px] text-emerald-400 font-bold">(חובה)</span>}</span>
-                                              <span className="text-[7px] md:text-[8px] opacity-70">({n.unitHe})</span>
-                                            </div>
-                                          </th>
-                                        ))}
-                                        <th className="sticky top-0 z-30 bg-stone-50 p-3 md:p-4 text-[9px] md:text-[10px] font-black text-stone-400 uppercase tracking-widest text-center w-24 border-b border-stone-100 group/qid relative">
-                                            <div className="flex flex-col items-center gap-0.5">
-                                              <div className="flex items-center gap-1 cursor-help">
-                                                <span>QUID</span>
-                                                <Info className="w-2.5 h-2.5 text-stone-300" />
+                                        <th className="sticky top-0 z-30 bg-stone-50 p-3 md:p-4 text-center w-16 border-b border-stone-100">
+                                          <div className="flex flex-col items-center gap-0.5">
+                                            <span className="font-rubik text-[14px] font-semibold text-[#2d3748]">סדר</span>
+                                            <span className="text-[11px] font-normal text-[#718096] whitespace-nowrap">#</span>
+                                          </div>
+                                        </th>
+                                        <th className="sticky top-0 z-30 bg-stone-50 p-3 md:p-4 text-right border-b border-stone-100">
+                                          <div className="flex flex-col items-start gap-0.5">
+                                            <span className="font-rubik text-[14px] font-semibold text-[#2d3748]">רכיב</span>
+                                            <span className="text-[11px] font-normal text-[#718096] whitespace-nowrap">חומר גלם / תוסף</span>
+                                          </div>
+                                        </th>
+                                        <th className="sticky top-0 z-30 bg-stone-50 p-3 md:p-4 text-center w-32 border-b border-stone-100">
+                                          <div className="flex flex-col items-center gap-0.5">
+                                            <span className="font-rubik text-[14px] font-semibold text-[#2d3748]">משקל</span>
+                                            <span className="text-[11px] font-normal text-[#718096] whitespace-nowrap">(גרם)</span>
+                                          </div>
+                                        </th>
+                                        {visibleNutrients.map((n, idx) => {
+                                          const isMandatory = MANDATORY_NUTRIENTS.some(mn => mn.id === n.id);
+                                          return (
+                                            <th key={`header-${n.id}-${idx}`} className={`sticky top-0 z-30 p-3 md:p-4 text-center border-b border-stone-100 group/th relative ${isMandatory ? 'bg-emerald-50/70 border-b-2 border-emerald-200' : 'bg-blue-50/70 border-b-2 border-blue-200'}`}>
+                                              <div className="flex flex-col items-center gap-0.5">
+                                                <span className="font-rubik text-[14px] font-semibold text-[#2d3748] whitespace-nowrap">
+                                                  {n.labelHe}
+                                                </span>
+                                                <span className="text-[11px] font-normal text-[#718096] whitespace-nowrap">
+                                                  ({n.unitHe}){isMandatory && n.id !== 'water_g' ? ' - חובה' : ''}
+                                                </span>
                                               </div>
-                                              <span className="text-[7px] text-stone-300 font-bold">(חישוב אחוזים)</span>
+                                            </th>
+                                          );
+                                        })}
+                                        <th className="sticky top-0 z-30 bg-stone-50 p-3 md:p-4 text-center w-24 border-b border-stone-100 group/qid relative">
+                                            <div className="flex flex-col items-center gap-0.5">
+                                              <div className="flex items-center gap-1 cursor-help justify-center">
+                                                <span className="font-rubik text-[14px] font-semibold text-[#2d3748]">QUID</span>
+                                                <Info className="w-3 h-3 text-[#718096]" />
+                                              </div>
+                                              <span className="text-[11px] font-normal text-[#718096] whitespace-nowrap">(אחוזים)</span>
                                             </div>
                                             <div className="absolute top-full left-1/2 -translate-x-1/2 mt-2 w-48 p-2 bg-stone-800 text-white text-[9px] font-bold rounded-lg opacity-0 pointer-events-none group-hover/qid:opacity-100 transition-opacity z-50 shadow-xl text-right">
                                               <div className="text-emerald-400 mb-1">כיצד מחושב האחוז?</div>
                                               <div className="leading-relaxed font-medium">משקל הרכיב חלקי {netWeight && netWeight > 0 ? 'המשקל הסופי (נטו)' : 'סה"כ משקל חומרי הגלם'} כפול 100.</div>
                                             </div>
                                           </th>
-                                        <th className="sticky top-0 z-30 bg-stone-50 p-3 md:p-4 text-[9px] md:text-[10px] font-black text-stone-400 uppercase tracking-widest text-center w-20 border-b border-stone-100">יופיע בתווית?</th>
-                                        <th className="sticky top-0 z-30 bg-stone-50 p-3 md:p-4 text-[9px] md:text-[10px] font-black text-stone-400 uppercase tracking-widest text-center w-20 border-b border-stone-100">פעולות</th>
+                                        <th className="sticky top-0 z-30 bg-stone-50 p-3 md:p-4 text-center w-20 border-b border-stone-100">
+                                          <div className="flex flex-col items-center gap-0.5">
+                                            <span className="font-rubik text-[14px] font-semibold text-[#2d3748]">בתווית?</span>
+                                            <span className="text-[11px] font-normal text-[#718096] whitespace-nowrap">(סימון)</span>
+                                          </div>
+                                        </th>
+                                        <th className="sticky top-0 z-30 bg-stone-50 p-3 md:p-4 text-center w-20 border-b border-stone-100">
+                                          <div className="flex flex-col items-center gap-0.5">
+                                            <span className="font-rubik text-[14px] font-semibold text-[#2d3748]">פעולות</span>
+                                            <span className="text-[11px] font-normal text-[#718096] whitespace-nowrap">(הסרה)</span>
+                                          </div>
+                                        </th>
                                       </tr>
                                     </thead>
                                     <tbody>
@@ -3111,7 +3618,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                                   <ChevronDown className="w-3 h-3 md:w-4 h-4" />
                                                 </button>
                                               </div>
-                                              <span className="text-xs md:text-sm font-black text-stone-300">{idx + 1}</span>
+                                              <span className="text-[13px] font-medium text-[#4a5568]">{idx + 1}</span>
                                             </div>
                                           </td>
                                           <td className="p-3 md:p-4">
@@ -3125,7 +3632,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                                     className="text-right hover:text-emerald-700 transition-colors group/name"
                                                   >
                                                     <h4 
-                                                      className="text-xs md:text-sm font-black text-stone-900 group-hover/name:text-emerald-700 transition-colors border-b border-transparent hover:border-emerald-200"
+                                                      className="font-rubik text-[16px] font-semibold text-[#1a202c] group-hover/name:text-emerald-700 transition-colors border-b border-transparent"
                                                       title={ing.nameHe}
                                                     >
                                                       {ing.isAdditive ? (
@@ -3134,7 +3641,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                                     </h4>
                                                   </button>
                                                   {ing.subIngredients && ing.subIngredients.length > 0 && (
-                                                    <span className="text-[9px] px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-600 font-black flex items-center gap-1 border border-amber-100 shrink-0">
+                                                    <span className="text-[11px] px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-600 font-semibold flex items-center gap-1 border border-amber-100 shrink-0">
                                                       <Layers className="w-2.5 h-2.5" />
                                                       רכיב מורכב
                                                     </span>
@@ -3143,14 +3650,14 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                                     onClick={() => toggleIngredientExpansion(idx)}
                                                     className="text-stone-300 hover:text-emerald-600 transition-colors"
                                                   >
-                                                    <Info className="w-3 h-3 md:w-3.5 h-3.5" />
+                                                    <Info className="w-3.5 h-3.5" />
                                                   </button>
                                                 </div>
                                                 <AnimatePresence mode="popout">
                                                   {expandedIngredientIndices.includes(idx) && ing.subIngredients && ing.subIngredients.length > 0 && (
                                                     <div className="flex flex-wrap gap-1 mt-2">
                                                       {ing.subIngredients.map((sub, sIdx) => (
-                                                        <span key={`sub-ing-${ing.instanceId || idx}-${sub.nameHe}-${sIdx}`} className="text-[7px] md:text-[8px] font-bold bg-stone-100 text-stone-500 px-1 py-0.5 rounded-md">
+                                                        <span key={`sub-ing-${ing.instanceId || idx}-${sub.nameHe}-${sIdx}`} className="text-[11px] font-normal text-[#4a5568] bg-stone-100 px-1 py-0.5 rounded-md">
                                                           {sub.nameHe} {sub.QUIDString}
                                                         </span>
                                                       ))}
@@ -3163,7 +3670,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                             <div className="flex items-center justify-center gap-1 md:gap-2">
                                               <button 
                                                 onClick={() => updateIngredientWeight(idx, Math.max(0, (ing.weight || 0) - 10))}
-                                                className="w-6 h-6 md:w-8 h-8 bg-stone-50 text-stone-400 hover:text-emerald-600 rounded-lg transition-all font-black text-xs"
+                                                className="w-6 h-6 md:w-8 h-8 bg-stone-50 text-stone-400 hover:text-emerald-600 rounded-lg transition-all font-bold text-xs"
                                               >
                                                 -
                                               </button>
@@ -3171,78 +3678,66 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                                 type="number" 
                                                 value={ing.weight || ''}
                                                 onChange={(e) => updateIngredientWeight(idx, Number(e.target.value))}
-                                                className="w-12 md:w-16 bg-transparent text-center text-xs md:text-sm font-black text-stone-900 outline-none"
+                                                className="w-12 md:w-16 bg-transparent text-center font-rubik text-[16px] font-semibold text-[#1a202c] outline-none"
                                               />
                                               <button 
                                                 onClick={() => updateIngredientWeight(idx, (ing.weight || 0) + 10)}
-                                                className="w-6 h-6 md:w-8 h-8 bg-stone-50 text-stone-400 hover:text-emerald-600 rounded-lg transition-all font-black text-xs"
+                                                className="w-6 h-6 md:w-8 h-8 bg-stone-50 text-stone-400 hover:text-emerald-600 rounded-lg transition-all font-bold text-xs"
                                               >
                                                 +
                                               </button>
                                             </div>
                                           </td>
-                                          {MANDATORY_NUTRIENTS.map(n => {
+                                          {visibleNutrients.map(n => {
                                             const nutrient = ing.nutrients.find(nut => nut.code === n.id);
                                             const valPer100 = nutrient ? nutrient.value : undefined;
                                             const totalVal = valPer100 !== undefined ? (valPer100 * ing.weight / 100) : undefined;
                                             
                                             return (
-                                              <td key={`cell-${ing.instanceId}-${n.id}`} className="p-3 md:p-4 text-center border-x border-stone-50/50">
-                                                <div className="space-y-0.5">
+                                              <td key={`cell-${ing.instanceId}-${n.id}`} className="p-3 md:p-4 text-center border-x border-stone-100/50">
+                                                <div className="space-y-1">
                                                   {n.id === 'energy_kcal' ? (
                                                     <div className="flex flex-col items-center">
                                                       <div className="flex flex-col text-center">
-                                                        <span className="text-[7px] md:text-[8px] font-black text-stone-400 uppercase leading-none mb-0.5">סה"כ במנה:</span>
-                                                        <p className="text-xs md:text-sm font-black text-stone-800">
+                                                        <span className="text-[11px] font-normal text-[#a0aec0] mb-0.5">סה"כ במנה:</span>
+                                                        <p className="font-rubik text-[16px] font-semibold text-[#1a202c]">
                                                           {totalVal !== undefined ? formatNutrientValue(totalVal) : '-'}
                                                         </p>
                                                       </div>
                                                       <p 
-                                                        className="text-[8px] md:text-[10px] font-black text-emerald-600 bg-emerald-50 px-1 py-0.5 rounded-md mt-0.5 shadow-sm border border-emerald-100 cursor-help"
+                                                        className="text-[11px] font-medium text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded-md mt-0.5 border border-emerald-100 cursor-help"
                                                         title={getCalorieBreakdown(ing.nutrients, ing.weight).result}
                                                       >
                                                         {getCalorieBreakdown(ing.nutrients, ing.weight).formulatedTotal} (מחושב)
                                                       </p>
                                                       <div className="mt-1.5 flex flex-col items-center">
-                                                        <span className="text-[7px] md:text-[8px] font-bold text-stone-400 mb-0.5">ל-100 גרם:</span>
-                                                        {nutrient ? (
-                                                          <input 
-                                                            type="number"
-                                                            value={valPer100 !== undefined ? Number(valPer100.toFixed(2)) : ''}
-                                                            onChange={(e) => updateIngredientNutrient(idx, n.id, Number(e.target.value))}
-                                                            className="w-12 md:w-16 bg-stone-50 border border-transparent hover:border-stone-200 focus:border-emerald-500 focus:bg-white rounded px-1 text-[9px] md:text-[11px] font-black text-stone-700 text-center outline-none transition-all"
-                                                            placeholder="0"
-                                                          />
-                                                        ) : (
-                                                          <p className="text-[8px] md:text-[9px] text-stone-500 italic">
-                                                            {valPer100 !== undefined ? formatNutrientValue(valPer100) : '-'}
-                                                          </p>
-                                                        )}
+                                                        <span className="text-[11px] font-normal text-[#a0aec0] mb-0.5">ל-100 גרם:</span>
+                                                        <input 
+                                                          type="number"
+                                                          value={valPer100 !== undefined ? Number(valPer100.toFixed(2)) : ''}
+                                                          onChange={(e) => updateIngredientNutrient(idx, n.id, Number(e.target.value))}
+                                                          className="w-14 md:w-16 bg-stone-50 border border-stone-200 hover:border-stone-300 focus:border-blue-500 focus:bg-white rounded px-1.5 py-0.5 font-rubik text-[13px] font-medium text-[#4a5568] text-center outline-none transition-all"
+                                                          placeholder="0"
+                                                        />
                                                       </div>
                                                     </div>
                                                   ) : (
                                                     <div className="flex flex-col items-center">
                                                       <div className="flex flex-col text-center">
-                                                        <span className="text-[7px] md:text-[8px] font-black text-stone-400 uppercase leading-none mb-0.5">סה"כ במנה:</span>
-                                                        <p className="text-xs md:text-sm font-black text-stone-800">
+                                                        <span className="text-[11px] font-normal text-[#a0aec0] mb-0.5">סה"כ במנה:</span>
+                                                        <p className="font-rubik text-[16px] font-semibold text-[#1a202c]">
                                                           {totalVal !== undefined ? formatNutrientValue(totalVal) : '-'}
                                                         </p>
                                                       </div>
                                                       <div className="mt-1.5 flex flex-col items-center">
-                                                        <span className="text-[7px] md:text-[8px] font-bold text-stone-400 mb-0.5">ל-100 גרם:</span>
-                                                        {nutrient ? (
-                                                          <input 
-                                                            type="number"
-                                                            value={valPer100 !== undefined ? Number(valPer100.toFixed(2)) : ''}
-                                                            onChange={(e) => updateIngredientNutrient(idx, n.id, Number(e.target.value))}
-                                                            className="w-12 md:w-16 bg-stone-50 border border-transparent hover:border-stone-200 focus:border-emerald-500 focus:bg-white rounded px-1 text-[9px] md:text-[11px] font-black text-stone-700 text-center outline-none transition-all"
-                                                            placeholder="0"
-                                                          />
-                                                        ) : (
-                                                          <p className="text-[8px] md:text-[9px] text-stone-500 italic">
-                                                            {valPer100 !== undefined ? formatNutrientValue(valPer100) : '-'}
-                                                          </p>
-                                                        )}
+                                                        <span className="text-[11px] font-normal text-[#a0aec0] mb-0.5">ל-100 גרם:</span>
+                                                        <input 
+                                                          type="number"
+                                                          value={valPer100 !== undefined ? Number(valPer100.toFixed(2)) : ''}
+                                                          onChange={(e) => updateIngredientNutrient(idx, n.id, Number(e.target.value))}
+                                                          className="w-14 md:w-16 bg-stone-50 border border-stone-200 hover:border-stone-300 focus:border-blue-500 focus:bg-white rounded px-1.5 py-0.5 font-rubik text-[13px] font-medium text-[#4a5568] text-center outline-none transition-all"
+                                                          placeholder="0"
+                                                        />
                                                       </div>
                                                     </div>
                                                   )}
@@ -3254,7 +3749,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                             {(netWeight || totalWeight) > 0 && (
                                               <>
                                                 <span 
-                                                  className={`px-1.5 py-0.5 rounded-lg text-[8px] md:text-[10px] font-black cursor-help transition-all ${isIngredientInProductName(ing.nameHe) ? 'bg-amber-50 text-amber-600 border border-amber-100 scale-110 shadow-sm shadow-amber-200' : 'text-stone-400 bg-stone-50'}`}
+                                                  className={`px-2 py-0.5 rounded-lg font-rubik text-[16px] font-semibold cursor-help transition-all ${isIngredientInProductName(ing.nameHe) ? 'bg-amber-100 text-amber-800 border border-amber-200 scale-105 shadow-sm' : 'text-[#1a202c]'}`}
                                                   title={`חישוב: (${ing.weight}g / ${(netWeight || totalWeight)}g) * 100 = ${((ing.weight / (netWeight || totalWeight)) * 100).toFixed(1)}%`}
                                                 >
                                                   {Math.round((ing.weight / (netWeight || totalWeight)) * 100)}%
@@ -3298,22 +3793,22 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                         </tr>
                                       ))}
                                     </tbody>
-                                    <tfoot className="bg-stone-50/80 font-black">
+                                    <tfoot className="bg-stone-50/80">
                                       {/* Row 1: Absolute Totals */}
                                       <tr className="border-b border-stone-200">
-                                        <td colSpan={2} className="p-4 md:p-6 text-right text-stone-500 uppercase tracking-widest text-[9px] md:text-[10px]">סה"כ ערכים במתכון:</td>
-                                        <td className="p-4 md:p-6 text-center text-lg md:text-xl text-emerald-600 border-x border-stone-200/30">{Math.round(totalWeight)} ג'</td>
-                                        {MANDATORY_NUTRIENTS.map(n => {
+                                        <td colSpan={2} className="p-4 md:p-6 text-right font-rubik text-[14px] font-semibold text-[#2d3748]">סה"כ ערכים במתכון:</td>
+                                        <td className="p-4 md:p-6 text-center font-rubik text-[16px] font-semibold text-emerald-600 border-x border-stone-200/30">{Math.round(totalWeight)} ג'</td>
+                                        {visibleNutrients.map(n => {
                                           const total = selectedIngredients.reduce((sum, ing) => {
                                             const nutrient = ing.nutrients.find(nut => nut.code === n.id);
                                             return sum + (nutrient ? nutrient.value * ing.weight / 100 : 0);
                                           }, 0);
                                           return (
-                                            <td key={`total-${n.id}`} className="p-4 md:p-6 text-center text-xs md:text-sm text-stone-900 border-x border-stone-200/30">
+                                            <td key={`total-${n.id}`} className="p-4 md:p-6 text-center font-rubik text-[16px] font-semibold text-[#1a202c] border-x border-stone-200/30">
                                               <div className="flex flex-col items-center gap-1">
                                                 <span>{(total > 0 || (n.id === 'energy_kcal' && calculateSummaryCustomCalories() > 0)) ? formatNutrientValue(total) : '-'}</span>
                                                 {n.id === 'energy_kcal' && (
-                                                  <span className="text-[8px] md:text-[10px] bg-emerald-100 text-emerald-800 px-1 py-0.5 rounded-md" title="ערך מחושב לפי נוסחה (חלבון, שומן, פחמימה)">
+                                                  <span className="text-[11px] font-medium text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded-md mt-0.5 border border-emerald-100" title="ערך מחושב לפי נוסחה (חלבון, שומן, פחמימה)">
                                                     {Math.round(calculateSummaryCustomCalories())} (מחושב)
                                                   </span>
                                                 )}
@@ -3326,16 +3821,16 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
 
                                       {/* Row 2: Per 100g (Raw) */}
                                       <tr className="bg-white/50 border-b border-stone-200">
-                                        <td colSpan={2} className="p-3 md:p-4 text-right text-stone-400 text-[8px] md:text-[10px] uppercase font-bold tracking-tight">סה"כ ל-100 גרם (תערובת רכיבים גולמית):</td>
-                                        <td className="p-3 md:p-4 text-center text-xs md:text-sm text-stone-400 border-x border-stone-200/30 italic">100 ג'</td>
-                                        {MANDATORY_NUTRIENTS.map(n => {
+                                        <td colSpan={2} className="p-3 md:p-4 text-right text-[11px] font-normal text-[#718096]">סה"כ ל-100 גרם (תערובת רכיבים גולמית):</td>
+                                        <td className="p-3 md:p-4 text-center text-[13px] font-medium text-[#4a5568] border-x border-stone-200/30 italic">100 ג'</td>
+                                        {visibleNutrients.map(n => {
                                           const total = selectedIngredients.reduce((sum, ing) => {
                                             const nutrient = ing.nutrients.find(nut => nut.code === n.id);
                                             return sum + (nutrient ? nutrient.value * ing.weight / 100 : 0);
                                           }, 0);
                                           const per100Raw = totalWeight > 0 ? (total * 100 / totalWeight) : 0;
                                           return (
-                                            <td key={`raw-100-${n.id}`} className="p-3 md:p-4 text-center text-[10px] md:text-xs text-stone-500 border-x border-stone-200/20 italic">
+                                            <td key={`raw-100-${n.id}`} className="p-3 md:p-4 text-center text-[13px] font-medium text-[#4a5568] border-x border-stone-200/20 italic">
                                               {per100Raw > 0 ? formatNutrientValue(per100Raw) : '-'}
                                             </td>
                                           );
@@ -3345,9 +3840,9 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
 
                                       {/* Row 3: Per 100g (Final) */}
                                       <tr className="bg-emerald-50/40 text-emerald-900 shadow-inner">
-                                        <td colSpan={2} className="p-4 md:p-6 text-right text-[9px] md:text-[10px] uppercase font-black tracking-widest text-emerald-800">סה"כ ל-100 גרם (מוצר סופי - לאחר איבוד משקל):</td>
-                                        <td className="p-4 md:p-6 text-center text-xs md:text-sm text-emerald-700 border-x border-emerald-100 font-black italic">100 ג'</td>
-                                        {MANDATORY_NUTRIENTS.map(n => {
+                                        <td colSpan={2} className="p-4 md:p-6 text-right font-rubik text-[14px] font-semibold text-emerald-800">סה"כ ל-100 גרם (מוצר סופי - לאחר איבוד משקל):</td>
+                                        <td className="p-4 md:p-6 text-center font-rubik text-[16px] font-semibold text-emerald-700 border-x border-emerald-100 italic">100 ג'</td>
+                                        {visibleNutrients.map(n => {
                                           const total = selectedIngredients.reduce((sum, ing) => {
                                             const nutrient = ing.nutrients.find(nut => nut.code === n.id);
                                             if (!nutrient) return sum;
@@ -3364,11 +3859,11 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                           const per100Final = (netWeight || totalWeight) > 0 ? (finalTotal * 100 / (netWeight || totalWeight)) : 0;
                                           
                                           return (
-                                            <td key={`final-100-${n.id}`} className="p-4 md:p-6 text-center text-xs md:text-sm font-black border-x border-emerald-100">
+                                            <td key={`final-100-${n.id}`} className="p-4 md:p-6 text-center font-rubik text-[16px] font-semibold text-emerald-950 border-x border-emerald-100">
                                               <div className="flex flex-col items-center gap-1">
                                                 <span>{(per100Final > 0 || (n.id === 'energy_kcal' && calculateSummaryCustomCalories() > 0)) ? formatNutrientValue(per100Final) : '-'}</span>
                                                 {n.id === 'energy_kcal' && (
-                                                  <span className="text-[8px] md:text-[10px] text-emerald-600 bg-white/60 px-1 py-0.5 rounded-md border border-emerald-100" title="ערך מחושב לפי נוסחה למוצר סופי">
+                                                  <span className="text-[11px] font-medium text-emerald-600 bg-white/60 px-1.5 py-0.5 rounded-md border border-emerald-100" title="ערך מחושב לפי נוסחה למוצר סופי">
                                                     {Math.round(calculateSummaryCustomCalories() * 100 / (netWeight || totalWeight))} (מחושב)
                                                   </span>
                                                 )}
@@ -3577,28 +4072,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                       <div className="mt-16 pt-16 border-t border-stone-100 space-y-12">
 
 
-                        {aiError && (
-                          <motion.div 
-                            initial={{ opacity: 0, y: -20 }}
-                            animate={{ opacity: 1, y: 0 }}
-                            className="bg-amber-50 border border-amber-200 rounded-3xl p-6 flex flex-col sm:flex-row items-center gap-4 relative overflow-hidden"
-                          >
-                            <div className="absolute left-0 top-0 bottom-0 w-1.5 bg-amber-500" />
-                            <div className="w-12 h-12 bg-amber-100 text-amber-600 rounded-2xl flex items-center justify-center shrink-0 border border-amber-200">
-                               <AlertTriangle className="w-6 h-6" />
-                            </div>
-                            <div className="flex-grow text-center sm:text-right">
-                              <h5 className="text-sm font-black text-amber-900 mb-1">שים לב: שירות הבינה המלאכותית מוגבל</h5>
-                              <p className="text-xs font-bold text-amber-700 leading-relaxed">{aiError}</p>
-                            </div>
-                            <button 
-                              onClick={() => setAiError(null)}
-                              className="px-6 py-2 bg-white border border-amber-200 text-amber-700 rounded-2xl text-xs font-black shadow-sm hover:bg-amber-100 transition-all active:scale-95"
-                            >
-                              הבנתי, סגור
-                            </button>
-                          </motion.div>
-                        )}
+
 
 
 
@@ -4212,6 +4686,27 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                       </div>
                     </div>
 
+                    {allergenAiMessage && (
+                      <motion.div 
+                        initial={{ opacity: 0, scale: 0.95 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        className="p-4 bg-amber-50/85 border border-amber-200 text-amber-900 rounded-2xl flex items-start gap-3 shadow-sm text-right"
+                      >
+                        <Sparkles className="w-5 h-5 text-amber-600 shrink-0 mt-0.5 animate-pulse" />
+                        <div className="flex-1 space-y-1">
+                          <p className="text-xs font-black">תוצאת ניתוח ה-AI</p>
+                          <p className="text-[11px] text-amber-800 font-bold leading-relaxed">{allergenAiMessage}</p>
+                        </div>
+                        <button 
+                          onClick={() => setAllergenAiMessage(null)} 
+                          className="text-amber-500 hover:text-amber-800 transition-colors p-1 shrink-0"
+                          type="button"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </motion.div>
+                    )}
+
                     <div className="grid grid-cols-1 gap-6 pt-2">
                       {/* Contains Allergens List (Profile Style) */}
                       <div className="space-y-4">
@@ -4229,6 +4724,9 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                             const aiSuggestion = aiSuggestions[allergen.id!]?.type === 'contains' ? aiSuggestions[allergen.id!] : null;
                             const info = allergenExplanations[allergen.id!];
                             
+                            const isAiRecommended = isSelected && !manuallySelectedAllergens.has(allergen.id!) && !!aiSuggestion;
+                            const isManualSelection = isSelected && (manuallySelectedAllergens.has(allergen.id!) || !aiSuggestion);
+                            
                             return (
                               <div 
                                 key={`allergen-contains-${allergen.id || index}-${index}`} 
@@ -4245,6 +4743,11 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                         setMayContainAllergens(prev => prev.filter(id => id !== allergen.id));
                                       }
                                       setContainsAllergens(next);
+                                      setManuallySelectedAllergens(prev => {
+                                        const n = new Set(prev);
+                                        n.add(allergen.id!);
+                                        return n;
+                                      });
                                     }}
                                     className={`w-6 h-6 rounded-lg border-2 flex items-center justify-center transition-all ${
                                       isSelected ? 'bg-red-600 border-red-600 text-white' : 'bg-white border-stone-200 group-hover:border-stone-400'
@@ -4277,21 +4780,24 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                       </div>
                                     )}
 
-                                    {aiSuggestion && (
-                                      <div className="flex items-center gap-1.5 bg-emerald-50 px-3 py-1.5 rounded-xl border border-emerald-100">
-                                        <Sparkles className="w-3 h-3 text-emerald-500" />
+                                    {isAiRecommended && (
+                                      <div className="flex items-center gap-1.5 bg-emerald-50 px-3 py-1.5 rounded-xl border border-emerald-100 shadow-sm">
+                                        <Sparkles className="w-3 h-3 text-emerald-500 animate-pulse" />
                                         <div className="flex flex-col">
-                                          <span className="text-[10px] font-black text-emerald-700 leading-tight">המלצת AI</span>
+                                          <span className="text-[10px] font-black text-emerald-700 leading-tight">הומלץ על ידי AI ✨</span>
                                           <span className="text-[9px] text-emerald-600/80 font-medium truncate max-w-[120px]">{aiSuggestion.explanation}</span>
                                         </div>
                                       </div>
                                     )}
-                                  </div>
 
-                                  <div className="flex gap-2">
-                                     {isSelected && !usage?.size && !aiSuggestion && (
-                                       <span className="text-[10px] text-stone-400 italic">סימון ידני</span>
-                                     )}
+                                    {isManualSelection && (
+                                      <div className="flex items-center gap-1.5 bg-blue-50 px-3 py-1.5 rounded-xl border border-blue-100 shadow-sm">
+                                        <User className="w-3 h-3 text-blue-500" />
+                                        <div className="flex flex-col">
+                                          <span className="text-[10px] font-black text-blue-700 leading-tight">סומן ידנית 👤</span>
+                                        </div>
+                                      </div>
+                                    )}
                                   </div>
                                 </div>
                               </div>
@@ -4316,6 +4822,9 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                             const aiSuggestion = aiSuggestions[allergen.id!]?.type === 'may_contain' ? aiSuggestions[allergen.id!] : null;
                             const isContained = containsAllergens.includes(allergen.id!);
                             
+                            const isAiRecommended = isSelected && !manuallySelectedAllergens.has(allergen.id!) && !!aiSuggestion;
+                            const isManualSelection = isSelected && (manuallySelectedAllergens.has(allergen.id!) || !aiSuggestion);
+
                             return (
                               <div 
                                 key={`allergen-may-contain-${allergen.id || index}-${index}`} 
@@ -4330,9 +4839,14 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                         next.splice(next.indexOf(allergen.id!), 1);
                                       } else {
                                         next.push(allergen.id!);
-                                        setMayContainAllergens(prev => prev.filter(id => id !== allergen.id));
+                                        setContainsAllergens(prev => prev.filter(id => id !== allergen.id));
                                       }
                                       setMayContainAllergens(next);
+                                      setManuallySelectedAllergens(prev => {
+                                        const n = new Set(prev);
+                                        n.add(allergen.id!);
+                                        return n;
+                                      });
                                     }}
                                     className={`w-6 h-6 rounded-lg border-2 flex items-center justify-center transition-all ${
                                       isSelected ? 'bg-amber-500 border-amber-500 text-white' : 'bg-white border-stone-200 group-hover:border-stone-400'
@@ -4362,12 +4876,21 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                       </div>
                                     )}
 
-                                    {aiSuggestion && (
-                                      <div className="flex items-center gap-1.5 bg-emerald-50 px-3 py-1.5 rounded-xl border border-emerald-100">
-                                        <Sparkles className="w-3 h-3 text-emerald-500" />
+                                    {isAiRecommended && (
+                                      <div className="flex items-center gap-1.5 bg-emerald-50 px-3 py-1.5 rounded-xl border border-emerald-100 shadow-sm">
+                                        <Sparkles className="w-3 h-3 text-emerald-500 animate-pulse" />
                                         <div className="flex flex-col">
-                                          <span className="text-[10px] font-black text-emerald-700 leading-tight">המלצת AI</span>
+                                          <span className="text-[10px] font-black text-emerald-700 leading-tight">הומלץ על ידי AI ✨</span>
                                           <span className="text-[9px] text-emerald-600/80 font-medium truncate max-w-[120px]">{aiSuggestion.explanation}</span>
+                                        </div>
+                                      </div>
+                                    )}
+
+                                    {isManualSelection && (
+                                      <div className="flex items-center gap-1.5 bg-blue-50 px-3 py-1.5 rounded-xl border border-blue-100 shadow-sm">
+                                        <User className="w-3 h-3 text-blue-500" />
+                                        <div className="flex flex-col">
+                                          <span className="text-[10px] font-black text-blue-700 leading-tight">סומן ידנית 👤</span>
                                         </div>
                                       </div>
                                     )}
@@ -4413,7 +4936,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                 >
                   <div className="pt-6 space-y-6">
                      <div className="flex items-center justify-between">
-                       <p className="text-sm text-stone-500 font-medium">בחר הצהרות בריאותיות או סימונים להצגה על התווית</p>
+                       <p className="text-sm text-stone-500 font-medium">בחר הצהרת בריאותיות או סימונים להצגה על התווית</p>
                        <div className="flex items-center gap-3">
                          {selectedDeclarations.length > 0 && (
                            <button
@@ -4437,34 +4960,89 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                        </div>
                      </div>
 
+                     {declarationAiMessage && (
+                       <motion.div 
+                         initial={{ opacity: 0, scale: 0.95 }}
+                         animate={{ opacity: 1, scale: 1 }}
+                         className="p-4 bg-amber-50/85 border border-amber-200 text-amber-900 rounded-2xl flex items-start gap-3 shadow-sm text-right w-full"
+                       >
+                         <Sparkles className="w-5 h-5 text-amber-600 shrink-0 mt-0.5 animate-pulse" />
+                         <div className="flex-1 space-y-1">
+                           <p className="text-xs font-black">תוצאת ניתוח ה-AI</p>
+                           <p className="text-[11px] text-amber-800 font-bold leading-relaxed">{declarationAiMessage}</p>
+                         </div>
+                         <button 
+                           onClick={() => setDeclarationAiMessage(null)} 
+                           className="text-amber-500 hover:text-amber-800 transition-colors p-1 shrink-0"
+                           type="button"
+                         >
+                           <X className="w-4 h-4" />
+                         </button>
+                       </motion.div>
+                     )}
+
                      <div className="bg-white rounded-[2rem] border border-stone-200 p-6 shadow-inner">
                        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
                          {declarations.map((declaration, idx) => {
                            const isSelected = selectedDeclarations.includes(declaration.id!);
                            const aiSuggestion = declarationAiSuggestions[declaration.id!];
 
+                           const isAiRecommended = isSelected && !manuallySelectedDeclarations.has(declaration.id!) && !!aiSuggestion;
+                           const isManualSelection = isSelected && (manuallySelectedDeclarations.has(declaration.id!) || !aiSuggestion);
+
                            return (
                              <div key={`declaration-card-${declaration.id || idx}-${idx}`} className="relative group/card">
                                <button
                                  onClick={() => {
-                                   setSelectedDeclarations(prev => 
-                                     isSelected 
+                                   setSelectedDeclarations(prev => {
+                                     const next = isSelected 
                                        ? prev.filter(id => id !== declaration.id)
-                                       : [...prev, declaration.id!]
-                                   );
+                                       : [...prev, declaration.id!];
+                                     return next;
+                                   });
+                                   setManuallySelectedDeclarations(prev => {
+                                     const next = new Set(prev);
+                                     next.add(declaration.id!);
+                                     return next;
+                                   });
                                  }}
-                                 className={`w-full flex items-center gap-3 p-4 rounded-2xl border-2 transition-all text-right h-full ${
+                                 className={`w-full flex flex-col items-start gap-2.5 p-4 rounded-2xl border-2 transition-all text-right h-full ${
                                    isSelected 
-                                     ? 'bg-blue-600 border-blue-600 text-white shadow-md' 
+                                     ? isAiRecommended
+                                       ? 'bg-emerald-50 border-emerald-500 text-emerald-950 shadow-sm'
+                                       : 'bg-blue-50 border-blue-500 text-blue-900 shadow-sm'
                                      : 'bg-stone-50 border-stone-100 text-stone-600 hover:border-stone-300'
                                  }`}
                                >
-                                 <div className={`w-5 h-5 rounded-lg flex items-center justify-center shrink-0 ${
-                                   isSelected ? 'bg-white/20' : 'bg-stone-200'
-                                 }`}>
-                                   {isSelected ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5 text-stone-400" />}
+                                 <div className="w-full flex items-center gap-3">
+                                   <div className={`w-5 h-5 rounded-lg flex items-center justify-center shrink-0 ${
+                                     isSelected 
+                                       ? isAiRecommended 
+                                         ? 'bg-emerald-600 text-white' 
+                                         : 'bg-blue-600 text-white'
+                                       : 'bg-stone-200'
+                                   }`}>
+                                     {isSelected ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5 text-stone-400" />}
+                                   </div>
+                                   <span className="text-sm font-bold leading-tight select-none">{declaration.text}</span>
                                  </div>
-                                 <span className="text-sm font-bold leading-tight">{declaration.text}</span>
+
+                                 {/* Dynamic Source Badge inside card */}
+                                 {isSelected && (
+                                   <div className="flex gap-1.5 mt-1 mr-8">
+                                     {isAiRecommended ? (
+                                       <span className="inline-flex items-center gap-1 text-[9px] bg-emerald-100/80 text-emerald-800 px-2.5 py-0.5 rounded-lg font-black border border-emerald-200">
+                                         <Sparkles className="w-2.5 h-2.5 text-emerald-600" />
+                                         הומלץ על ידי AI
+                                       </span>
+                                     ) : (
+                                       <span className="inline-flex items-center gap-1 text-[9px] bg-blue-100/80 text-blue-800 px-2.5 py-0.5 rounded-lg font-black border border-blue-200">
+                                         <User className="w-2.5 h-2.5 text-blue-600" />
+                                         הצהרה סומנה ידנית
+                                       </span>
+                                     )}
+                                   </div>
+                                 )}
                                </button>
 
                                {aiSuggestion && (
@@ -4517,6 +5095,96 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
               </button>
             </div>
 
+            <AnimatePresence>
+              {shelfLifeAiRecommendation && (
+                <motion.div
+                  initial={{ opacity: 0, height: 0, scale: 0.95 }}
+                  animate={{ opacity: 1, height: 'auto', scale: 1 }}
+                  exit={{ opacity: 0, height: 0, scale: 0.95 }}
+                  className="mb-8 overflow-hidden"
+                >
+                  <div className="bg-emerald-50/50 border border-emerald-100 rounded-[2rem] p-6 space-y-4">
+                    <div className="flex items-center justify-between border-b border-emerald-100/50 pb-3">
+                      <div className="flex items-center gap-2 text-emerald-800">
+                        <Sparkles className="w-4 h-4" />
+                        <span className="font-black text-xs uppercase tracking-wider">תוצאות המלצת AI לחיי מדף</span>
+                      </div>
+                      <button
+                        onClick={() => setShelfLifeAiRecommendation(null)}
+                        className="text-stone-400 hover:text-stone-600 text-xs font-bold transition-colors"
+                      >
+                        סגור
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                      {/* Sensitivity */}
+                      <div className="bg-white rounded-2xl p-4 border border-stone-100 shadow-sm space-y-1">
+                        <span className="text-[10px] font-black text-stone-400 block">רמת רגישות המוצר</span>
+                        <div className="flex items-center gap-1.5">
+                          <span className={`inline-block w-2.5 h-2.5 rounded-full ${
+                            shelfLifeAiRecommendation.sensitivity.level === 'high' ? 'bg-red-500' :
+                            shelfLifeAiRecommendation.sensitivity.level === 'medium' ? 'bg-amber-500' : 'bg-emerald-500'
+                          }`} />
+                          <span className="text-xs font-black text-stone-800">
+                            {shelfLifeAiRecommendation.sensitivity.level === 'high' ? 'גבוהה (מוצר רגיש!)' :
+                             shelfLifeAiRecommendation.sensitivity.level === 'medium' ? 'בינונית' : 'נמוכה (מוצר לא רגיש)'}
+                          </span>
+                        </div>
+                        <p className="text-[10px] text-stone-500 font-bold leading-relaxed">{shelfLifeAiRecommendation.sensitivity.reason}</p>
+                      </div>
+
+                      {/* Expiry Recommendations */}
+                      <div className="bg-white rounded-2xl p-4 border border-stone-100 shadow-sm space-y-1.5">
+                        <span className="text-[10px] font-black text-stone-400 block">חיי מדף ותפוגה מומלצים</span>
+                        <div className="text-xs text-stone-800 space-y-1 font-bold">
+                          <div>מומלץ לשימוש עד (כללי): <span className="text-emerald-700 font-extrabold">{shelfLifeAiRecommendation.best_before_days} ימים</span></div>
+                          <div>שימוש לאחר פתיחה: <span className="text-emerald-700 font-extrabold">{shelfLifeAiRecommendation.shelf_life_after_opening_days} ימים</span></div>
+                        </div>
+                      </div>
+
+                      {/* Action to Apply */}
+                      <div className="bg-white rounded-2xl p-4 border border-stone-100 shadow-sm flex flex-col justify-center items-center text-center space-y-2">
+                        <span className="text-[10px] font-bold text-stone-400">האם ברצונך להזין את הערכים במתכון?</span>
+                        <div className="flex gap-2 w-full">
+                          <button
+                            onClick={() => {
+                              acceptShelfLifeRecommendation();
+                              setShelfLifeAiRecommendation(null);
+                            }}
+                            className="flex-1 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black transition-all shadow-md shadow-emerald-100 flex items-center justify-center gap-1"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            החל והזן
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Explanation */}
+                    <div className="bg-white rounded-2xl p-4 border border-stone-100 shadow-sm">
+                      <span className="text-[10px] font-black text-stone-400 block mb-1">הסבר מדעי והוראות שמירה בדרך</span>
+                      <p className="text-xs text-stone-700 font-bold leading-relaxed">{shelfLifeAiRecommendation.explanation}</p>
+                    </div>
+
+                    {/* Recommended Declarations */}
+                    {shelfLifeAiRecommendation.recommended_declarations && shelfLifeAiRecommendation.recommended_declarations.length > 0 && (
+                      <div className="bg-white rounded-2xl p-4 border border-stone-100 shadow-sm space-y-2">
+                        <span className="text-[10px] font-black text-stone-400 block">הצהרות ותנאי אריזה מומלצים על פי ה-AI</span>
+                        <div className="flex flex-wrap gap-2">
+                          {shelfLifeAiRecommendation.recommended_declarations.map((decText, i) => (
+                            <div key={i} className="flex items-center gap-1.5 px-3 py-1.5 bg-stone-50 border border-stone-100 rounded-full text-[10px] font-black text-stone-700">
+                              <Sparkles className="w-2.5 h-2.5 text-emerald-500" />
+                              <span>{decText}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
 
             <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8">
               <div className="space-y-2">
@@ -4923,6 +5591,23 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
             </div>
           </div>
 
+          {/* Section 4: Audit Report / פירוט שלבי חישוב ותקינות */}
+          {selectedIngredients.length > 0 && (
+            <AuditReport 
+              recipeName={name}
+              netWeight={netWeight}
+              totalWeight={totalWeight}
+              selectedIngredients={selectedIngredients}
+              containsAllergens={containsAllergens}
+              mayContainAllergens={mayContainAllergens}
+              allergens={allergens}
+              allergenUsage={allergenUsage}
+              isLiquid={isLiquid}
+              nutrientsSummary={nutrientsSummary}
+              getLabelValue={getLabelValue}
+            />
+          )}
+
           {/* Nutrition Label Block - Integrated */}
           <div className="bg-white rounded-[2.5rem] border border-stone-100 shadow-sm overflow-hidden group transition-all hover:shadow-xl hover:border-emerald-100">
             <div className="p-8 border-b border-stone-50">
@@ -5231,6 +5916,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
       </div>
     </div>
     {renderCalculationModal()}
+    </div>
   </>
 );
 };

@@ -155,8 +155,14 @@ async function startServer() {
 
   // Gemini API Routes
   app.post("/api/ai/analyze", async (req, res) => {
+    if (!process.env.GEMINI_API_KEY) {
+      return res.status(500).json({ 
+        error: "מפתח ה-Gemini API חסר בהגדרות המערכת. אנא הגדר את GEMINI_API_KEY.",
+        code: "missing_api_key"
+      });
+    }
     try {
-      const { prompt, model = "gemini-3-flash-preview", config = {} } = req.body;
+      const { prompt, model = "gemini-3.5-flash", config = {} } = req.body;
       console.log(`[Gemini] Starting analysis with model: ${model}`);
       
       if (!prompt) {
@@ -183,6 +189,12 @@ async function startServer() {
   });
 
   app.post("/api/ai/recommend-shelf-life", async (req, res) => {
+    if (!process.env.GEMINI_API_KEY) {
+      return res.status(500).json({ 
+        error: "מפתח ה-Gemini API חסר. לא ניתן לקבל המלצות.",
+        code: "missing_api_key"
+      });
+    }
     try {
       const { name, description, ingredients, existingDeclarations } = req.body;
       
@@ -205,7 +217,7 @@ async function startServer() {
       `;
 
       const result = await retryWithBackoff(() => ai.models.generateContent({
-        model: "gemini-3-flash-preview",
+        model: "gemini-3.5-flash",
         contents: prompt,
         config: {
           responseMimeType: "application/json",
@@ -241,6 +253,12 @@ async function startServer() {
   });
 
   app.post("/api/ai/recommend-packaging", async (req, res) => {
+    if (!process.env.GEMINI_API_KEY) {
+      return res.status(500).json({ 
+        error: "מפתח ה-Gemini API חסר.",
+        code: "missing_api_key"
+      });
+    }
     try {
       const { name, description, weight } = req.body;
       
@@ -267,7 +285,7 @@ async function startServer() {
       `;
 
       const result = await retryWithBackoff(() => ai.models.generateContent({
-        model: "gemini-3-flash-preview",
+        model: "gemini-3.5-flash",
         contents: prompt,
         config: {
           responseMimeType: "application/json",
