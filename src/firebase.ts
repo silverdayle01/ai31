@@ -40,7 +40,6 @@ const dbId = (firestoreDatabaseId && firestoreDatabaseId !== "" && firestoreData
 const firestoreSettings = { 
   experimentalForceLongPolling: true,
   experimentalAutoDetectLongPolling: false,
-  useFetchStreams: false, // Can help in some restricted environments
 } as any;
 
 console.log("Initializing Firestore with dbId:", dbId || "(default)", "and settings:", firestoreSettings);

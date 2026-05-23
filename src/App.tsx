@@ -1409,9 +1409,9 @@ function App() {
     } catch (error: any) {
       console.warn("Firestore connection test result:", error);
       
-      // If it's a "permission-denied" or "not-found", it means we ARE connected to the server
-      if (error?.code === 'permission-denied' || error?.code === 'not-found') {
-        console.log("Firestore is online (received response from server):", error.code);
+            // If it's a "permission-denied", "not-found", or "unauthenticated", it means we ARE connected to the server
+      if (error?.code === 'permission-denied' || error?.code === 'not-found' || error?.code === 'unauthenticated' || error?.message?.toLowerCase().includes('permission') || error?.message?.toLowerCase().includes('unauthenticated')) {
+        console.log("Firestore is online (received response from server):", error.code || error.message);
         setIsOffline(false);
         return;
       }
@@ -1419,7 +1419,7 @@ function App() {
       const isOfflineError = 
         error?.message?.includes('the client is offline') || 
         error?.code === 'unavailable' || 
-        error?.message?.includes('Failed to get document') ||
+        (error?.message?.includes('Failed to get document') && !error?.message?.toLowerCase().includes('permission') && !error?.message?.toLowerCase().includes('unauthenticated')) ||
         error?.message?.includes('network') ||
         !window.navigator.onLine;
 

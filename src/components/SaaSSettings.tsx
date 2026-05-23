@@ -24,7 +24,7 @@ interface SaaSSettingsProps {
 
 export const SaaSSettings: React.FC<SaaSSettingsProps> = ({ isAdmin }) => {
   // Tabs for the settings panel
-  const [activeSubTab, setActiveSubTab] = useState<'profile' | 'subscription' | 'preferences' | 'api'>('profile');
+  const [activeSubTab, setActiveSubTab] = useState<'profile' | 'subscription' | 'preferences'>('profile');
   
   // Organization settings states (persisted to localStorage)
   const [orgName, setOrgName] = useState(() => localStorage.getItem('saas_org_name') || 'מעבדת פיתוח מזון NutriLabs');
@@ -124,7 +124,7 @@ export const SaaSSettings: React.FC<SaaSSettingsProps> = ({ isAdmin }) => {
           </div>
           <h2 className="text-4xl sm:text-5xl font-black text-stone-900 leading-tight">ניהול חשבון והגדרות SaaS</h2>
           <p className="text-base sm:text-xl text-stone-500 font-medium leading-relaxed font-rubik">
-            נהל את המותג של העסק שלך, פרטי המינוי, ברירות המחדל הרגולטוריות של המעבדה ואינטגרציות ה-API של המערכת.
+            נהל את המותג של העסק שלך, פרטי המינוי וברירות המחדל הרגולטוריות של המעבדה.
           </p>
         </div>
         
@@ -155,7 +155,6 @@ export const SaaSSettings: React.FC<SaaSSettingsProps> = ({ isAdmin }) => {
           { id: 'profile', label: 'פרופיל עסק ומותג', icon: Building },
           { id: 'subscription', label: 'פרטי מינוי ושימוש', icon: CreditCard },
           { id: 'preferences', label: 'ברירות מחדל רגולטוריות', icon: Settings2 },
-          { id: 'api', label: 'אינטגרציות ומפתחות API', icon: Key, adminOnly: true },
         ].map(sub => (
           <button
             key={sub.id}
@@ -168,13 +167,6 @@ export const SaaSSettings: React.FC<SaaSSettingsProps> = ({ isAdmin }) => {
           >
             <sub.icon className="w-4 h-4" />
             <span>{sub.label}</span>
-            {sub.adminOnly && (
-              <span className={`text-[9px] font-black px-1.5 py-0.5 rounded-full ${
-                activeSubTab === sub.id ? 'bg-amber-400 text-stone-900' : 'bg-amber-100 text-amber-800'
-              }`}>
-                מנהל בלבד
-              </span>
-            )}
           </button>
         ))}
       </div>
@@ -483,107 +475,6 @@ export const SaaSSettings: React.FC<SaaSSettingsProps> = ({ isAdmin }) => {
               </div>
             </div>
           </div>
-        )}
-
-        {activeSubTab === 'api' && (
-          !isAdmin ? (
-            <div className="py-16 flex flex-col items-center justify-center text-center max-w-lg mx-auto space-y-6 animate-fade-in text-right">
-              <div className="w-20 h-20 bg-amber-50 rounded-[2rem] flex items-center justify-center text-amber-600 border border-amber-200/50 shadow-md">
-                <Key className="w-10 h-10" />
-              </div>
-              <div className="space-y-3">
-                <h3 className="text-2xl sm:text-3xl font-black text-stone-900">גישה מוגבלת למנהלי מערכת בלבד</h3>
-                <p className="text-sm sm:text-base font-semibold text-stone-500 leading-relaxed">
-                  הצגה ועריכה של מפתחות API של המעבדה, קישור Webhooks וניהול אינטגרציה סימולטנית פתוחה ל-ERP הארגוני מוגבלים לחברי צוות בדרגת <strong>מנהל (Admin)</strong> בלבד.
-                </p>
-              </div>
-              <div className="p-5 bg-amber-50/45 border border-amber-100 rounded-2xl text-xs sm:text-sm font-bold text-amber-800 leading-relaxed w-full">
-                אנא פנה לבעל החשבון המקורי של המעבדה או למפתחי המערכת של הארגון שלך לצורך הפעלת מפתחות חיבור אלו.
-              </div>
-            </div>
-          ) : (
-            <div className="space-y-8 animate-fade-in text-right">
-              <div>
-                <h3 className="text-xl font-black text-stone-900 flex items-center gap-2">
-                  <Key className="w-5 h-5 text-indigo-600" />
-                  אינטגרציות ומערכת ממשקי קצה (Developer API)
-                </h3>
-                <p className="text-xs text-stone-400 font-medium mt-1">
-                  חבר את מערכת ה-SaaS של NutriCalc Pro ל-ERP הארגוני שלך (כמו SAP, Priority או Shopify) ללא תקלות.
-                </p>
-              </div>
-
-              {/* API Key Box */}
-              <div className="border border-stone-200 rounded-2xl p-6 bg-stone-50/50 space-y-4">
-                <div className="flex justify-between items-center sm:items-end">
-                  <div className="space-y-1">
-                    <span className="text-[10px] font-black text-stone-400 uppercase tracking-widest block">מפתח גישה API מאובטח (Bearer API Token)</span>
-                    <div className="text-sm font-black text-stone-950">מפתח לפיתוח ואינטגרציה חיה</div>
-                  </div>
-                  <div className="flex gap-2.5">
-                    <button 
-                      onClick={() => setShowApiKey(!showApiKey)}
-                      className="px-3.5 py-1.5 border border-stone-200 text-stone-600 hover:bg-stone-100 rounded-xl text-xs font-black transition-all cursor-pointer"
-                    >
-                      {showApiKey ? 'הסתר מפתח' : 'הצג מפתח'}
-                    </button>
-                    <button 
-                      onClick={generateNewApiKey}
-                      className="px-3.5 py-1.5 border border-red-200 text-red-600 hover:bg-red-50 rounded-xl text-xs font-black transition-all flex items-center gap-1 cursor-pointer"
-                    >
-                      <RefreshCw className="w-3.5 h-3.5" />
-                      <span>חולל מפתח חדש</span>
-                    </button>
-                  </div>
-                </div>
-
-                {/* Token value and Copy Button */}
-                <div className="flex items-center gap-3 bg-white p-4 rounded-xl border border-stone-200">
-                  <code className="flex-1 text-xs font-mono select-all text-left truncate tracking-wider text-stone-700">
-                    {showApiKey ? apiKey : '•••••••••••••••••••••••••••••••••••••'}
-                  </code>
-                  <button
-                    type="button"
-                    onClick={copyApiKeyToClipboard}
-                    className="px-4 py-2 bg-stone-900 text-white rounded-lg text-xs font-bold transition-all hover:bg-stone-850 flex items-center gap-1.5 cursor-pointer"
-                  >
-                    {isCopied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                    <span>{isCopied ? 'הועתק!' : 'העתק מפתח'}</span>
-                  </button>
-                </div>
-                <p className="text-[10px] text-stone-400 font-bold leading-relaxed">
-                  מפתח API זה מעניק גישה לקריאה וכתיבה של רכיבי מתכונים וערכים תזונתיים. שמור עליו מאובטח.
-                </p>
-              </div>
-
-              {/* Webhooks configuration block */}
-              <div className="border border-stone-200 rounded-2xl p-6 bg-stone-50/50 space-y-4">
-                <div className="space-y-1">
-                  <span className="text-[10px] font-black text-stone-400 uppercase tracking-widest block">קשרי רשת (Incoming Webhook URL)</span>
-                  <div className="text-sm font-black text-stone-950">כתובת Webhook לסנכרון שינויים</div>
-                </div>
-
-                <div className="space-y-2">
-                  <div className="relative">
-                    <span className="absolute right-4 top-1/2 -translate-y-1/2 text-stone-300">
-                      <Code className="w-4 h-4" />
-                    </span>
-                    <input 
-                      type="text"
-                      value={webhookUrl}
-                      onChange={(e) => setWebhookUrl(e.target.value)}
-                      className="w-full pr-11 pl-4 py-3 bg-white border border-stone-250 rounded-2xl font-semibold text-stone-800 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all text-sm font-mono text-left"
-                      placeholder="https://your-domain.com/webhooks/nutri"
-                    />
-                  </div>
-                  <div className="flex items-center justify-between text-[10px] text-stone-400 font-semibold px-2">
-                    <span>הודעות ייקראו אוטומטית בעת אישור מתכון או רישום בדיקה רשמית במפעל</span>
-                    <span className="text-emerald-600 flex items-center gap-1 font-bold">● שרת ה-Webhook מחובר ויציב</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )
         )}
       </div>
     </div>
