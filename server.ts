@@ -4,6 +4,7 @@ import path from "path";
 import { fileURLToPath } from "url";
 import { GoogleGenAI } from "@google/genai";
 import dotenv from "dotenv";
+import moduleLib from "module";
 
 dotenv.config();
 
@@ -150,25 +151,30 @@ class MockDatabase {
   }
 }
 
-import { createRequire } from "module";
-const requireModule = createRequire(import.meta.url);
-
 // Initialize Database dynamically to prevent static imports of native addons
 let db: any;
 const dbPath = process.env.VERCEL ? "/tmp/database.sqlite" : "database.sqlite";
 
-try {
-  if (process.env.VERCEL) {
-    throw new Error("Skipping better-sqlite3 in Vercel Serverless environment");
-  }
-  // Construct package name dynamically to hide from AST analyzer during deployment
-  const pkgName = ["better", "sqlite3"].join("-");
-  const DatabaseConstructor = requireModule(pkgName);
-  db = new DatabaseConstructor(dbPath);
-  console.log("[Database] Loaded native better-sqlite3 successfully");
-} catch (error: any) {
-  console.log("[Database] Falling back to pure JS in-memory database mock because:", error?.message || error);
+if (process.env.VERCEL) {
+  console.log("[Database] Running on VERCEL, using MockDatabase");
   db = new MockDatabase(dbPath);
+} else {
+  try {
+    const createRequireFn = moduleLib.createRequire || (moduleLib as any).default?.createRequire;
+    if (createRequireFn) {
+      const metaUrl = (typeof import.meta !== "undefined" && import.meta.url) ? import.meta.url : "file:///";
+      const requireModule = createRequireFn(metaUrl);
+      const pkgName = ["better", "sqlite3"].join("-");
+      const DatabaseConstructor = requireModule(pkgName);
+      db = new DatabaseConstructor(dbPath);
+      console.log("[Database] Loaded native better-sqlite3 successfully");
+    } else {
+      throw new Error("createRequire function is not available on this platform");
+    }
+  } catch (error: any) {
+    console.log("[Database] Falling back to pure JS in-memory database mock because:", error?.message || error);
+    db = new MockDatabase(dbPath);
+  }
 }
 
 // Create the requested table
