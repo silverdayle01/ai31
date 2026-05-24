@@ -483,6 +483,32 @@ export const AuditReport: React.FC<AuditReportProps> = ({
                       </div>
                     </div>
 
+                    <div>
+                      <p className="font-black" style={{ color: '#1e293b' }}>3. חישוב כפיות סוכר (בהתאם לת״י 1145):</p>
+                      <p className="text-[9px] mt-0.5" style={{ color: '#64748b', lineHeight: '1.3' }}>
+                        על פי תקנות סימון תזונתי, חובה לסמן כפיות סוכר בטבלה במידה וכמות הסוכרים ל-100 גרם מוצר היא 2 גרם ומעלה. כפית סוכר אחת מייצגת 4.0 גרם סוכר.
+                      </p>
+                      <div 
+                        className="border rounded-lg p-2 font-mono mt-1 text-[9px] leading-relaxed" 
+                        style={{ backgroundColor: '#f8fafc', borderColor: '#e2e8f0', color: '#0f172a' }}
+                        dir="ltr"
+                      >
+                        Teaspoons of Sugar per 100g = Total Sugars (g/100g) / 4.0
+                      </div>
+                      
+                      {sugarVal >= 2 ? (
+                        <div className="mt-1.5 p-2 bg-emerald-50/50 border border-emerald-100 rounded-lg text-[9px] text-emerald-800 flex justify-between items-center" style={{ backgroundColor: '#f0fdf4', borderColor: '#dcfce7', color: '#166534' }}>
+                          <span>סטטוס מתכון נוכחי: <strong>חובת סימון כפיות סוכר (סוכרים ≥ 2ג׳)</strong></span>
+                          <span>חישוב: <strong className="font-mono font-black">{sugarVal.toFixed(1)}ג׳ סוכר / 4 = {(sugarVal / 4).toFixed(1)} כפיות סוכר</strong></span>
+                        </div>
+                      ) : (
+                        <div className="mt-1.5 p-2 bg-stone-50 border border-stone-200/60 rounded-lg text-[9px] text-stone-500 flex justify-between items-center" style={{ backgroundColor: '#fafaf9', borderColor: '#e7e5e4', color: '#78716c' }}>
+                          <span>סטטוס מתכון נוכחי: <span className="font-medium">אין חובת סימון (סוכרים פחות מ-2ג׳)</span></span>
+                          <span>חישוב: <strong className="font-mono font-bold">{sugarVal.toFixed(1)}ג׳ סוכר / 4 = {(sugarVal / 4).toFixed(1)} כפיות סוכר</strong></span>
+                        </div>
+                      )}
+                    </div>
+
                     <div className="border-t pt-2 font-bold flex justify-between text-[11px]" style={{ borderColor: '#f1f5f9', color: '#0f172a' }}>
                       <span>ערך אנרגטי סופי מחושב במעבדה:</span>
                       <span className="font-extrabold font-mono" style={{ color: '#047857' }}>{Math.round(calculatedEnergyPer100)} קק"ל ל-100 גרם</span>

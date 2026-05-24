@@ -3602,19 +3602,19 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                   isIngredientsExpanded ? 'flex-1 flex flex-col min-h-0' : ''
                                 }`}
                               >
-                                <div className={`overflow-x-auto w-full relative scrollbar-thin ${
-                                  isIngredientsExpanded ? 'flex-1 overflow-y-auto' : ''
+                                <div className={`overflow-x-auto overflow-y-auto w-full relative scrollbar-thin ${
+                                  isIngredientsExpanded ? 'flex-1' : 'max-h-[445px] md:max-h-[480px]'
                                 }`}>
                                   <table className={`w-full text-right border-separate border-spacing-0 transition-all duration-300 ${isTableColumnsExpanded ? 'min-w-[1600px] lg:min-w-[2400px]' : 'min-w-[1000px]'}`} dir="rtl">
                                     <thead className="sticky top-0 z-40">
                                       <tr>
-                                        <th className="sticky right-0 top-0 z-50 bg-[#f8fafc] p-4 text-center w-20 border-b border-stone-200 min-w-[#f8fafc] shadow-sm">
+                                        <th className="sticky right-0 top-0 z-50 bg-[#f8fafc] py-3 px-2 md:p-4 text-center w-12 md:w-20 border-b border-stone-200 min-w-[3rem] md:min-w-[5rem] shadow-sm">
                                           <div className="flex flex-col items-center gap-0.5">
-                                            <span className="font-rubik text-xs font-black text-[#1e293b] uppercase tracking-wider">סדר</span>
-                                            <span className="text-[10px] font-bold text-stone-400 uppercase tracking-widest whitespace-nowrap">סדר הופעה</span>
+                                            <span className="font-rubik text-[11px] md:text-xs font-black text-[#1e293b] uppercase tracking-wider">סדר</span>
+                                            <span className="hidden md:inline text-[10px] font-bold text-stone-400 uppercase tracking-widest whitespace-nowrap">סדר הופעה</span>
                                           </div>
                                         </th>
-                                        <th className="sticky right-20 top-0 z-50 bg-[#f8fafc] p-4 text-right border-b border-stone-200 border-l border-stone-200/80 shadow-[3px_0_5px_-3px_rgba(0,0,0,0.05)]">
+                                        <th className="sticky right-12 md:right-20 top-0 z-50 bg-[#f8fafc] p-3 md:p-4 text-right border-b border-stone-200 border-l border-stone-200/80 shadow-[3px_0_5px_-3px_rgba(0,0,0,0.05)]">
                                           <div className="flex flex-col items-start gap-0.5">
                                             <span className="font-rubik text-xs font-black text-[#1e293b] uppercase tracking-wider">שם הרכיב והרכב</span>
                                             <span className="text-[10px] font-bold text-stone-400 uppercase tracking-widest whitespace-nowrap">חומר גלם / תוסף מזון</span>
@@ -3698,7 +3698,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                             className="group hover:bg-[#f8fafc] transition-colors duration-200 border-b border-stone-100"
                                           >
                                             {/* Order index cell */}
-                                            <td className="sticky right-0 z-20 bg-white group-hover:bg-[#f8fafc] transition-colors p-3 w-20 text-center border-l border-stone-100/60 shadow-[3px_0_5px_-3px_rgba(0,0,0,0.02)]">
+                                            <td className="sticky right-0 z-20 bg-white group-hover:bg-[#f8fafc] transition-colors p-2 md:p-3 w-12 md:w-20 text-center border-l border-stone-100/60 shadow-[3px_0_5px_-3px_rgba(0,0,0,0.02)]">
                                               <div className="flex flex-col items-center justify-center gap-1">
                                                 <div className="flex flex-col -space-y-1">
                                                   <button
@@ -3718,15 +3718,15 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                                     <ChevronDown className="w-3.5 h-3.5" />
                                                   </button>
                                                 </div>
-                                                <span className="font-rubik text-xs font-black text-slate-700 bg-slate-100 px-2 py-0.5 rounded-md shadow-sm border border-slate-200/50">
+                                                <span className="font-rubik text-[10px] md:text-xs font-black text-slate-700 bg-slate-100 px-1.5 md:px-2 py-0.5 rounded-md shadow-sm border border-slate-200/50">
                                                   {ing.originalIndex + 1}
                                                 </span>
                                               </div>
                                             </td>
 
                                             {/* Ingredient Name with Rich Layout */}
-                                            <td className="sticky right-20 z-20 bg-white group-hover:bg-[#f8fafc] transition-colors p-4 border-l border-stone-200 shadow-[4px_0_8px_-4px_rgba(0,0,0,0.04)]">
-                                              <div className="space-y-2 max-w-[280px] md:max-w-[400px]">
+                                            <td className="sticky right-12 md:right-20 z-20 bg-white group-hover:bg-[#f8fafc] transition-colors p-3 md:p-4 border-l border-stone-200 shadow-[4px_0_8px_-4px_rgba(0,0,0,0.04)]">
+                                              <div className="space-y-1.5 md:space-y-2 max-w-[140px] sm:max-w-[200px] md:max-w-[400px]">
                                                 <div className="flex flex-wrap items-center gap-2">
                                                   <button
                                                     onClick={() => {
@@ -3945,8 +3945,8 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                     <tfoot className="sticky bottom-0 z-30 bg-[#fafafa]">
                                       {/* Row 1: Absolute Totals */}
                                       <tr className="border-t border-b border-stone-250/60 font-black bg-[#fafafa] shadow-inner">
-                                        <td className="sticky right-0 z-20 bg-[#fafafa] p-4 text-center border-b border-stone-200 shadow-sm"></td>
-                                        <td className="sticky right-20 z-20 bg-[#fafafa] p-4 text-right font-rubik text-sm font-black text-slate-800 border-l border-stone-200 border-b border-stone-200 shadow-[3px_0_5px_-3px_rgba(0,0,0,0.05)]">סה"כ ערכים במתכון (מנה מלאה):</td>
+                                        <td className="sticky right-0 z-20 bg-[#fafafa] p-3 md:p-4 text-center w-12 md:w-20 min-w-[3rem] md:min-w-[5rem] border-b border-stone-200 shadow-sm"></td>
+                                        <td className="sticky right-12 md:right-20 z-20 bg-[#fafafa] p-3 md:p-4 text-right font-rubik text-xs md:text-sm font-black text-slate-800 border-l border-stone-200 border-b border-stone-200 shadow-[3px_0_5px_-3px_rgba(0,0,0,0.05)]">סה"כ ערכים במתכון (מנה מלאה):</td>
                                         <td className="p-4 text-center font-rubik text-base font-black text-emerald-600 border-l border-r border-stone-200/40">{Math.round(totalWeight)} ג'</td>
                                         {visibleNutrients.map((n, idx) => {
                                           const total = selectedIngredients.reduce((sum, ing) => {
@@ -3971,8 +3971,8 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
 
                                       {/* Row 2: Per 100g (Raw) */}
                                       <tr className="bg-white border-b border-stone-150 text-[#718096]">
-                                        <td className="sticky right-0 z-20 bg-white p-3 text-center border-b border-stone-100"></td>
-                                        <td className="sticky right-20 z-20 bg-white p-3 text-right text-xs font-semibold text-[#718096] border-l border-stone-200 border-b border-stone-100 shadow-[3px_0_5px_-3px_rgba(0,0,0,0.05)]">ערכים ל-100 גרם (תערובת חומרי גלם ללא בישול):</td>
+                                        <td className="sticky right-0 z-20 bg-white p-2 md:p-3 text-center w-12 md:w-20 min-w-[3rem] md:min-w-[5rem] border-b border-stone-100"></td>
+                                        <td className="sticky right-12 md:right-20 z-20 bg-white p-2 md:p-3 text-right text-[10px] md:text-xs font-semibold text-[#718096] border-l border-stone-200 border-b border-stone-100 shadow-[3px_0_5px_-3px_rgba(0,0,0,0.05)]">ערכים ל-100 גרם (תערובת חומרי גלם ללא בישול):</td>
                                         <td className="p-3 text-center text-xs font-bold text-[#4a5568] border-l border-r border-stone-200/20 italic">100 ג'</td>
                                         {visibleNutrients.map((n, idx) => {
                                           const total = selectedIngredients.reduce((sum, ing) => {
@@ -3991,8 +3991,8 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
 
                                       {/* Row 3: Per 100g (Final with moisture loss) */}
                                       <tr className="bg-emerald-50/30 text-emerald-950 font-bold border-b-2 border-emerald-250">
-                                        <td className="sticky right-0 z-20 bg-[#f4fcf8] p-4 text-center border-b border-emerald-100"></td>
-                                        <td className="sticky right-20 z-20 bg-[#f4fcf8] p-4 text-right font-rubik text-sm font-black text-emerald-900 border-l border-emerald-100 border-b border-emerald-100 shadow-[3px_0_5px_-3px_rgba(0,0,0,0.05)]">ערכים תזונתיים סופיים ל-100 גרם (כולל איבוד נוזלים):</td>
+                                        <td className="sticky right-0 z-20 bg-[#f4fcf8] p-3 md:p-4 text-center w-12 md:w-20 min-w-[3rem] md:min-w-[5rem] border-b border-emerald-100"></td>
+                                        <td className="sticky right-12 md:right-20 z-20 bg-[#f4fcf8] p-3 md:p-4 text-right font-rubik text-xs md:text-sm font-black text-emerald-900 border-l border-emerald-100 border-b border-emerald-100 shadow-[3px_0_5px_-3px_rgba(0,0,0,0.05)]">ערכים תזונתיים סופיים ל-100 גרם (כולל איבוד נוזלים):</td>
                                         <td className="p-4 text-center font-rubik text-base font-black text-emerald-800 border-l border-r border-emerald-200/30 italic">100 ג'</td>
                                         {visibleNutrients.map((n, idx) => {
                                           const total = selectedIngredients.reduce((sum, ing) => {

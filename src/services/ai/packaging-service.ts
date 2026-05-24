@@ -32,8 +32,19 @@ export class PackagingAiService {
       });
       
       if (!response.ok) {
-        const error = await response.json();
-        throw new Error(error.error || 'Failed to get packaging recommendation');
+        let errorMessage = 'Failed to get packaging recommendation';
+        const responseText = await response.text();
+        try {
+          const error = JSON.parse(responseText);
+          errorMessage = error.error || errorMessage;
+        } catch (e) {
+          if (responseText.includes('<!DOCTYPE html>')) {
+            errorMessage = 'שרת ה-AI אינו זמין כרגע (שגיאת שרת).';
+          } else {
+            errorMessage = responseText || errorMessage;
+          }
+        }
+        throw new Error(errorMessage);
       }
       
       return await response.json();
@@ -53,16 +64,15 @@ export class PackagingAiService {
       
       if (!response.ok) {
         let errorMessage = 'Failed to get shelf life recommendation';
+        const responseText = await response.text();
         try {
-          const error = await response.json();
+          const error = JSON.parse(responseText);
           errorMessage = error.error || errorMessage;
         } catch (e) {
-          // If not JSON, get text
-          const text = await response.text();
-          if (text.includes('<!DOCTYPE html>')) {
+          if (responseText.includes('<!DOCTYPE html>')) {
             errorMessage = 'שרת ה-AI אינו זמין כרגע (שגיאת שרת).';
           } else {
-            errorMessage = text || errorMessage;
+            errorMessage = responseText || errorMessage;
           }
         }
         throw new Error(errorMessage);
