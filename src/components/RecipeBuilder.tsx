@@ -3603,7 +3603,11 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                 }`}
                               >
                                 <div className={`overflow-x-auto overflow-y-auto w-full relative scrollbar-thin ${
-                                  isIngredientsExpanded ? 'flex-1' : 'max-h-[445px] md:max-h-[480px]'
+                                  isIngredientsExpanded 
+                                    ? 'flex-1' 
+                                    : filteredSelectedIngredients.length > 4 
+                                      ? 'max-h-[740px]' 
+                                      : 'max-h-none'
                                 }`}>
                                   <table className={`w-full text-right border-separate border-spacing-0 transition-all duration-300 ${isTableColumnsExpanded ? 'min-w-[1600px] lg:min-w-[2400px]' : 'min-w-[1000px]'}`} dir="rtl">
                                     <thead className="sticky top-0 z-40">
