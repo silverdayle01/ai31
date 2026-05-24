@@ -277,6 +277,15 @@ const getCategoryHebrew = (category: string | undefined): string => {
   return getStandardCategoryHebrew(category);
 };
 
+const getSourceHebrew = (source: string | undefined): string => {
+  if (!source) return 'אחר';
+  const src = source.toLowerCase();
+  if (src === 'usda') return 'USDA (ארה"ב)';
+  if (src === 'isr') return 'ISR (ישראלי)';
+  if (src === 'user') return 'רכיב משתמש';
+  return source;
+};
+
 const LABEL_TO_CODE: Record<string, string> = {
   'fat_g': 'סך השומנים',
   'saturated_fat_g': 'חומצות שומן רוויות',
@@ -3387,10 +3396,21 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                                 <div className={`w-2 h-2 rounded-full ${item.type === 'food' ? 'bg-emerald-500' : 'bg-amber-500'}`} />
                                                 <div className="flex flex-col">
                                                   <span className="text-sm font-black text-stone-850 leading-snug">{item.matchedName}</span>
-                                                  <div className="flex items-center gap-2 mt-0.5">
-                                                    <span className="text-[10px] font-bold text-stone-400">
-                                                      {item.type === 'food' ? (item.data.category || 'חומר גלם') : (item.data.category_he || 'תוסף מזון')}
-                                                    </span>
+                                                  <div className="flex flex-wrap items-center gap-2 mt-1">
+                                                    {item.type === 'food' ? (
+                                                      <>
+                                                        <span className="text-[10px] font-medium text-stone-550 bg-stone-50 border border-stone-100 rounded-md px-1.5 py-0.5">
+                                                          מקור: {getSourceHebrew(item.data.source)}
+                                                        </span>
+                                                        <span className="text-[10px] font-medium text-stone-550 bg-stone-50 border border-stone-100 rounded-md px-1.5 py-0.5">
+                                                          קטגוריה: {getCategoryHebrew(item.data.category)}
+                                                        </span>
+                                                      </>
+                                                    ) : (
+                                                      <span className="text-[10px] font-medium text-amber-700 bg-amber-50 border border-amber-100 rounded-md px-1.5 py-0.5">
+                                                        קטגוריה: {item.data.category_he || 'תוסף מזון'}
+                                                      </span>
+                                                    )}
                                                     {item.type === 'food' && item.data.brand && (
                                                       <span className="text-[9px] font-black bg-stone-100 px-1.5 py-0.5 rounded text-stone-550 border border-stone-200/40">{item.data.brand}</span>
                                                     )}
@@ -3582,8 +3602,8 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                   isIngredientsExpanded ? 'flex-1 flex flex-col min-h-0' : ''
                                 }`}
                               >
-                                <div className={`overflow-x-auto overflow-y-auto w-full relative scrollbar-thin ${
-                                  isIngredientsExpanded ? 'flex-1' : 'max-h-[70vh] md:max-h-[63vh]'
+                                <div className={`overflow-x-auto w-full relative scrollbar-thin ${
+                                  isIngredientsExpanded ? 'flex-1 overflow-y-auto' : ''
                                 }`}>
                                   <table className={`w-full text-right border-separate border-spacing-0 transition-all duration-300 ${isTableColumnsExpanded ? 'min-w-[1600px] lg:min-w-[2400px]' : 'min-w-[1000px]'}`} dir="rtl">
                                     <thead className="sticky top-0 z-40">
