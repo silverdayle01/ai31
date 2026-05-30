@@ -314,7 +314,7 @@ app.get("/api/font-standards", (req, res) => {
       });
     }
     try {
-      const { name, description, ingredients, existingDeclarations } = req.body;
+      const { name, description, ingredients, existingDeclarations, availableDeclarations } = req.body;
       
       const prompt = `
         System Role:
@@ -324,7 +324,9 @@ app.get("/api/font-standards", (req, res) => {
         1. נתח את שם המוצר, התיאור והרכיבים כדי להבין את רמת הרגישות המיקרוביאלית (חלב, בשר, דגים -> רגישות גבוהה; רטבים, שימורים -> בינונית; יבשים -> נמוכה).
         2. המלץ על מספר ימים ל"מומלץ לשימוש עד" (חיי מדף כלליים).
         3. המלץ על מספר ימים ל"שימוש לאחר פתיחה".
-        4. המלץ על הצהרות בטיחותיות או תנאי אחסון שמתאימות למוצר וקשורות ישירות לחיי המדף (למשל: "יש לשמור בקירור", "לשמור במקום מוצל", "יש לצרוך תוך 3 ימים מהפתיחה"). אל תמליץ על הצהרות אלרגנים או הצהרות שיווקיות שאינן קשורות לתנאי שימור וחיי מדף.
+        4. חשוב מאוד: עליך לבחור אך ורק מתוך "רשימת הצהרות זמינות במערכת" שמוצגת לעיל! המלץ רק על הצהרות בטיחותיות או תנאי אחסון שמתאימות למוצר וקשורות ישירות לחיי המדף.
+           אל תמציא הצהרות חדשות שלא קיימות ברשימה זו! כל הצהרה מומלצת במערך 'recommended_declarations' חייבת להיות זהה לחלוטין (מילה במילה) לאחת מההצהרות שנמצאות ברשימה שסופקה.
+           אם אין הצהרה שגרתית מתאימה ברשימה לעיל, אנא אל תחזיר שום הצהרה במערך המלצות זה.
         5. הסבר את ההיגיון שלך בעברית, כולל התייחסות לרגישות המוצר.
         
         Input:
@@ -332,6 +334,9 @@ app.get("/api/font-standards", (req, res) => {
         - תיאור: ${description}
         - רכיבים: ${ingredients.join(", ")}
         - הצהרות קיימות: ${existingDeclarations.join(", ")}
+        
+        - רשימת הצהרות זמינות במערכת (מתוכן עליך לבחור בלבד!):
+        ${Array.isArray(availableDeclarations) ? availableDeclarations.map((d: any) => `- ${d.text}`).join('\n') : ''}
       `;
 
       const result = await retryWithBackoff(() => ai.models.generateContent({

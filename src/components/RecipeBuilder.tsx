@@ -51,6 +51,7 @@ import {
   Printer,
   FileText,
   ShieldAlert,
+  ShieldCheck,
   Scale,
   Lock,
   Languages,
@@ -340,6 +341,7 @@ interface RecipeBuilderProps {
   isAdmin?: boolean;
   zIndex?: number;
   minimizedOffset?: number;
+  onAiAnalysisRun?: () => Promise<boolean>;
 }
 
 export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
@@ -365,6 +367,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
   isAdmin = false,
   zIndex = 150,
   minimizedOffset = 0,
+  onAiAnalysisRun,
 }) => {
   const [name, setName] = useState('');
   const [nameArabic, setNameArabic] = useState<string>('');
@@ -423,6 +426,8 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
   }>>({});
   const [isAllergenAnalysisLoading, setIsAllergenAnalysisLoading] = useState(false);
   const [showAllergensSection, setShowAllergensSection] = useState(false);
+  const [allergenSearchQuery, setAllergenSearchQuery] = useState('');
+  const [allergenViewMode, setAllergenViewMode] = useState<'grid' | 'table'>('table');
   const [selectedDeclarations, setSelectedDeclarations] = useState<string[]>([]);
   const [showDeclarationsSection, setShowDeclarationsSection] = useState(false);
   const [isDeclarationAiLoading, setIsDeclarationAiLoading] = useState(false);
@@ -433,6 +438,8 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
   const [manuallySelectedDeclarations, setManuallySelectedDeclarations] = useState<Set<string>>(new Set());
   const [allergenAiMessage, setAllergenAiMessage] = useState<string | null>(null);
   const [declarationAiMessage, setDeclarationAiMessage] = useState<string | null>(null);
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [allergenScannerNotice, setAllergenScannerNotice] = useState<{ ingredientName: string; detectedAllergens: { name: string; reason: string }[] } | null>(null);
   const standardLabelRef = React.useRef<HTMLDivElement>(null);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [shelfLifeAiRecommendation, setShelfLifeAiRecommendation] = useState<ShelfLifeRecommendation | null>(null);
@@ -445,7 +452,13 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
     setIsShelfLifeAiRecommending(true);
     try {
       const ingredientsList = selectedIngredients.map(ing => ing.nameHe);
-      const recommendation = await packagingAi.current.recommendShelfLife(name, productDescription, ingredientsList, selectedDeclarations);
+      const recommendation = await packagingAi.current.recommendShelfLife(
+        name, 
+        productDescription, 
+        ingredientsList, 
+        selectedDeclarations,
+        declarations
+      );
       
       if (recommendation) {
         setShelfLifeAiRecommendation(recommendation);
@@ -487,9 +500,6 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
         declarations: [...selectedDeclarations]
       });
 
-      // EXPLICITLY CLEAR all manual values and related declarations first
-      clearAllShelfLifeData();
-
       // Populate shelf life values from the AI recommendation
       if (shelfLifeAiRecommendation.sensitivity.level === 'high') {
         setUseByDays(shelfLifeAiRecommendation.best_before_days);
@@ -502,25 +512,28 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
       setShelfLifeAfterOpeningDays(shelfLifeAiRecommendation.shelf_life_after_opening_days);
       setIsShelfLifeFromAi(true);
 
-      // Add AI recommended ones
-      if (shelfLifeAiRecommendation.recommended_declarations && shelfLifeAiRecommendation.recommended_declarations.length > 0) {
-        setSelectedDeclarations(prev => {
-          const itemsToKeep = [...prev];
+      // We clear AND update declarations in one synchronous clean sweep!
+      setSelectedDeclarations(prev => {
+        // 1. Remove all old storage/shelf life declarations from selected list
+        let updated = prev.filter(id => {
+          const dec = declarations.find(d => d.id === id);
+          const textToTest = dec ? dec.text : id;
+          return !shelfLifeKeywords.some(kw => textToTest.includes(kw));
+        });
+
+        // 2. Add only the AI recommended declarations (mapped to their master IDs)
+        if (shelfLifeAiRecommendation.recommended_declarations) {
           shelfLifeAiRecommendation.recommended_declarations.forEach(recText => {
-            const isRelated = shelfLifeKeywords.some(kw => recText.includes(kw));
-            if (isRelated) {
-              // Try to find if this exists in master list to use ID
-              const matchingMaster = declarations.find(d => d.text === recText);
-              const idToAdd = matchingMaster ? matchingMaster.id : recText;
-              
-              if (!itemsToKeep.includes(idToAdd)) {
-                itemsToKeep.push(idToAdd);
-              }
+            const matchingMaster = declarations.find(d => d.text === recText);
+            const idToAdd = matchingMaster ? matchingMaster.id : recText;
+            
+            if (!updated.includes(idToAdd)) {
+              updated.push(idToAdd);
             }
           });
-          return itemsToKeep;
-        });
-      }
+        }
+        return updated;
+      });
     }
   };
 
@@ -540,7 +553,10 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
       // Remove AI marking
       setIsShelfLifeFromAi(false);
       setPreviousShelfLife(null);
+    } else {
+      clearAllShelfLifeData();
     }
+    setShelfLifeAiRecommendation(null);
   };
 
   enum OperationType {
@@ -627,6 +643,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
   const [bestBeforeDays, setBestBeforeDays] = useState<number | undefined>(undefined);
   const [kosherCertification, setKosherCertification] = useState<string>('');
   const [kosherCertifications, setKosherCertifications] = useState<string[]>([]);
+  const [kosherType, setKosherType] = useState<'parve' | 'dairy' | 'meat' | null>(null);
   const [selectedKosherTemp, setSelectedKosherTemp] = useState<string>('');
   const [sku, setSku] = useState<string>('');
   const [packagingWeightGrams, setPackagingWeightGrams] = useState<number | undefined>(undefined);
@@ -641,6 +658,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
 
   const [isCheckingCompliance, setIsCheckingCompliance] = useState(false);
   const [isComplianceApplied, setIsComplianceApplied] = useState(false);
+  const [nameBeforeCompliance, setNameBeforeCompliance] = useState<string | null>(null);
   const [complianceResult, setComplianceResult] = useState<{
     isValid: boolean;
     issues: string[];
@@ -658,6 +676,11 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
     if (selectedIngredients.length === 0) {
       setComplianceError('רשימת הרכיבים ריקה. לא ניתן לבצע בדיקת תאימות.');
       return;
+    }
+
+    if (onAiAnalysisRun) {
+      const allowed = await onAiAnalysisRun();
+      if (!allowed) return;
     }
 
     setIsCheckingCompliance(true);
@@ -848,6 +871,245 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
     );
   };
 
+  const parsePercentFromName = (ingName: string | undefined): number | undefined => {
+    if (!name || !ingName) return undefined;
+    const cleanName = name.toLowerCase().trim();
+    const words = ingName.toLowerCase().split(/[\s,.\-()]+/).filter(w => w.length >= 3);
+    if (words.length === 0) return undefined;
+    
+    for (const word of words) {
+      // Check for word followed by (X%) or X% in name
+      const regex1 = new RegExp(`${word}\\s*\\(?\\s*(\\d+(?:\\.\\d+)?)\\s*%\\s*\\)?`, 'i');
+      const match1 = cleanName.match(regex1);
+      if (match1 && match1[1]) {
+        return parseFloat(match1[1]);
+      }
+      // Check for (X%) followed by word
+      const regex2 = new RegExp(`\\(?\\s*(\\d+(?:\\.\\d+)?)\\s*%\\s*\\)?\\s*${word}`, 'i');
+      const match2 = cleanName.match(regex2);
+      if (match2 && match2[1]) {
+        return parseFloat(match2[1]);
+      }
+    }
+    return undefined;
+  };
+
+  const getLevenshteinDistance = (a: string, b: string): number => {
+    const matrix = Array.from({ length: a.length + 1 }, (_, i) => 
+      Array.from({ length: b.length + 1 }, (_, j) => (i === 0 ? j : j === 0 ? i : 0))
+    );
+    for (let i = 1; i <= a.length; i++) {
+      for (let j = 1; j <= b.length; j++) {
+        if (a[i - 1] === b[j - 1]) {
+          matrix[i][j] = matrix[i - 1][j - 1];
+        } else {
+          matrix[i][j] = Math.min(
+            matrix[i - 1][j] + 1, // deletion
+            matrix[i][j - 1] + 1, // insertion
+            matrix[i - 1][j - 1] + 1 // substitution
+          );
+        }
+      }
+    }
+    return matrix[a.length][b.length];
+  };
+
+  const autoSyncRecipeName = (currentName: string, ingredients: RecipeIngredient[], netW: number, totalW: number): string => {
+    if (!currentName || ingredients.length === 0) return currentName;
+    
+    let updatedName = currentName;
+    const currentNet = netW || totalW;
+    if (currentNet <= 0) return currentName;
+    
+    // Sort ingredients by length of name descending to process longer/more specific phrases first
+    const sortedIngs = [...ingredients]
+      .filter(ing => ing && ing.nameHe)
+      .sort((a, b) => b.nameHe.length - a.nameHe.length);
+    
+    for (const ing of sortedIngs) {
+      const calculatedPct = Math.round((ing.weight / currentNet) * 100);
+      const correctQidStr = `(${calculatedPct}%)`;
+      
+      const ingNameHeNorm = ing.nameHe.trim();
+      
+      // Check for exact substring first
+      if (updatedName.includes(ingNameHeNorm)) {
+        const escapedIng = ingNameHeNorm.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&');
+        const regexWithParens = new RegExp(`(${escapedIng})\\s*\\(\\s*\\d+(?:\\.\\d+)?\\s*%\\s*\\)`, 'i');
+        const regexWithoutParens = new RegExp(`(${escapedIng})\\s*\\d+(?:\\.\\d+)?\\s*%`, 'i');
+        
+        if (regexWithParens.test(updatedName)) {
+          updatedName = updatedName.replace(regexWithParens, `$1 ${correctQidStr}`);
+        } else if (regexWithoutParens.test(updatedName)) {
+          updatedName = updatedName.replace(regexWithoutParens, `$1 ${correctQidStr}`);
+        } else {
+          const insertRegex = new RegExp(`(${escapedIng})`, 'i');
+          updatedName = updatedName.replace(insertRegex, `$1 ${correctQidStr}`);
+        }
+        continue;
+      }
+      
+      // Check significant words for partial / typos matching
+      const ingWords = ingNameHeNorm.split(/[\s,.\-()]+/).filter(w => w.length >= 3);
+      if (ingWords.length === 0) continue;
+      
+      const nameWords = updatedName.split(/\s+/);
+      let startIndex = -1;
+      let endIndex = -1;
+      
+      for (let i = 0; i < nameWords.length; i++) {
+        const cleanWord = nameWords[i].replace(/[.,\-()]/g, '').trim();
+        if (!cleanWord) continue;
+        
+        const matchesAnyIngWord = ingWords.some(iWord => {
+          return cleanWord.includes(iWord) || iWord.includes(cleanWord) || getLevenshteinDistance(cleanWord, iWord) <= 1;
+        });
+        
+        if (matchesAnyIngWord) {
+          if (startIndex === -1) {
+            startIndex = i;
+          }
+          endIndex = i;
+        } else {
+          if (startIndex !== -1) {
+            break;
+          }
+        }
+      }
+      
+      if (startIndex !== -1 && endIndex !== -1) {
+        if (endIndex + 1 < nameWords.length) {
+          const nextWord = nameWords[endIndex + 1];
+          if (/^\(?[0-9]+%?\)?[.,]?$/.test(nextWord) || nextWord.includes('%')) {
+            endIndex++;
+          }
+        }
+        
+        updatedName = [
+          ...nameWords.slice(0, startIndex),
+          `${ingNameHeNorm} ${correctQidStr}`,
+          ...nameWords.slice(endIndex + 1)
+        ].join(' ');
+      }
+    }
+    
+    return updatedName;
+  };
+
+  const syncNameWithIngredientPercentage = (ingName: string, correctPercentage: number) => {
+    setName(prevName => {
+      const words = ingName.split(/[\s,.\-()]+/).filter(w => w.length >= 3);
+      if (words.length === 0) return prevName;
+      
+      let updatedName = prevName;
+      const wordInName = words.find(w => new RegExp(w, 'i').test(updatedName));
+      if (wordInName) {
+        const pattern = new RegExp(`(${wordInName}[\\u0590-\\u05fe\\s\\-]*)\\(\\s*\\d+(?:\\.\\d+)?\\s*%\\s*\\)`, 'i');
+        const match = updatedName.match(pattern);
+        
+        if (match) {
+          updatedName = updatedName.replace(pattern, `$1(${correctPercentage}%)`);
+        } else {
+          const wordPattern = new RegExp(`(${wordInName})`, 'i');
+          updatedName = updatedName.replace(wordPattern, `$1 (${correctPercentage}%)`);
+        }
+      }
+      return updatedName;
+    });
+  };
+
+  const syncAllQuidsInName = () => {
+    let updatedName = name;
+    selectedIngredients.forEach(ing => {
+      const isQidNeeded = isIngredientInProductName(ing.nameHe);
+      if (!isQidNeeded) return;
+      
+      const currentNet = netWeight || totalWeight;
+      if (currentNet <= 0) return;
+      const rounded = Math.round((ing.weight / currentNet) * 100);
+      
+      const words = ing.nameHe.split(/[\s,.\-()]+/).filter(w => w.length >= 3);
+      if (words.length === 0) return;
+      
+      const wordInName = words.find(w => new RegExp(w, 'i').test(updatedName));
+      if (wordInName) {
+        const pattern = new RegExp(`(${wordInName}[\\u0590-\\u05fe\\s\\-]*)\\(\\s*\\d+(?:\\.\\d+)?\\s*%\\s*\\)`, 'i');
+        const match = updatedName.match(pattern);
+        
+        if (match) {
+          updatedName = updatedName.replace(pattern, `$1(${rounded}%)`);
+        } else {
+          const wordPattern = new RegExp(`(${wordInName})`, 'i');
+          updatedName = updatedName.replace(wordPattern, `$1 (${rounded}%)`);
+        }
+      }
+    });
+    setName(updatedName);
+  };
+
+  const quidSyncStatus = {
+    hasMismatches: false,
+    missingCount: 0,
+    missingQuids: [] as string[],
+    mismatchedIngredients: [] as { name: string, parsed: number, calculated: number }[],
+    isFullySynced: true
+  };
+
+  const getSubAllergenId = (parentAllergenId: string, text: string): string => {
+    const norm = text.toLowerCase();
+    if (parentAllergenId === '1') {
+      if (norm.includes('חיטה')) return '1_wheat';
+      if (norm.includes('כוסמין')) return '1_spelt';
+      if (norm.includes('קמוט')) return '1_kamut';
+      if (norm.includes('שיפון')) return '1_rye';
+      if (norm.includes('שעורה')) return '1_barley';
+      if (norm.includes('שיבולת שועל') || norm.includes('שבולת שועל')) return '1_oats';
+      return '1_wheat';
+    }
+    if (parentAllergenId === '8') {
+      if (norm.includes('שקד')) return '8_almond';
+      if (norm.includes('לוז')) return '8_hazelnut';
+      if (norm.includes('מלך')) return '8_walnut';
+      if (norm.includes('קשיו')) return '8_cashew';
+      if (norm.includes('פקאן')) return '8_pecan';
+      if (norm.includes('ברזיל')) return '8_brazil';
+      if (norm.includes('פיסטוק')) return '8_pistachio';
+      if (norm.includes('מקדמיה')) return '8_macadamia';
+      return '8_almond';
+    }
+    return parentAllergenId;
+  };
+
+  const expandedAllergens = useMemo(() => {
+    const result: AllergenMaster[] = [];
+    allergens.forEach(a => {
+      if (a.id === '1') {
+        result.push(
+          { id: '1_wheat', name_he: 'חיטה (גלוטן)', name_en: 'Wheat (gluten)', eu_ref_code: 'Annex II 1a', is_active: true },
+          { id: '1_spelt', name_he: 'כוסמין (גלוטן)', name_en: 'Spelt (gluten)', eu_ref_code: 'Annex II 1b', is_active: true },
+          { id: '1_kamut', name_he: 'קמוט (גלוטן)', name_en: 'Kamut (gluten)', eu_ref_code: 'Annex II 1c', is_active: true },
+          { id: '1_rye', name_he: 'שיפון (גלוטן)', name_en: 'Rye (gluten)', eu_ref_code: 'Annex II 1d', is_active: true },
+          { id: '1_barley', name_he: 'שעורה (גלוטן)', name_en: 'Barley (gluten)', eu_ref_code: 'Annex II 1e', is_active: true },
+          { id: '1_oats', name_he: 'שיבולת שועל (גלוטן)', name_en: 'Oats (gluten)', eu_ref_code: 'Annex II 1f', is_active: true }
+        );
+      } else if (a.id === '8') {
+        result.push(
+          { id: '8_almond', name_he: 'שקד', name_en: 'Almond', eu_ref_code: 'Annex II 8a', is_active: true },
+          { id: '8_hazelnut', name_he: 'אגוז לוז', name_en: 'Hazelnut', eu_ref_code: 'Annex II 8b', is_active: true },
+          { id: '8_walnut', name_he: 'אגוז מלך', name_en: 'Walnut', eu_ref_code: 'Annex II 8c', is_active: true },
+          { id: '8_cashew', name_he: 'אגוז קשיו', name_en: 'Cashew', eu_ref_code: 'Annex II 8d', is_active: true },
+          { id: '8_pecan', name_he: 'אגוז פקאן', name_en: 'Pecan', eu_ref_code: 'Annex II 8e', is_active: true },
+          { id: '8_brazil', name_he: 'אגוז ברזיל', name_en: 'Brazil nut', eu_ref_code: 'Annex II 8f', is_active: true },
+          { id: '8_pistachio', name_he: 'פיסטוק', name_en: 'Pistachio', eu_ref_code: 'Annex II 8g', is_active: true },
+          { id: '8_macadamia', name_he: 'אגוז מקדמיה', name_en: 'Macadamia', eu_ref_code: 'Annex II 8h', is_active: true }
+        );
+      } else {
+        result.push(a);
+      }
+    });
+    return result;
+  }, [allergens]);
+
   const allergenUsage = useMemo<Record<string, { contains: Set<string>, mayContain: Set<string> }>>(() => {
     const usage: Record<string, { contains: Set<string>, mayContain: Set<string> }> = {};
 
@@ -860,10 +1122,12 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
 
       allergenKeywords.forEach(kw => {
         if (ingName.includes(kw.keyword.toLowerCase())) {
+          const subId = getSubAllergenId(kw.allergen_id as string, kw.keyword);
           if (kw.is_exemption) {
+            exemptedAllergens.add(subId);
             exemptedAllergens.add(kw.allergen_id as string);
           } else {
-            triggeredByKeywords.add(kw.allergen_id as string);
+            triggeredByKeywords.add(subId);
           }
         }
       });
@@ -879,22 +1143,217 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
       const food = foods.find(f => f.id === ing.foodId);
       if (food) {
         food.containsAllergens?.forEach(allergenId => {
-          if (!usage[allergenId]) usage[allergenId] = { contains: new Set(), mayContain: new Set() };
-          usage[allergenId].contains.add(ing.nameHe);
+          const subIds: string[] = [];
+          if (allergenId === '1') {
+            if (ingName.includes('חיטה')) subIds.push('1_wheat');
+            if (ingName.includes('כוסמין')) subIds.push('1_spelt');
+            if (ingName.includes('קמוט')) subIds.push('1_kamut');
+            if (ingName.includes('שיפון')) subIds.push('1_rye');
+            if (ingName.includes('שעורה')) subIds.push('1_barley');
+            if (ingName.includes('שיבולת שועל')) subIds.push('1_oats');
+            if (subIds.length === 0) subIds.push('1_wheat');
+          } else if (allergenId === '8') {
+            if (ingName.includes('שקד')) subIds.push('8_almond');
+            if (ingName.includes('לוז')) subIds.push('8_hazelnut');
+            if (ingName.includes('מלך')) subIds.push('8_walnut');
+            if (ingName.includes('קשיו')) subIds.push('8_cashew');
+            if (ingName.includes('פקאן')) subIds.push('8_pecan');
+            if (ingName.includes('ברזיל')) subIds.push('8_brazil');
+            if (ingName.includes('פיסטוק')) subIds.push('8_pistachio');
+            if (ingName.includes('מקדמיה')) subIds.push('8_macadamia');
+            if (subIds.length === 0) subIds.push('8_almond');
+          } else {
+            subIds.push(allergenId);
+          }
+
+          subIds.forEach(subId => {
+            if (!usage[subId]) usage[subId] = { contains: new Set(), mayContain: new Set() };
+            usage[subId].contains.add(ing.nameHe);
+          });
         });
 
         food.mayContainAllergens?.forEach(allergenId => {
-          if (!usage[allergenId]) usage[allergenId] = { contains: new Set(), mayContain: new Set() };
-          // Only add to mayContain if not in contains for THIS specific ingredient
-          if (!usage[allergenId].contains.has(ing.nameHe)) {
-            usage[allergenId].mayContain.add(ing.nameHe);
+          const subIds: string[] = [];
+          if (allergenId === '1') {
+            if (ingName.includes('חיטה')) subIds.push('1_wheat');
+            if (ingName.includes('כוסמין')) subIds.push('1_spelt');
+            if (ingName.includes('קמוט')) subIds.push('1_kamut');
+            if (ingName.includes('שיפון')) subIds.push('1_rye');
+            if (ingName.includes('שעורה')) subIds.push('1_barley');
+            if (ingName.includes('שיבולת שועל')) subIds.push('1_oats');
+            if (subIds.length === 0) subIds.push('1_wheat');
+          } else if (allergenId === '8') {
+            if (ingName.includes('שקד')) subIds.push('8_almond');
+            if (ingName.includes('לוז')) subIds.push('8_hazelnut');
+            if (ingName.includes('מלך')) subIds.push('8_walnut');
+            if (ingName.includes('קשיו')) subIds.push('8_cashew');
+            if (ingName.includes('פקאן')) subIds.push('8_pecan');
+            if (ingName.includes('ברזיל')) subIds.push('8_brazil');
+            if (ingName.includes('פיסטוק')) subIds.push('8_pistachio');
+            if (ingName.includes('מקדמיה')) subIds.push('8_macadamia');
+            if (subIds.length === 0) subIds.push('8_almond');
+          } else {
+            subIds.push(allergenId);
           }
+
+          subIds.forEach(subId => {
+            if (!usage[subId]) usage[subId] = { contains: new Set(), mayContain: new Set() };
+            if (!usage[subId].contains.has(ing.nameHe)) {
+              usage[subId].mayContain.add(ing.nameHe);
+            }
+          });
         });
       }
     });
 
     return usage;
   }, [selectedIngredients, allergenKeywords, foods]);
+
+  const analyzeSingleIngredientAllergens = (ingredientNameHe: string, foodId: string) => {
+    const detected: { name: string; reason: string }[] = [];
+    const ingName = ingredientNameHe.toLowerCase();
+
+    // 1. Keyword check
+    allergenKeywords.forEach(kw => {
+      if (ingName.includes(kw.keyword.toLowerCase())) {
+        const subId = getSubAllergenId(kw.allergen_id as string, kw.keyword);
+        const allergen = expandedAllergens.find(a => a.id === subId);
+        if (allergen && !kw.is_exemption) {
+          detected.push({
+            name: allergen.name_he,
+            reason: `מילת מפתח Annex II: "${kw.keyword}"`
+          });
+        }
+      }
+    });
+
+    // 2. Database check
+    const food = foods.find(f => f.id === foodId);
+    if (food) {
+      food.containsAllergens?.forEach(allergenId => {
+        const subId = getSubAllergenId(allergenId, ingredientNameHe);
+        const allergen = expandedAllergens.find(a => a.id === subId);
+        if (allergen) {
+          if (!detected.some(d => d.name === allergen.name_he)) {
+            detected.push({
+              name: allergen.name_he,
+              reason: `זיהוי ערך במאגר עבור הרכיב`
+            });
+          }
+        }
+      });
+      food.mayContainAllergens?.forEach(allergenId => {
+        const subId = getSubAllergenId(allergenId, ingredientNameHe);
+        const allergen = expandedAllergens.find(a => a.id === subId);
+        if (allergen) {
+          if (!detected.some(d => d.name === `${allergen.name_he} (עלול להכיל)`)) {
+            detected.push({
+              name: `${allergen.name_he} (עלול להכיל)`,
+              reason: `הצהרת ספק "עלול להכיל" במאגר`
+            });
+          }
+        }
+      });
+    }
+
+    return detected;
+  };
+
+  const getAllergenDetectionDetails = (allergenId: string) => {
+    const usage = allergenUsage[allergenId];
+    if (!usage) return null;
+
+    const containsIngs = Array.from(usage.contains);
+    const mayContainIngs = Array.from(usage.mayContain);
+
+    if (containsIngs.length > 0) {
+      const dbIngs: string[] = [];
+      const kwIngs: string[] = [];
+      const matchedKws: string[] = [];
+
+      selectedIngredients.forEach(ing => {
+        const ingName = ing.nameHe.toLowerCase();
+        
+        // 1. Keyword check
+        allergenKeywords.forEach(kw => {
+          if (ingName.includes(kw.keyword.toLowerCase())) {
+            const subId = getSubAllergenId(kw.allergen_id as string, kw.keyword);
+            if (subId === allergenId && !kw.is_exemption) {
+              kwIngs.push(ing.nameHe);
+              matchedKws.push(kw.keyword);
+            }
+          }
+        });
+
+        // 2. Database check
+        const food = foods.find(f => f.id === ing.foodId);
+        if (food && food.containsAllergens) {
+          food.containsAllergens.forEach(rawId => {
+            const subIds: string[] = [];
+            if (rawId === '1') {
+              if (ingName.includes('חיטה')) subIds.push('1_wheat');
+              if (ingName.includes('כוסמין')) subIds.push('1_spelt');
+              if (ingName.includes('קמוט')) subIds.push('1_kamut');
+              if (ingName.includes('שיפון')) subIds.push('1_rye');
+              if (ingName.includes('שעורה')) subIds.push('1_barley');
+              if (ingName.includes('שיבולת שועל') || ingName.includes('שבולת שועל')) subIds.push('1_oats');
+              if (subIds.length === 0) subIds.push('1_wheat');
+            } else if (rawId === '8') {
+              if (ingName.includes('שקד')) subIds.push('8_almond');
+              if (ingName.includes('לוז')) subIds.push('8_hazelnut');
+              if (ingName.includes('מלך')) subIds.push('8_walnut');
+              if (ingName.includes('קשיו')) subIds.push('8_cashew');
+              if (ingName.includes('פקאן')) subIds.push('8_pecan');
+              if (ingName.includes('ברזיל')) subIds.push('8_brazil');
+              if (ingName.includes('פיסטוק')) subIds.push('8_pistachio');
+              if (ingName.includes('מקדמיה')) subIds.push('8_macadamia');
+              if (subIds.length === 0) subIds.push('8_almond');
+            } else {
+              subIds.push(rawId);
+            }
+            if (subIds.includes(allergenId)) {
+              dbIngs.push(ing.nameHe);
+            }
+          });
+        }
+      });
+
+      const uniqueDbIngs = Array.from(new Set(dbIngs));
+      const uniqueKwIngs = Array.from(new Set(kwIngs));
+      const uniqueKws = Array.from(new Set(matchedKws));
+
+      let explanation = "";
+      if (uniqueKws.length > 0) {
+        explanation += `מילת מפתח Annex II "${uniqueKws.join(', ')}" (ברכיב: ${uniqueKwIngs.join(', ')})`;
+      }
+      if (uniqueDbIngs.length > 0) {
+        if (explanation) explanation += " + ";
+        explanation += `זוהה במאגר עבור: ${uniqueDbIngs.join(', ')}`;
+      }
+
+      if (!explanation) {
+        explanation = `זוהה ברכיבים: ${containsIngs.join(', ')}`;
+      }
+
+      return {
+        type: 'contains',
+        explanation,
+        ingredients: containsIngs,
+        source: uniqueKws.length > 0 ? 'Annex II Keyword' : 'Database mapping'
+      };
+    }
+
+    if (mayContainIngs.length > 0) {
+      return {
+        type: 'mayContain',
+        explanation: `עלול להכיל (הצהרת ספק) ברכיבים: ${mayContainIngs.join(', ')}`,
+        ingredients: mayContainIngs,
+        source: 'Database mapping (may contain)'
+      };
+    }
+
+    return null;
+  };
 
   useEffect(() => {
     if (selectedIngredients.length === 0) return;
@@ -936,6 +1395,108 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
       setAllergenExplanations(nextExplanations);
     }
   }, [allergenUsage]);
+
+  // Helper to check if ingredient form is safe from choking danger (Israeli Standard child safety SI 1145)
+  const isGroundOrProcessedForChoking = (nameHe: string): boolean => {
+    const nameLower = nameHe.toLowerCase();
+    const groundKeywords = [
+      'קמח', 'אבקה', 'אבקת', 'מחית', 'מחיות', 'ממרח', 'ממרחי', 'חמאה', 'חמאת',
+      'טחון', 'טחונים', 'טחונה', 'טחונות', 'שמן', 'שמנים', 'חלב', 'משקה', 'רוטב',
+      'סירופ', 'גולמי', 'גולמית', 'טחינה'
+    ];
+    return groundKeywords.some(kw => nameLower.includes(kw));
+  };
+
+  // Check if allergen ID/name represents an allergen prone to choking (e.g. nuts, peanuts, sesame seeds)
+  const isChokingProneAllergen = (id: string, nameHe: string): boolean => {
+    const idStr = String(id);
+    const nHe = String(nameHe).toLowerCase();
+    return (
+      idStr === '8' || idStr.startsWith('8_') ||
+      idStr === '5' || idStr.startsWith('5_') ||
+      idStr === '11' || idStr.startsWith('11_') ||
+      nHe.includes('שקד') || nHe.includes('אגוז') || 
+      nHe.includes('פיסטוק') || nHe.includes('בוטנים') || 
+      nHe.includes('שומשום') || nHe.includes('פקאן') || 
+      nHe.includes('מקדמיה')
+    );
+  };
+
+  // Evaluate if a prone allergen is fully exempted due to processed form
+  const checkIfAllergenExemptFromChoking = (allergenId: string, allergenNameHe: string) => {
+    if (!isChokingProneAllergen(allergenId, allergenNameHe)) {
+      return { isProne: false, isExempt: false, ingredients: [] };
+    }
+    const usage = allergenUsage[allergenId];
+    if (!usage) {
+      return { isProne: true, isExempt: false, ingredients: [] };
+    }
+    const allIngs = [...Array.from(usage.contains), ...Array.from(usage.mayContain)] as string[];
+    if (allIngs.length === 0) {
+      return { isProne: true, isExempt: false, ingredients: [] };
+    }
+    const isExempt = allIngs.every(ingName => isGroundOrProcessedForChoking(ingName));
+    return { isProne: true, isExempt, ingredients: allIngs };
+  };
+
+  // Determine whether there's any active choking hazard warning requirement in current recipe
+  const hasActiveChokingHazard = () => {
+    if (selectedIngredients.length === 0) return false;
+
+    // 1. Swallowing / choking fruit or candy check
+    const chokingKeywords = [
+      'ענבים', 'פופקורן', 'סוכריות קשות', 'סוכריה קשה', 'צימוק', 'צימוקים', 'חמוציות', 'עגבניות שרי'
+    ];
+    const hasWholeChokingFruitOrCandy = selectedIngredients.some(ing => {
+      const nameLower = ing.nameHe.toLowerCase();
+      return chokingKeywords.some(kw => nameLower.includes(kw)) && !isGroundOrProcessedForChoking(ing.nameHe);
+    });
+
+    if (hasWholeChokingFruitOrCandy) return true;
+
+    // 2. Nut allergens check
+    let hasProneAllergen = false;
+    let allProneAreExempt = true;
+
+    expandedAllergens.forEach(allergen => {
+      if (containsAllergens.includes(allergen.id!) || mayContainAllergens.includes(allergen.id!)) {
+        const status = checkIfAllergenExemptFromChoking(allergen.id!, allergen.name_he);
+        if (status.isProne) {
+          hasProneAllergen = true;
+          if (!status.isExempt) {
+            allProneAreExempt = false;
+          }
+        }
+      }
+    });
+
+    if (hasProneAllergen && !allProneAreExempt) {
+      return true;
+    }
+
+    // 3. Fallback raw ingredient names in recipe in case allergen is not ticked but ingredient name implies whole nuts
+    const rawNutsKeywords = ['שקד', 'בוטן', 'שומשום', 'פקאן', 'פיסטוק', 'אגוז לוז', 'אגוז מלך', 'קשיו', 'מקדמיה', 'ברזיל'];
+    const hasWholeNutInIngredients = selectedIngredients.some(ing => {
+      const nameLower = ing.nameHe.toLowerCase();
+      return rawNutsKeywords.some(kw => nameLower.includes(kw)) && !isGroundOrProcessedForChoking(ing.nameHe);
+    });
+
+    if (hasWholeNutInIngredients) return true;
+
+    return false;
+  };
+
+  // Active child-safety (choking warning 'סכנת חנק') suppress guard useEffect
+  useEffect(() => {
+    if (selectedDeclarations.length === 0) return;
+    const chokingDecl = declarations.find(d => d.text.includes("חנק") || d.id === 'decl_choking' || d.id === 'choking');
+    if (chokingDecl && selectedDeclarations.includes(chokingDecl.id!)) {
+      if (!hasActiveChokingHazard()) {
+        setSelectedDeclarations(prev => prev.filter(id => id !== chokingDecl.id));
+        console.log("Automatically removed 'אזהרת חנק לילדים' as all nuts/seeds in recipe are finely ground/exempt.");
+      }
+    }
+  }, [selectedIngredients, containsAllergens, selectedDeclarations, declarations]);
 
   const isOrderCorrect = useMemo(() => {
     if (selectedIngredients.length <= 1) return true;
@@ -991,6 +1552,15 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
 
     return validations;
   }, [selectedIngredients, selectedFoodCategoryId, netWeight, additives, additiveLimits]);
+
+  // Keep the commercial recipe name synchronized with QUID percentages and exact spelling of ingredient names
+  useEffect(() => {
+    setName(prevName => {
+      if (!prevName) return prevName;
+      const synced = autoSyncRecipeName(prevName, selectedIngredients, netWeight, totalWeight);
+      return synced !== prevName ? synced : prevName;
+    });
+  }, [selectedIngredients, netWeight, totalWeight]);
 
   // Handle newly created ingredient from search
   useEffect(() => {
@@ -1069,8 +1639,8 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
         setIsPrintEntitiesEnabled(initialRecipe.labelConfig.printEntitiesEnabled ?? true);
         setCalorieCalculationMethod(initialRecipe.labelConfig.calorieCalculationMethod || 'standard');
       }
-      setContainsAllergens(initialRecipe.containsAllergens || []);
-      setMayContainAllergens(initialRecipe.mayContainAllergens || []);
+      setContainsAllergens(initialRecipe.containsAllergens || (initialRecipe as any).contains_allergens || []);
+      setMayContainAllergens(initialRecipe.mayContainAllergens || (initialRecipe as any).may_contain_allergens || []);
       setAllergenExplanations(initialRecipe.allergenExplanations || {});
       setSelectedDeclarations(initialRecipe.declarations || []);
       
@@ -1079,6 +1649,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
       setBestBeforeDays(initialRecipe.bestBeforeDays);
       setKosherCertification(initialRecipe.kosherCertification || '');
       setKosherCertifications(initialRecipe.kosherCertifications || (initialRecipe.kosherCertification ? [initialRecipe.kosherCertification] : []));
+      setKosherType(initialRecipe.kosherType || null);
       setSku(initialRecipe.sku || '');
       setPackagingWeightGrams(initialRecipe.packagingWeightGrams);
       setRecipeEntities(initialRecipe.entities || []);
@@ -1086,6 +1657,11 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
       setShelfLifeAfterOpeningDays(initialRecipe.shelfLifeAfterOpeningDays);
       setProductDescription(initialRecipe.productDescription || '');
       setIsLiquid(initialRecipe.isLiquid || false);
+      setIsShelfLifeFromAi(initialRecipe.isShelfLifeFromAi || false);
+      setShelfLifeAiRecommendation(initialRecipe.shelfLifeAiRecommendation || null);
+      setIsComplianceApplied(initialRecipe.isComplianceApplied || false);
+      setComplianceResult(initialRecipe.complianceResult || null);
+      setNameBeforeCompliance(null);
     } else {
       setName('');
       setNetWeight(undefined);
@@ -1108,6 +1684,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
       setBestBeforeDays(undefined);
       setKosherCertification('');
       setKosherCertifications([]);
+      setKosherType(null);
       setSku('');
       setPackagingWeightGrams(undefined);
       setRecipeEntities([]);
@@ -1115,8 +1692,26 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
       setShelfLifeAfterOpeningDays(undefined);
       setProductDescription('');
       setIsLiquid(false);
+      setIsShelfLifeFromAi(false);
+      setShelfLifeAiRecommendation(null);
+      setIsComplianceApplied(false);
+      setComplianceResult(null);
     }
   }, [initialRecipe, isOpen]);
+
+  // Ensure that parent allergen IDs "1" and "8" are always filtered out, so they never pollute the label
+  useEffect(() => {
+    const has1 = containsAllergens.includes('1') || containsAllergens.includes('8');
+    const has2 = mayContainAllergens.includes('1') || mayContainAllergens.includes('8');
+    if (has1 || has2) {
+      if (has1) {
+        setContainsAllergens(prev => prev.filter(id => id !== '1' && id !== '8'));
+      }
+      if (has2) {
+        setMayContainAllergens(prev => prev.filter(id => id !== '1' && id !== '8'));
+      }
+    }
+  }, [containsAllergens, mayContainAllergens]);
 
   // Automatically calculate net weight if cooking factor or food category with evaporation factor is selected
   useEffect(() => {
@@ -1244,17 +1839,19 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
 
         allergenKeywords.forEach(kw => {
           if (ingName.includes(kw.keyword.toLowerCase())) {
+            const subId = getSubAllergenId(kw.allergen_id as string, kw.keyword);
             if (kw.is_exemption) {
+              exemptedAllergens.add(subId);
               exemptedAllergens.add(kw.allergen_id as string);
             } else {
-              triggeredByKeywords.add(kw.allergen_id as string);
+              triggeredByKeywords.add(subId);
             }
           }
         });
 
         triggeredByKeywords.forEach(allergenId => {
           if (!exemptedAllergens.has(allergenId)) {
-            const allergen = allergens.find(a => a.id === allergenId);
+            const allergen = expandedAllergens.find(a => a.id === allergenId);
             if (allergen && allergen.id) {
               if (!nextContains.includes(allergen.id)) {
                 nextContains.push(allergen.id);
@@ -1263,7 +1860,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                 if (mcIdx !== -1) nextMayContain.splice(mcIdx, 1);
                 
                 // Find which specific keyword triggered it for the explanation
-                const triggerKw = allergenKeywords.find(k => !k.is_exemption && k.allergen_id === allergenId && ingName.includes(k.keyword.toLowerCase()));
+                const triggerKw = allergenKeywords.find(k => !k.is_exemption && getSubAllergenId(k.allergen_id as string, k.keyword) === allergenId && ingName.includes(k.keyword.toLowerCase()));
 
                 nextExplanations[allergen.id] = {
                   source: 'keyword',
@@ -1278,26 +1875,76 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
         const food = foods.find(f => f.id === ing.foodId);
         if (food) {
           food.containsAllergens?.forEach(allergenId => {
-            if (!nextContains.includes(allergenId)) {
-              nextContains.push(allergenId);
-              const mcIdx = nextMayContain.indexOf(allergenId);
-              if (mcIdx !== -1) nextMayContain.splice(mcIdx, 1);
-              
-              nextExplanations[allergenId] = {
-                source: 'ingredient',
-                explanation: `הרכיב "${ing.nameHe}" מוגדר במערכת כמכיל אלרגן זה`
-              };
+            const subIds: string[] = [];
+            if (allergenId === '1') {
+              if (ingName.includes('חיטה')) subIds.push('1_wheat');
+              if (ingName.includes('כוסמין')) subIds.push('1_spelt');
+              if (ingName.includes('קמוט')) subIds.push('1_kamut');
+              if (ingName.includes('שיפון')) subIds.push('1_rye');
+              if (ingName.includes('שעורה')) subIds.push('1_barley');
+              if (ingName.includes('שיבולת שועל')) subIds.push('1_oats');
+              if (subIds.length === 0) subIds.push('1_wheat');
+            } else if (allergenId === '8') {
+              if (ingName.includes('שקד')) subIds.push('8_almond');
+              if (ingName.includes('לוז')) subIds.push('8_hazelnut');
+              if (ingName.includes('מלך')) subIds.push('8_walnut');
+              if (ingName.includes('קשיו')) subIds.push('8_cashew');
+              if (ingName.includes('פקאן')) subIds.push('8_pecan');
+              if (ingName.includes('ברזיל')) subIds.push('8_brazil');
+              if (ingName.includes('פיסטוק')) subIds.push('8_pistachio');
+              if (ingName.includes('מקדמיה')) subIds.push('8_macadamia');
+              if (subIds.length === 0) subIds.push('8_almond');
+            } else {
+              subIds.push(allergenId);
             }
+
+            subIds.forEach(subId => {
+              if (!nextContains.includes(subId)) {
+                nextContains.push(subId);
+                const mcIdx = nextMayContain.indexOf(subId);
+                if (mcIdx !== -1) nextMayContain.splice(mcIdx, 1);
+                
+                nextExplanations[subId] = {
+                  source: 'ingredient',
+                  explanation: `הרכיב "${ing.nameHe}" מוגדר במערכת כמכיל אלרגן זה`
+                };
+              }
+            });
           });
 
           food.mayContainAllergens?.forEach(allergenId => {
-            if (!nextContains.includes(allergenId) && !nextMayContain.includes(allergenId)) {
-              nextMayContain.push(allergenId);
-              nextExplanations[allergenId] = {
-                source: 'ingredient',
-                explanation: `הצהרת ספק: הרכיב "${ing.nameHe}" עלול להכיל אלרגן זה`
-              };
+            const subIds: string[] = [];
+            if (allergenId === '1') {
+              if (ingName.includes('חיטה')) subIds.push('1_wheat');
+              if (ingName.includes('כוסמין')) subIds.push('1_spelt');
+              if (ingName.includes('קמוט')) subIds.push('1_kamut');
+              if (ingName.includes('שיפון')) subIds.push('1_rye');
+              if (ingName.includes('שעורה')) subIds.push('1_barley');
+              if (ingName.includes('שיבולת שועל')) subIds.push('1_oats');
+              if (subIds.length === 0) subIds.push('1_wheat');
+            } else if (allergenId === '8') {
+              if (ingName.includes('שקד')) subIds.push('8_almond');
+              if (ingName.includes('לוז')) subIds.push('8_hazelnut');
+              if (ingName.includes('מלך')) subIds.push('8_walnut');
+              if (ingName.includes('קשיו')) subIds.push('8_cashew');
+              if (ingName.includes('פקאן')) subIds.push('8_pecan');
+              if (ingName.includes('ברזיל')) subIds.push('8_brazil');
+              if (ingName.includes('פיסטוק')) subIds.push('8_pistachio');
+              if (ingName.includes('מקדמיה')) subIds.push('8_macadamia');
+              if (subIds.length === 0) subIds.push('8_almond');
+            } else {
+              subIds.push(allergenId);
             }
+
+            subIds.forEach(subId => {
+              if (!nextContains.includes(subId) && !nextMayContain.includes(subId)) {
+                nextMayContain.push(subId);
+                nextExplanations[subId] = {
+                  source: 'ingredient',
+                  explanation: `הצהרת ספק: הרכיב "${ing.nameHe}" עלול להכיל אלרגן זה`
+                };
+              }
+            });
           });
         }
       });
@@ -1313,12 +1960,18 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
   };
 
   const analyzeAllergensWithAi = async () => {
+    if (onAiAnalysisRun) {
+      const allowed = await onAiAnalysisRun();
+      if (!allowed) return;
+    }
+
     setIsAiLoading(true);
     setAiError(null);
     try {
       const ingredientList = selectedIngredients.map(i => i.nameHe).join(', ');
       const prompt = `אתה מומחה רגולציה למזון לפי תקן ישראלי 1145.
       נתח את רשימת הרכיבים הבאה עבור אלרגנים בהתאם לדרישות תקן 1145 והרשימה המקובלת בישראל (הדומה ל-Annex II האירופי).
+      עבור דגנים המכילים גלוטן ואגוזים, אל תחזיר את הקטגוריה הכללית, אלא סווג בדיוק לפי תתי-האלרגנים הספציפיים שהכי מתאימים לרכיב מרשימת המזהיים הבאה בלבד.
       
       רכיבים: ${ingredientList}
       
@@ -1330,7 +1983,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
       }
       
       מזהי אלרגנים (IDs) לשימוש (החזר את ה-ID המדויק מהרשימה מתחת):
-      ${allergens.map(a => `"${a.id}" (שם: ${a.name_he})`).join('\n')}
+      ${expandedAllergens.map(a => `"${a.id}" (שם: ${a.name_he})`).join('\n')}
       `;
 
       const result = await callAiAnalyze(prompt);
@@ -1409,6 +2062,11 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
   };
 
   const analyzeDeclarationsWithAi = async () => {
+    if (onAiAnalysisRun) {
+      const allowed = await onAiAnalysisRun();
+      if (!allowed) return;
+    }
+
     setIsDeclarationAiLoading(true);
     setDeclarationAiSuggestions({});
     setAiError(null);
@@ -1428,7 +2086,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
       
       Constituent Elements:
       - Ingredients (scaled for full batch): ${ingredientList}
-      - Selected Allergens: ${containsAllergens.map(id => allergens.find(a => a.id === id)?.name_he).filter(Boolean).join(', ')}
+      - Selected Allergens: ${containsAllergens.map(id => expandedAllergens.find(a => a.id === id)?.name_he).filter(Boolean).join(', ')}
       - Nutrient Values (PER 100g of final product): ${JSON.stringify(nutrientSummaryPer100)}
       - Final Product Net Weight: ${netWeight || totalWeight}g
       
@@ -1445,7 +2103,8 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
       7. 'מקור לחלבון' (Source of Protein): Protein >= 12% of the energy value.
       8. 'ללא סוכר' (Sugar Free): <= 0.5g sugar per 100g.
       9. 'ללא תוספת סוכר' (No Added Sugar): Only if NO mono/di saccharides were added as ingredients.
-      10. Choking Warning ('אזהרת חנק'): Mandatory for grapes, nuts, seeds, popcorn, round candies, etc. for children < 5. Check if the recipe name or ingredients suggest these.
+      10. Choking Warning ('אזהרת חנק'): Mandatory for grapes, whole nuts (e.g., whole almonds, whole seeds, whole peanuts), seeds, popcorn, round candies, etc. for children under 5.
+          CRITICAL Israeli regulation rule: If the nuts or seeds are finely ground, of a powdered state, or pureed (for example, if the ingredients specify 'קמח שקדים' / almond flour, 'מחית שקדים' / almond paste/puree, 'אבקת שקדים' / almond powder, 'שקדים טחונים' / 'שקד טחון' / ground almonds, or any similar powdered or thoroughly mashed states of other nuts like peanuts/hazelnuts), then the allergen/nut is NOT in its whole form and does NOT represent a choking hazard for children under 5. In these cases, you MUST NOT trigger, recommend, or suggest the choking warning ('אזהרת חנק').
       11. 'מכיל פנילאלנין' (Contains Phenylalanine): Required if Aspartame is present.
       12. 'צבע מאכל' (Food Color): Check if any E-numbers are artificial colors.
       13. 'חומר משמר' (Preservative): Check if any additives are preservatives.
@@ -1688,10 +2347,11 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
     const weight = 100;
     const solids = weight * (1 - water_100g / 100);
 
+    const targetName = customName || food.nameHe || food.nameEn;
     const newIng: RecipeIngredient = {
       instanceId: `ing-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`,
       foodId: food.id,
-      nameHe: customName || food.nameHe || food.nameEn,
+      nameHe: targetName,
       weight,
       nutrients: food.nutrients || [],
       water_100g,
@@ -1703,14 +2363,27 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
     };
     setSelectedIngredients([...selectedIngredients, newIng]);
     setSearchTerm('');
+
+    // Active auto-scanning logic when ingredient is added
+    const detectedAllergens = analyzeSingleIngredientAllergens(targetName, food.id);
+    if (detectedAllergens.length > 0) {
+      setAllergenScannerNotice({
+        ingredientName: targetName,
+        detectedAllergens
+      });
+      setShowAllergensSection(true);
+    } else {
+      setAllergenScannerNotice(null);
+    }
   };
 
   const addAdditive = (additive: FoodAdditive) => {
     const weight = 1; // Default small weight for additives
+    const targetName = `${additive.e_number} - ${additive.name_he}`;
     const newIng: RecipeIngredient = {
       instanceId: Math.random().toString(36).substring(2, 9),
       foodId: additive.id || additive.e_number,
-      nameHe: `${additive.e_number} - ${additive.name_he}`,
+      nameHe: targetName,
       weight,
       nutrients: [], // Additives usually don't have nutrients in this context
       water_100g: 0,
@@ -1722,6 +2395,18 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
     };
     setSelectedIngredients([...selectedIngredients, newIng]);
     setSearchTerm('');
+
+    // Active auto-scanning logic when additive is added
+    const detectedAllergens = analyzeSingleIngredientAllergens(targetName, additive.id || additive.e_number);
+    if (detectedAllergens.length > 0) {
+      setAllergenScannerNotice({
+        ingredientName: targetName,
+        detectedAllergens
+      });
+      setShowAllergensSection(true);
+    } else {
+      setAllergenScannerNotice(null);
+    }
   };
 
   const removeIngredient = (index: number) => {
@@ -2070,8 +2755,14 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
       // Rule 2: Translate recipe name to English using AI
       let nameEn = currentRecipe.name;
       try {
-        const translateResponse = await callAiAnalyze(`Translate this food recipe name from Hebrew to professional English: "${currentRecipe.name}". Return ONLY the translation.`);
-        nameEn = translateResponse.text?.trim() || currentRecipe.name;
+        let isAllowed = true;
+        if (onAiAnalysisRun) {
+          isAllowed = await onAiAnalysisRun();
+        }
+        if (isAllowed) {
+          const translateResponse = await callAiAnalyze(`Translate this food recipe name from Hebrew to professional English: "${currentRecipe.name}". Return ONLY the translation.`);
+          nameEn = translateResponse.text?.trim() || currentRecipe.name;
+        }
       } catch (aiErr) {
         console.error('AI translation failed:', aiErr);
       }
@@ -2338,9 +3029,11 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
         food_category_id: selectedFoodCategoryId || null,
         ingredients: selectedIngredients.map(ing => {
           const currentNet = netWeight || totalWeight;
-          const percentageValue = currentNet > 0 ? (ing.weight / currentNet) * 100 : 0;
-          const rounded = Math.round(percentageValue);
           const isQidNeeded = isIngredientInProductName(ing.nameHe);
+          const parsedPercentageFromName = parsePercentFromName(ing.nameHe);
+          
+          const percentageValue = parsedPercentageFromName !== undefined ? parsedPercentageFromName : (currentNet > 0 ? (ing.weight / currentNet) * 100 : 0);
+          const rounded = Math.round(percentageValue);
           
           let calculatedQUID = '';
           if (isQidNeeded && currentNet > 0) {
@@ -2357,7 +3050,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
           // 3. IF concentrated phrasing exists (either existing or calculated), force percentage to undefined
           
           const finalQUID = ing.QUIDString || (calculatedQUID || undefined);
-          let finalPercentage = ing.percentage;
+          let finalPercentage = parsedPercentageFromName !== undefined ? parsedPercentageFromName : ing.percentage;
 
           // If it's a concentrated phrasing, don't show percentage (User request: 71.41% shouldn't appear)
           if (finalQUID?.includes('שימשו') && finalQUID?.includes('ל-100 גרם מוצר')) {
@@ -2405,13 +3098,18 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
         bestBeforeDays,
         kosherCertification: kosherCertifications.length > 0 ? kosherCertifications[0] : '',
         kosherCertifications,
+        kosherType,
         sku,
         packagingWeightGrams,
         entities: recipeEntities,
         useByDays,
         shelfLifeAfterOpeningDays,
         productDescription,
-        isLiquid
+        isLiquid,
+        isShelfLifeFromAi,
+        shelfLifeAiRecommendation,
+        isComplianceApplied,
+        complianceResult
       };
 
       // Ownership and Saving Logic:
@@ -2464,7 +3162,12 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
         }
       }
 
-      onClose();
+      if (initialRecipe) {
+        setSuccessMessage('השינויים נשמרו בהצלחה');
+        setTimeout(() => setSuccessMessage(null), 5000);
+      } else {
+        onClose();
+      }
     } catch (error) {
       console.error('Failed to save recipe:', error);
     } finally {
@@ -2476,6 +3179,11 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
     if (!name.trim() && selectedIngredients.length === 0) {
       alert('אנא הזן שם מתכון או הוסף רכיבים כדי לקבל המלצות AI.');
       return;
+    }
+
+    if (onAiAnalysisRun) {
+      const allowed = await onAiAnalysisRun();
+      if (!allowed) return;
     }
 
     setIsAiLoading(true);
@@ -2653,6 +3361,33 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
             )}
           </AnimatePresence>
 
+          {/* Sticky Success Notification */}
+          <AnimatePresence>
+            {successMessage && (
+              <motion.div
+                initial={{ height: 0, opacity: 0 }}
+                animate={{ height: 'auto', opacity: 1 }}
+                exit={{ height: 0, opacity: 0 }}
+                className="bg-emerald-50 border-b border-emerald-200 overflow-hidden shrink-0"
+              >
+                <div className="px-8 py-3 flex items-center justify-between gap-4">
+                  <div className="flex items-center gap-3 text-emerald-800 font-bold">
+                    <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 animate-bounce" />
+                    <p className="text-sm">
+                      {successMessage}
+                    </p>
+                  </div>
+                  <button 
+                    onClick={() => setSuccessMessage(null)}
+                    className="p-1.5 hover:bg-emerald-100 rounded-full transition-colors"
+                  >
+                    <X className="w-4 h-4 text-emerald-600" />
+                  </button>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
           <div className="flex-1 overflow-y-auto p-4 lg:p-8 relative">
             <div className="w-full space-y-10">
               
@@ -2672,7 +3407,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                         {/* Main Name & Status Row Layout */}
                         <div className="flex flex-col sm:flex-row gap-4 sm:gap-6">
                           
-                          {/* Development Status Block - Displayed first on mobile (order-1), and to the side/left on desktop (order-2/last) */}
+                          {/* Development Status Block */}
                           <div className="w-full sm:w-48 flex flex-col gap-2 order-1 sm:order-2 shrink-0">
                             <div className="flex items-center gap-2 px-1">
                               <Activity className="w-3.5 h-3.5 text-stone-400" />
@@ -2689,7 +3424,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                             </select>
                           </div>
 
-                          {/* Commercial Recipe Name Block - Displayed second on mobile (order-2), and main/first on desktop (order-1/first) */}
+                          {/* Commercial Recipe Name Block */}
                           <div className="flex-1 w-full flex flex-col gap-2 order-2 sm:order-1">
                             <div className="flex items-center gap-2 px-1">
                               <Tag className="w-3.5 h-3.5 text-emerald-500" />
@@ -2703,6 +3438,9 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                 onChange={(e) => {
                                   setName(e.target.value);
                                   setIsComplianceApplied(false);
+                                }}
+                                onBlur={() => {
+                                  setName(prev => autoSyncRecipeName(prev, selectedIngredients, netWeight, totalWeight));
                                 }}
                                 className="w-full bg-white border border-gray-200 rounded-lg px-4 py-3 sm:px-6 sm:py-4 text-base sm:text-[22px] font-semibold text-stone-900 focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 outline-none transition-all placeholder:text-gray-400 pr-4 pl-4 sm:pr-6 sm:pl-6 relative z-10"
                                 placeholder="הזן שם מסחרי למתכון..."
@@ -2796,9 +3534,10 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                           <button
                                             onClick={() => {
                                               if (complianceResult.correctedName) {
+                                                setNameBeforeCompliance(name);
                                                 setName(complianceResult.correctedName);
                                                 setIsComplianceApplied(true);
-                                                setComplianceResult(prev => prev ? { ...prev, isValid: true, correctedName: undefined } : null);
+                                                setComplianceResult(prev => prev ? { ...prev, isValid: true } : null);
                                               }
                                             }}
                                             className="px-4 py-2 bg-emerald-600 text-white text-[10px] font-black rounded-lg hover:bg-emerald-700 transition-all shadow-sm active:scale-95"
@@ -2809,6 +3548,41 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                         <p className="text-xl font-black text-emerald-900 mb-3">{complianceResult.correctedName}</p>
                                         {complianceResult.explanation && (
                                           <div className="p-3 bg-emerald-500/5 rounded-xl text-[11px] font-bold text-emerald-800 leading-relaxed italic">
+                                            {complianceResult.explanation}
+                                          </div>
+                                        )}
+                                      </div>
+                                    )}
+
+                                    {complianceResult.correctedName && complianceResult.correctedName === name && isComplianceApplied && (
+                                      <div className="mb-6 p-4 bg-emerald-500/10 rounded-2xl border border-emerald-500/25">
+                                        <div className="flex items-center justify-between mb-3">
+                                          <div className="flex items-center gap-2">
+                                            <Sparkles className="w-4 h-4 text-emerald-600 animate-pulse" />
+                                            <span className="text-[10px] font-black text-emerald-700 uppercase tracking-widest">השם המומלץ אומץ בהצלחה</span>
+                                          </div>
+                                          <div className="flex items-center gap-2">
+                                            <button
+                                              onClick={() => {
+                                                if (nameBeforeCompliance) {
+                                                  setName(nameBeforeCompliance);
+                                                }
+                                                setIsComplianceApplied(false);
+                                                setNameBeforeCompliance(null);
+                                                setComplianceResult(prev => prev ? { ...prev, isValid: false } : null);
+                                              }}
+                                              className="px-3 py-1 bg-stone-150 text-stone-700 text-[10px] font-black rounded hover:bg-stone-200 transition-colors"
+                                            >
+                                              ביטול אימוץ
+                                            </button>
+                                            <span className="text-[10px] bg-emerald-600 text-white font-black px-2 py-1 rounded-md flex items-center gap-1">
+                                              <Check className="w-3 h-3" /> מיושם
+                                            </span>
+                                          </div>
+                                        </div>
+                                        <p className="text-xl font-black text-emerald-950 mb-3">{complianceResult.correctedName}</p>
+                                        {complianceResult.explanation && (
+                                          <div className="p-3 bg-white/80 rounded-xl text-[11px] font-bold text-emerald-800 leading-relaxed italic">
                                             {complianceResult.explanation}
                                           </div>
                                         )}
@@ -3405,6 +4179,11 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                                         <span className="text-[10px] font-medium text-stone-550 bg-stone-50 border border-stone-100 rounded-md px-1.5 py-0.5">
                                                           קטגוריה: {getCategoryHebrew(item.data.category)}
                                                         </span>
+                                                        {(item.data.isCompositeIngredient || (item.data.subIngredients && item.data.subIngredients.length > 0)) && (
+                                                          <span className="text-[10px] font-black text-amber-800 bg-amber-55 border border-amber-200 rounded-md px-1.5 py-0.5 shadow-sm">
+                                                            רכיב מורכב
+                                                          </span>
+                                                        )}
                                                       </>
                                                     ) : (
                                                       <span className="text-[10px] font-medium text-amber-700 bg-amber-50 border border-amber-100 rounded-md px-1.5 py-0.5">
@@ -3808,7 +4587,9 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                                 </button>
                                                 <input 
                                                   type="number" 
-                                                  value={ing.weight || ''}
+                                                  step="any"
+                                                  min="0"
+                                                  value={ing.weight ?? ''}
                                                   onChange={(e) => updateIngredientWeight(ing.originalIndex, Number(e.target.value))}
                                                   className="w-14 bg-transparent text-center font-rubik text-sm font-black text-slate-800 outline-none border-b border-transparent focus:border-emerald-500 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                                                   title="משקל בגרמים"
@@ -3890,29 +4671,50 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
 
                                             {/* QUID columns percentage */}
                                             <td className="p-3 text-center group/quid-cell relative">
-                                              {(netWeight || totalWeight) > 0 && (
-                                                <>
-                                                  <span 
-                                                    className={`px-3 py-1 rounded-xl font-rubik text-sm font-black cursor-help transition-all duration-300 border shadow-xxs ${
-                                                      isIngredientInProductName(ing.nameHe) 
-                                                        ? 'bg-amber-100 text-amber-800 border-amber-300 scale-105 shadow-sm' 
-                                                        : 'bg-stone-50 text-stone-850 hover:bg-stone-100 border-stone-200'
-                                                    }`}
-                                                    title={`לחץ לחישוב: (${ing.weight}g / ${(netWeight || totalWeight)}g) * 100 = ${((ing.weight / (netWeight || totalWeight)) * 100).toFixed(1)}%`}
-                                                  >
-                                                    {Math.round((ing.weight / (netWeight || totalWeight)) * 100)}%
-                                                  </span>
-                                                  <div className="absolute top-1/2 -translate-y-1/2 right-full mr-2 w-52 p-3 bg-[#0f172a] text-white text-[10px] font-medium rounded-xl opacity-0 pointer-events-none group-hover/quid-cell:opacity-100 transition-all duration-200 z-50 shadow-2xl text-right leading-relaxed border border-slate-800">
-                                                    <div className="text-emerald-400 font-bold mb-1">פירוט חישוב QUID:</div>
-                                                    <div>
-                                                      (משקל רכיב גולמי): {ing.weight} גרם <br/>
-                                                      חלקי <br/>
-                                                      ({netWeight && netWeight > 0 ? 'משקל נטו סופי' : 'סה"כ חומרי גלם'}): {(netWeight || totalWeight)} גרם <br/>
-                                                      ברכיבים: <strong className="text-amber-400">{((ing.weight / (netWeight || totalWeight)) * 100).toFixed(2)}%</strong>
+                                              {(netWeight || totalWeight) > 0 && (() => {
+                                                const parsedPct = parsePercentFromName(ing.nameHe);
+                                                const calculatedPct = Math.round((ing.weight / (netWeight || totalWeight)) * 100);
+                                                const displayPct = parsedPct !== undefined ? parsedPct : calculatedPct;
+                                                const isMismatched = parsedPct !== undefined && parsedPct !== calculatedPct;
+                                                
+                                                return (
+                                                  <>
+                                                    <span 
+                                                      onClick={() => {
+                                                        if (isIngredientInProductName(ing.nameHe)) {
+                                                          syncNameWithIngredientPercentage(ing.nameHe, calculatedPct);
+                                                        }
+                                                      }}
+                                                      className={`px-3 py-1 rounded-xl font-rubik text-sm font-black transition-all duration-300 border shadow-xxs cursor-pointer ${
+                                                        isIngredientInProductName(ing.nameHe) 
+                                                          ? (isMismatched 
+                                                              ? 'bg-red-500 text-white border-red-600 scale-105 shadow-md hover:bg-red-600' 
+                                                              : 'bg-amber-100 text-amber-800 border-amber-300 scale-105 shadow-sm hover:bg-amber-200')
+                                                          : 'bg-stone-50 text-stone-850 hover:bg-stone-100 border-stone-200'
+                                                      }`}
+                                                      title={isMismatched 
+                                                        ? `אחוז ה-QUID בשם המוצר (${parsedPct}%) שונה מהאחוז המחושב לפי משקל (${calculatedPct}%). לחץ כדי לסנכרן ולעדכן את שם המוצר ל-${calculatedPct}%!` 
+                                                        : `לחץ לחישוב: (${ing.weight}g / ${(netWeight || totalWeight)}g) * 100 = ${((ing.weight / (netWeight || totalWeight)) * 100).toFixed(1)}%`}
+                                                    >
+                                                      {displayPct}%
+                                                    </span >
+                                                    <div className="absolute top-1/2 -translate-y-1/2 right-full mr-2 w-56 p-3 bg-[#0f172a] text-white text-[10px] font-medium rounded-xl opacity-0 pointer-events-none group-hover/quid-cell:opacity-100 transition-all duration-200 z-50 shadow-2xl text-right leading-relaxed border border-slate-800">
+                                                      <div className="text-emerald-400 font-bold mb-1">פירוט חישוב QUID:</div>
+                                                      <div className="space-y-1">
+                                                        <div>משקל רכיב גולמי: <strong>{ing.weight} גרם</strong></div>
+                                                        <div>משקל בסיס לתווית: <strong>{(netWeight || totalWeight)} גרם</strong></div>
+                                                        <div>אחוז מחושב: <strong className="text-amber-400">{((ing.weight / (netWeight || totalWeight)) * 100).toFixed(2)}%</strong></div>
+                                                        {parsedPct !== undefined && (
+                                                          <div className="pt-1 mt-1 border-t border-slate-750">
+                                                            אחוז רשום בשם המוצר: <strong className={isMismatched ? 'text-red-400' : 'text-emerald-400'}>{parsedPct}%</strong>
+                                                            {isMismatched && <div className="text-[9px] text-amber-300 font-bold mt-0.5">לחץ על הכפתור לסנכרון מהיר!</div>}
+                                                          </div>
+                                                        )}
+                                                      </div>
                                                     </div>
-                                                  </div>
-                                                </>
-                                              )}
+                                                  </>
+                                                );
+                                              })()}
                                             </td>
 
                                             {/* Show on Label Column Toggle */}
@@ -3949,16 +4751,16 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                     <tfoot className="sticky bottom-0 z-30 bg-[#fafafa]">
                                       {/* Row 1: Absolute Totals */}
                                       <tr className="border-t border-b border-stone-250/60 font-black bg-[#fafafa] shadow-inner">
-                                        <td className="sticky right-0 z-20 bg-[#fafafa] p-3 md:p-4 text-center w-12 md:w-20 min-w-[3rem] md:min-w-[5rem] border-b border-stone-200 shadow-sm"></td>
-                                        <td className="sticky right-12 md:right-20 z-20 bg-[#fafafa] p-3 md:p-4 text-right font-rubik text-xs md:text-sm font-black text-slate-800 border-l border-stone-200 border-b border-stone-200 shadow-[3px_0_5px_-3px_rgba(0,0,0,0.05)]">סה"כ ערכים במתכון (מנה מלאה):</td>
-                                        <td className="p-4 text-center font-rubik text-base font-black text-emerald-600 border-l border-r border-stone-200/40">{Math.round(totalWeight)} ג'</td>
+                                        <td className="sticky right-0 z-35 bg-[#fafafa] p-3 md:p-4 text-center w-12 md:w-20 min-w-[3rem] md:min-w-[5rem] border-b border-stone-200 shadow-sm"></td>
+                                        <td className="sticky right-12 md:right-20 z-35 bg-[#fafafa] p-3 md:p-4 text-right font-rubik text-xs md:text-sm font-black text-slate-800 border-l border-stone-200 border-b border-stone-200 shadow-[3px_0_5px_-3px_rgba(0,0,0,0.05)]">סה"כ ערכים במתכון (מנה מלאה):</td>
+                                        <td className="p-4 text-center font-rubik text-base font-black text-emerald-600 border-l border-r border-stone-200/40 bg-[#fafafa]">{Math.round(totalWeight)} ג'</td>
                                         {visibleNutrients.map((n, idx) => {
                                           const total = selectedIngredients.reduce((sum, ing) => {
                                             const nutrient = ing.nutrients.find(nut => nut.code === n.id);
                                             return sum + (nutrient ? nutrient.value * ing.weight / 100 : 0);
                                           }, 0);
                                           return (
-                                            <td key={`total-${n.id}-${idx}`} className="p-4 text-center font-rubik text-sm font-black text-[#1e293b] border-l border-r border-stone-200/30">
+                                            <td key={`total-${n.id}-${idx}`} className="p-4 text-center font-rubik text-sm font-black text-[#1e293b] border-l border-r border-stone-200/30 bg-[#fafafa]">
                                               <div className="flex flex-col items-center gap-1">
                                                 <span>{(total > 0 || (n.id === 'energy_kcal' && calculateSummaryCustomCalories() > 0)) ? formatNutrientValue(total) : '-'}</span>
                                                 {n.id === 'energy_kcal' && (
@@ -3970,63 +4772,73 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                             </td>
                                           );
                                         })}
-                                        <td colSpan={3} className="bg-[#fafafa]"></td>
+                                        {/* Placeholder cells for trailing columns (QUID, Show on Label, Delete) */}
+                                        <td className="bg-[#fafafa] border-b border-stone-200"></td>
+                                        <td className="bg-[#fafafa] border-b border-stone-200"></td>
+                                        <td className="bg-[#fafafa] border-b border-stone-200"></td>
                                       </tr>
 
-                                      {/* Row 2: Per 100g (Raw) */}
-                                      <tr className="bg-white border-b border-stone-150 text-[#718096]">
-                                        <td className="sticky right-0 z-20 bg-white p-2 md:p-3 text-center w-12 md:w-20 min-w-[3rem] md:min-w-[5rem] border-b border-stone-100"></td>
-                                        <td className="sticky right-12 md:right-20 z-20 bg-white p-2 md:p-3 text-right text-[10px] md:text-xs font-semibold text-[#718096] border-l border-stone-200 border-b border-stone-100 shadow-[3px_0_5px_-3px_rgba(0,0,0,0.05)]">ערכים ל-100 גרם (תערובת חומרי גלם ללא בישול):</td>
-                                        <td className="p-3 text-center text-xs font-bold text-[#4a5568] border-l border-r border-stone-200/20 italic">100 ג'</td>
+                                      {/* Row 2: Values per 100g before preparation and cooking */}
+                                      <tr className="border-b border-stone-200 font-bold bg-[#faf6eb] hover:bg-[#faf4e5] transition-colors">
+                                        <td className="sticky right-0 z-35 bg-[#faf6eb] p-3 md:p-4 text-center w-12 md:w-20 min-w-[3rem] md:min-w-[5rem] border-b border-stone-150 shadow-sm"></td>
+                                        <td className="sticky right-12 md:right-20 z-35 bg-[#faf6eb] p-3 md:p-4 text-right font-rubik text-xs md:text-sm font-bold text-amber-800 border-l border-stone-200 border-b border-stone-150 shadow-[3px_0_5px_-3px_rgba(0,0,0,0.05)]">ערכים ל-100 גרם לפני הכנה ובישול:</td>
+                                        <td className="p-4 text-center font-rubik text-sm font-bold text-amber-600 border-l border-r border-stone-200/30 bg-[#faf6eb]">100 ג'</td>
                                         {visibleNutrients.map((n, idx) => {
                                           const total = selectedIngredients.reduce((sum, ing) => {
                                             const nutrient = ing.nutrients.find(nut => nut.code === n.id);
                                             return sum + (nutrient ? nutrient.value * ing.weight / 100 : 0);
                                           }, 0);
-                                          const per100Raw = totalWeight > 0 ? (total * 100 / totalWeight) : 0;
+                                          const rawVal = totalWeight > 0 ? (total / totalWeight) * 100 : 0;
+                                          const rawCustomEnergy = totalWeight > 0 ? (calculateSummaryCustomCalories() / totalWeight) * 100 : 0;
                                           return (
-                                            <td key={`raw-100-${n.id}-${idx}`} className="p-3 text-center text-xs font-bold text-stone-600 border-l border-r border-stone-200/20 italic">
-                                              {per100Raw > 0 ? formatNutrientValue(per100Raw) : '-'}
-                                            </td>
-                                          );
-                                        })}
-                                        <td colSpan={3} className="bg-white"></td>
-                                      </tr>
-
-                                      {/* Row 3: Per 100g (Final with moisture loss) */}
-                                      <tr className="bg-emerald-50/30 text-emerald-950 font-bold border-b-2 border-emerald-250">
-                                        <td className="sticky right-0 z-20 bg-[#f4fcf8] p-3 md:p-4 text-center w-12 md:w-20 min-w-[3rem] md:min-w-[5rem] border-b border-emerald-100"></td>
-                                        <td className="sticky right-12 md:right-20 z-20 bg-[#f4fcf8] p-3 md:p-4 text-right font-rubik text-xs md:text-sm font-black text-emerald-900 border-l border-emerald-100 border-b border-emerald-100 shadow-[3px_0_5px_-3px_rgba(0,0,0,0.05)]">ערכים תזונתיים סופיים ל-100 גרם (כולל איבוד נוזלים):</td>
-                                        <td className="p-4 text-center font-rubik text-base font-black text-emerald-800 border-l border-r border-emerald-200/30 italic">100 ג'</td>
-                                        {visibleNutrients.map((n, idx) => {
-                                          const total = selectedIngredients.reduce((sum, ing) => {
-                                            const nutrient = ing.nutrients.find(nut => nut.code === n.id);
-                                            if (!nutrient) return sum;
-                                            return sum + (nutrient.value * ing.weight / 100);
-                                          }, 0);
-
-                                          let finalTotal = total;
-                                          if (n.id === 'water_g') {
-                                            const weightLost = totalWeight - (netWeight || totalWeight);
-                                            finalTotal = Math.max(0, total - weightLost);
-                                          }
-
-                                          const per100Final = (netWeight || totalWeight) > 0 ? (finalTotal * 100 / (netWeight || totalWeight)) : 0;
-                                          
-                                          return (
-                                            <td key={`final-100-${n.id}-${idx}`} className="p-4 text-center font-rubik text-[#1e293b] text-sm font-black border-l border-r border-emerald-200/20">
+                                            <td key={`raw100-${n.id}-${idx}`} className="p-4 text-center font-rubik text-sm font-bold text-[#1e293b] border-l border-r border-stone-200/20 bg-[#faf6eb]">
                                               <div className="flex flex-col items-center gap-1">
-                                                <span>{(per100Final > 0 || (n.id === 'energy_kcal' && calculateSummaryCustomCalories() > 0)) ? formatNutrientValue(per100Final) : '-'}</span>
+                                                <span>{(rawVal > 0 || (n.id === 'energy_kcal' && rawCustomEnergy > 0)) ? formatNutrientValue(rawVal) : '-'}</span>
                                                 {n.id === 'energy_kcal' && (
-                                                  <span className="text-[10px] font-bold text-emerald-600 bg-white/85 px-1.5 py-0.5 rounded-lg border border-emerald-100" title="ערך מחושב לפי נוסחה למוצר סופי">
-                                                    {Math.round(calculateSummaryCustomCalories() * 100 / (netWeight || totalWeight))} (מחושב)
+                                                  <span className="text-[10px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-lg border border-amber-100/60" title="ערך מחושב לפי נוסחה (חלבון, שומן, פחמימה)">
+                                                    {Math.round(rawCustomEnergy)} (מחושב)
                                                   </span>
                                                 )}
                                               </div>
                                             </td>
                                           );
                                         })}
-                                        <td colSpan={3} className="bg-[#f4fcf8] border-b border-emerald-100"></td>
+                                        {/* Placeholder cells for trailing columns (QUID, Show on Label, Delete) */}
+                                        <td className="bg-[#faf6eb] border-b border-stone-150"></td>
+                                        <td className="bg-[#faf6eb] border-b border-stone-150"></td>
+                                        <td className="bg-[#faf6eb] border-b border-stone-150"></td>
+                                      </tr>
+
+                                      {/* Row 3: Final nutrition values per 100g after cooking and preparation */}
+                                      <tr className="border-b-2 border-slate-300 font-black bg-[#f1f3fa] hover:bg-[#ebedf5] transition-colors">
+                                        <td className="sticky right-0 z-35 bg-[#f1f3fa] p-3 md:p-4 text-center w-12 md:w-20 min-w-[3rem] md:min-w-[5rem] border-b border-slate-300 shadow-sm"></td>
+                                        <td className="sticky right-12 md:right-20 z-35 bg-[#f1f3fa] p-3 md:p-4 text-right font-rubik text-xs md:text-sm font-black text-indigo-900 border-b border-slate-300 shadow-[3px_0_5px_-3px_rgba(0,0,0,0.05)]">ערכים תזונתיים סופיים ל-100 גרם (אחרי תהליך בישול והכנה):</td>
+                                        <td className="p-4 text-center font-rubik text-base font-black text-indigo-650 bg-[#f1f3fa]">100 ג'</td>
+                                        {visibleNutrients.map((n, idx) => {
+                                          const total = selectedIngredients.reduce((sum, ing) => {
+                                            const nutrient = ing.nutrients.find(nut => nut.code === n.id);
+                                            return sum + (nutrient ? nutrient.value * ing.weight / 100 : 0);
+                                          }, 0);
+                                          const finalWeight = netWeight || totalWeight;
+                                          const cookedVal = finalWeight > 0 ? (total / finalWeight) * 100 : 0;
+                                          const cookedCustomEnergy = finalWeight > 0 ? (calculateSummaryCustomCalories() / finalWeight) * 100 : 0;
+                                          return (
+                                            <td key={`cooked100-${n.id}-${idx}`} className="p-4 text-center font-rubik text-sm font-black text-indigo-950 bg-[#f1f3fa]">
+                                              <div className="flex flex-col items-center gap-1">
+                                                <span>{(cookedVal > 0 || (n.id === 'energy_kcal' && cookedCustomEnergy > 0)) ? formatNutrientValue(cookedVal) : '-'}</span>
+                                                {n.id === 'energy_kcal' && (
+                                                  <span className="text-[10px] font-bold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-lg border border-indigo-150" title="ערך מחושב לפי נוסחה (חלבון, שומן, פחמימה)">
+                                                    {Math.round(cookedCustomEnergy)} (מחושב)
+                                                  </span>
+                                                )}
+                                              </div>
+                                            </td>
+                                          );
+                                        })}
+                                        {/* Placeholder cells for trailing columns (QUID, Show on Label, Delete) */}
+                                        <td className="bg-[#f1f3fa] border-b border-slate-300"></td>
+                                        <td className="bg-[#f1f3fa] border-b border-slate-300"></td>
+                                        <td className="bg-[#f1f3fa] border-b border-slate-300"></td>
                                       </tr>
                                     </tfoot>
                                   </table>
@@ -4038,8 +4850,9 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                 initial={{ opacity: 0 }}
                                 animate={{ opacity: 1 }}
                                 exit={{ opacity: 0 }}
-                                className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6"
+                                className="space-y-6 w-full"
                               >
+                                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
                                   {filteredSelectedIngredients.length === 0 ? (
                                     <div className="col-span-full p-20 bg-stone-50 border border-stone-200/60 rounded-[2rem] text-center">
                                       <div className="w-16 h-16 bg-white rounded-full flex items-center justify-center mx-auto mb-4 border border-stone-200 shadow-sm">
@@ -4117,21 +4930,23 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                             </button>
                                           </div>
                                         </div>
-
+ 
                                         <div className="space-y-4">
                                           <div className="bg-stone-50 rounded-xl p-4 flex items-center justify-between border border-stone-100">
                                             <span className="text-[10px] font-black text-stone-400 uppercase">משקל:</span>
                                             <div className="flex items-center gap-2">
                                               <input 
                                                 type="number" 
-                                                value={ing.weight || ''}
+                                                step="any"
+                                                min="0"
+                                                value={ing.weight ?? ''}
                                                 onChange={(e) => updateIngredientWeight(originalIdx, Number(e.target.value))}
                                                 className="w-20 px-2 py-1 bg-white border border-stone-200 rounded-lg text-center font-black text-stone-900 outline-none focus:ring-2 focus:ring-emerald-500"
                                               />
                                               <span className="text-xs font-bold text-stone-500">ג'</span>
                                             </div>
                                           </div>
-
+ 
                                           <div className="grid grid-cols-2 gap-2">
                                             {MANDATORY_NUTRIENTS.slice(0, 4).map(n => {
                                               const amount = ing.nutrients?.find(nut => nut.code === n.id)?.value || 0;
@@ -4144,7 +4959,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                               );
                                             })}
                                           </div>
-
+ 
                                           <AnimatePresence>
                                             {expandedIngredientIndices.includes(originalIdx) && (
                                               <motion.div
@@ -4196,6 +5011,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                       );
                                     })
                                   )}
+                                </div>
                               </motion.div>
                             )}
                           </AnimatePresence>
@@ -4841,202 +5657,731 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                       </motion.div>
                     )}
 
-                    <div className="grid grid-cols-1 gap-6 pt-2">
-                      {/* Contains Allergens List (Profile Style) */}
-                      <div className="space-y-4">
-                        <div className="flex items-center justify-between px-1">
-                          <div className="flex items-center gap-2">
-                            <AlertTriangle className="w-5 h-5 text-red-600" />
-                            <h4 className="text-[13px] font-semibold text-red-700 uppercase tracking-wide">מכיל אלרגנים (סימון חובה)</h4>
+                    {allergenScannerNotice && (
+                      <motion.div 
+                        initial={{ opacity: 0, scale: 0.95 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        className="p-4 bg-emerald-50/90 border border-emerald-200 text-emerald-900 rounded-2xl flex items-start gap-3 shadow-sm text-right"
+                      >
+                        <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5 animate-bounce" />
+                        <div className="flex-1 space-y-1">
+                          <p className="text-xs font-black">סריקת רכיבים אוטומטית (רכיב חדש שנוסף: {allergenScannerNotice.ingredientName})</p>
+                          <p className="text-[11px] text-emerald-800 font-bold leading-relaxed">
+                            המערכת זיהתה והציעה הצהרות אלרגנים מבוססות Annex II ומאגר המזון:
+                          </p>
+                          <div className="flex flex-wrap gap-1.5 mt-1.5">
+                            {allergenScannerNotice.detectedAllergens.map((det, i) => (
+                              <span key={`notice-det-${i}`} className="inline-flex items-center gap-1 px-2 py-0.5 bg-white border border-emerald-150 text-[10px] font-bold rounded-lg text-emerald-700 font-sans" title={det.reason}>
+                                <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full" />
+                                <strong>{det.name}</strong> ({det.reason})
+                              </span>
+                            ))}
                           </div>
                         </div>
-                        <div className="bg-stone-50 rounded-[2rem] border border-stone-200 overflow-hidden divide-y divide-stone-100">
-                          {allergens.map((allergen, index) => {
-                            const isSelected = containsAllergens.includes(allergen.id!);
-                            const usage = allergenUsage[allergen.id!]?.contains;
-                            const count = usage?.size || 0;
-                            const aiSuggestion = aiSuggestions[allergen.id!]?.type === 'contains' ? aiSuggestions[allergen.id!] : null;
-                            const info = allergenExplanations[allergen.id!];
-                            
-                            const isAiRecommended = isSelected && !manuallySelectedAllergens.has(allergen.id!) && !!aiSuggestion;
-                            const isManualSelection = isSelected && (manuallySelectedAllergens.has(allergen.id!) || !aiSuggestion);
-                            
-                            return (
-                              <div 
-                                key={`allergen-contains-${allergen.id || index}-${index}`} 
-                                className={`group flex items-center justify-between p-4 transition-all hover:bg-white ${isSelected ? 'bg-red-50/30' : ''}`}
-                              >
-                                <div className="flex items-center gap-4">
-                                  <button
-                                    onClick={() => {
-                                      const next = [...containsAllergens];
-                                      if (isSelected) {
-                                        next.splice(next.indexOf(allergen.id!), 1);
-                                      } else {
-                                        next.push(allergen.id!);
-                                        setMayContainAllergens(prev => prev.filter(id => id !== allergen.id));
-                                      }
-                                      setContainsAllergens(next);
-                                      setManuallySelectedAllergens(prev => {
-                                        const n = new Set(prev);
-                                        n.add(allergen.id!);
-                                        return n;
-                                      });
-                                    }}
-                                    className={`w-6 h-6 rounded-lg border-2 flex items-center justify-center transition-all ${
-                                      isSelected ? 'bg-red-600 border-red-600 text-white' : 'bg-white border-stone-200 group-hover:border-stone-400'
-                                    }`}
-                                  >
-                                    {isSelected && <CheckCircle2 className="w-4 h-4" />}
-                                  </button>
-                                  <div className="flex flex-col">
-                                    <span className={`text-sm font-black ${isSelected ? 'text-red-700' : 'text-stone-700'}`}>{allergen.name_he}</span>
-                                    <span className="text-[10px] text-stone-400 font-bold uppercase tracking-widest">{allergen.name_en}</span>
-                                  </div>
-                                </div>
+                        <button 
+                          onClick={() => setAllergenScannerNotice(null)} 
+                          className="text-emerald-500 hover:text-emerald-800 transition-colors p-1 shrink-0"
+                          type="button"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </motion.div>
+                    )}
 
-                                <div className="flex items-center gap-6">
-                                  {/* Source Details */}
-                                  <div className="hidden sm:flex items-center gap-4">
-                                    {count > 0 && (
-                                      <div className="flex items-center gap-1.5 bg-white px-3 py-1.5 rounded-xl border border-stone-100 shadow-sm">
-                                        <Database className="w-3 h-3 text-stone-400" />
-                                        <span className="text-[10px] font-bold text-stone-600 leading-tight">
-                                          זוהה ב-{count} רכיבים
-                                        </span>
-                                        <div className="relative group/tooltip">
-                                          <Info className="w-3 h-3 text-stone-300 cursor-help" />
-                                          <div className="absolute bottom-full mb-2 left-1/2 -translate-x-1/2 w-48 p-2 bg-stone-900 text-white text-[9px] rounded-lg opacity-0 group-hover/tooltip:opacity-100 transition-opacity pointer-events-none z-50 text-right">
-                                            {Array.from(usage!).join(', ')}
-                                            <div className="absolute top-full left-1/2 -translate-x-1/2 border-4 border-transparent border-t-stone-900" />
-                                          </div>
-                                        </div>
-                                      </div>
-                                    )}
-
-                                    {isAiRecommended && (
-                                      <div className="flex items-center gap-1.5 bg-emerald-50 px-3 py-1.5 rounded-xl border border-emerald-100 shadow-sm">
-                                        <Sparkles className="w-3 h-3 text-emerald-500 animate-pulse" />
-                                        <div className="flex flex-col">
-                                          <span className="text-[10px] font-black text-emerald-700 leading-tight">הומלץ על ידי AI ✨</span>
-                                          <span className="text-[9px] text-emerald-600/80 font-medium truncate max-w-[120px]">{aiSuggestion.explanation}</span>
-                                        </div>
-                                      </div>
-                                    )}
-
-                                    {isManualSelection && (
-                                      <div className="flex items-center gap-1.5 bg-blue-50 px-3 py-1.5 rounded-xl border border-blue-100 shadow-sm">
-                                        <User className="w-3 h-3 text-blue-500" />
-                                        <div className="flex flex-col">
-                                          <span className="text-[10px] font-black text-blue-700 leading-tight">סומן ידנית 👤</span>
-                                        </div>
-                                      </div>
-                                    )}
-                                  </div>
-                                </div>
-                              </div>
-                            );
-                          })}
+                    {/* Active dynamic scanner status summary card */}
+                    <div className="bg-gradient-to-r from-emerald-50/40 to-blue-50/40 p-4 rounded-2xl border border-emerald-100/60 flex flex-col md:flex-row items-center justify-between gap-4">
+                      <div className="flex items-start gap-2.5 text-right">
+                        <div className="w-8 h-8 rounded-lg bg-emerald-500/10 flex items-center justify-center shrink-0 border border-emerald-200">
+                          <CheckCircle2 className="w-4.5 h-4.5 text-emerald-600" />
+                        </div>
+                        <div className="space-y-0.5">
+                          <h4 className="text-xs font-black text-stone-900 flex items-center gap-1.5">
+                            סורק אלרגנים אוטומטי אקטיבי (רגולציית Annex II)
+                            <span className="inline-flex h-2 w-2 relative">
+                              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                              <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+                            </span>
+                          </h4>
+                          <p className="text-[10px] text-stone-500 font-medium leading-relaxed">
+                            המערכת בודקת ומציעה הצהרות בכל פעם שנוסף רכיב על בסיס מילות מפתח והצהרות במאגר.
+                          </p>
                         </div>
                       </div>
-
-                      {/* May Contain Allergens List */}
-                      <div className="space-y-4">
-                        <div className="flex items-center justify-between px-1">
-                          <div className="flex items-center gap-2">
-                            <AlertCircle className="w-5 h-5 text-amber-600" />
-                            <h4 className="text-[13px] font-semibold text-amber-700 uppercase tracking-wide">עלול להכיל (הצהרת ספק / סביבה)</h4>
+                      
+                      {(() => {
+                        const detectedList: string[] = [];
+                        Object.keys(allergenUsage).forEach(id => {
+                          const usage = allergenUsage[id];
+                          if (usage.contains.size > 0 || usage.mayContain.size > 0) {
+                            const name = expandedAllergens.find(a => a.id === id)?.name_he || id;
+                            detectedList.push(name);
+                          }
+                        });
+                        
+                        return (
+                          <div className="shrink-0 w-full md:w-auto flex md:justify-end">
+                            {detectedList.length > 0 ? (
+                              <div className="text-right space-y-1">
+                                <span className="block text-[9px] font-black text-rose-500">זוהו ברכיבי המתכון ({detectedList.length}):</span>
+                                <div className="flex flex-wrap gap-1 md:justify-end">
+                                  {detectedList.map((name, i) => (
+                                    <span key={`detected-pill-${i}`} className="px-1.5 py-0.5 bg-rose-50 border border-rose-100 text-rose-800 text-[9px] font-bold rounded-md">
+                                      {name}
+                                    </span>
+                                  ))}
+                                </div>
+                              </div>
+                            ) : (
+                              <span className="text-[9px] font-black text-emerald-600 bg-emerald-50 px-2 py-1 rounded-md border border-emerald-150">
+                                ✓ טרם זוהו אלרגנים ברכיבים
+                              </span>
+                            )}
                           </div>
-                        </div>
-                        <div className="bg-stone-50 rounded-[2rem] border border-stone-200 overflow-hidden divide-y divide-stone-100">
-                          {allergens.map((allergen, index) => {
-                            const isSelected = mayContainAllergens.includes(allergen.id!);
-                            const usage = allergenUsage[allergen.id!]?.mayContain;
-                            const count = usage?.size || 0;
-                            const aiSuggestion = aiSuggestions[allergen.id!]?.type === 'may_contain' ? aiSuggestions[allergen.id!] : null;
-                            const isContained = containsAllergens.includes(allergen.id!);
-                            
-                            const isAiRecommended = isSelected && !manuallySelectedAllergens.has(allergen.id!) && !!aiSuggestion;
-                            const isManualSelection = isSelected && (manuallySelectedAllergens.has(allergen.id!) || !aiSuggestion);
-
-                            return (
-                              <div 
-                                key={`allergen-may-contain-${allergen.id || index}-${index}`} 
-                                className={`group flex items-center justify-between p-4 transition-all hover:bg-white ${isSelected ? 'bg-amber-50/30' : ''} ${isContained ? 'opacity-40 grayscale' : ''}`}
-                              >
-                                <div className="flex items-center gap-4">
-                                  <button
-                                    disabled={isContained}
-                                    onClick={() => {
-                                      const next = [...mayContainAllergens];
-                                      if (isSelected) {
-                                        next.splice(next.indexOf(allergen.id!), 1);
-                                      } else {
-                                        next.push(allergen.id!);
-                                        setContainsAllergens(prev => prev.filter(id => id !== allergen.id));
-                                      }
-                                      setMayContainAllergens(next);
-                                      setManuallySelectedAllergens(prev => {
-                                        const n = new Set(prev);
-                                        n.add(allergen.id!);
-                                        return n;
-                                      });
-                                    }}
-                                    className={`w-6 h-6 rounded-lg border-2 flex items-center justify-center transition-all ${
-                                      isSelected ? 'bg-amber-500 border-amber-500 text-white' : 'bg-white border-stone-200 group-hover:border-stone-400'
-                                    } ${isContained ? 'cursor-not-allowed' : ''}`}
-                                  >
-                                    {isSelected && <CheckCircle2 className="w-4 h-4" />}
-                                  </button>
-                                  <div className="flex flex-col">
-                                    <span className={`text-sm font-black ${isSelected ? 'text-amber-700' : 'text-stone-700'}`}>{allergen.name_he}</span>
-                                    <span className="text-[10px] text-stone-400 font-bold uppercase tracking-widest">{allergen.name_en}</span>
-                                  </div>
-                                </div>
-
-                                <div className="flex items-center gap-6">
-                                  <div className="hidden sm:flex items-center gap-4">
-                                    {count > 0 && (
-                                      <div className="flex items-center gap-1.5 bg-white px-3 py-1.5 rounded-xl border border-stone-100 shadow-sm">
-                                        <AlertCircle className="w-3 h-3 text-amber-500" />
-                                        <span className="text-[10px] font-bold text-stone-600 leading-tight">הצהרת ספק ב-{count} רכיבים</span>
-                                        <div className="relative group/tooltip">
-                                           <Info className="w-3 h-3 text-stone-300 cursor-help" />
-                                           <div className="absolute bottom-full mb-2 left-1/2 -translate-x-1/2 w-48 p-2 bg-stone-900 text-white text-[9px] rounded-lg opacity-0 group-hover/tooltip:opacity-100 transition-opacity pointer-events-none z-50 text-right">
-                                             {Array.from(usage!).join(', ')}
-                                             <div className="absolute top-full left-1/2 -translate-x-1/2 border-4 border-transparent border-t-stone-900" />
-                                           </div>
-                                        </div>
-                                      </div>
-                                    )}
-
-                                    {isAiRecommended && (
-                                      <div className="flex items-center gap-1.5 bg-emerald-50 px-3 py-1.5 rounded-xl border border-emerald-100 shadow-sm">
-                                        <Sparkles className="w-3 h-3 text-emerald-500 animate-pulse" />
-                                        <div className="flex flex-col">
-                                          <span className="text-[10px] font-black text-emerald-700 leading-tight">הומלץ על ידי AI ✨</span>
-                                          <span className="text-[9px] text-emerald-600/80 font-medium truncate max-w-[120px]">{aiSuggestion.explanation}</span>
-                                        </div>
-                                      </div>
-                                    )}
-
-                                    {isManualSelection && (
-                                      <div className="flex items-center gap-1.5 bg-blue-50 px-3 py-1.5 rounded-xl border border-blue-100 shadow-sm">
-                                        <User className="w-3 h-3 text-blue-500" />
-                                        <div className="flex flex-col">
-                                          <span className="text-[10px] font-black text-blue-700 leading-tight">סומן ידנית 👤</span>
-                                        </div>
-                                      </div>
-                                    )}
-                                  </div>
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
+                        );
+                      })()}
                     </div>
-                    
+
+                    <div className="space-y-6 pt-2">
+                      {/* Selected Allergens Summary Tags */}
+                      {(containsAllergens.length > 0 || mayContainAllergens.length > 0) && (
+                        <div className="bg-white p-4 rounded-xl border border-stone-150 space-y-3">
+                          <p className="text-xs font-bold text-stone-500">אלרגנים שנבחרו במתכון (לחיצה להסרה מהירה):</p>
+                          <div className="flex flex-wrap gap-2">
+                            {/* Contains first */}
+                            {expandedAllergens
+                              .filter(a => containsAllergens.includes(a.id!))
+                              .map(allergen => (
+                                <button
+                                  key={`summary-contains-${allergen.id}`}
+                                  onClick={() => {
+                                    setContainsAllergens(prev => prev.filter(id => id !== allergen.id));
+                                    setManuallySelectedAllergens(prev => {
+                                      const n = new Set(prev);
+                                      n.add(allergen.id!);
+                                      return n;
+                                    });
+                                  }}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-red-50 hover:bg-red-100 text-red-900 border border-red-200 rounded-full text-xs font-semibold transition-all group cursor-pointer"
+                                  title="מכיל"
+                                >
+                                  <span className="w-1.5 h-1.5 bg-red-500 rounded-full" />
+                                  <span className="font-bold">מכיל:</span> {allergen.name_he}
+                                  {(() => {
+                                    const chokingStatus = checkIfAllergenExemptFromChoking(allergen.id!, allergen.name_he);
+                                    if (chokingStatus.isProne && chokingStatus.isExempt) {
+                                      return (
+                                        <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[9px] font-black mr-1 border border-emerald-200 shadow-2xs shrink-0">
+                                          ללא סכנת חנק (קמח/טחון)
+                                        </span>
+                                      );
+                                    }
+                                    return null;
+                                  })()}
+                                  {(() => {
+                                    const details = getAllergenDetectionDetails(allergen.id!);
+                                    if (details && details.ingredients.length > 0) {
+                                      return (
+                                        <span className="text-[10px] opacity-80 font-normal scale-95 border-r border-red-300 pr-1.5 mr-1.5">
+                                          ({details.ingredients.join(', ')})
+                                        </span>
+                                      );
+                                    }
+                                    return null;
+                                  })()}
+                                  <X className="w-3 h-3 ml-0.5 text-red-400 group-hover:text-red-700 transition-colors" />
+                                </button>
+                              ))}
+                            {/* May contain second */}
+                            {expandedAllergens
+                              .filter(a => mayContainAllergens.includes(a.id!))
+                              .map(allergen => (
+                                <button
+                                  key={`summary-maycontain-${allergen.id}`}
+                                  onClick={() => {
+                                    setMayContainAllergens(prev => prev.filter(id => id !== allergen.id));
+                                    setManuallySelectedAllergens(prev => {
+                                      const n = new Set(prev);
+                                      n.add(allergen.id!);
+                                      return n;
+                                    });
+                                  }}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 rounded-full text-xs font-semibold transition-all group cursor-pointer"
+                                  title="עלול להכיל"
+                                >
+                                  <span className="w-1.5 h-1.5 bg-amber-500 rounded-full" />
+                                  <span className="font-bold">עלול להכיל:</span> {allergen.name_he}
+                                  {(() => {
+                                    const chokingStatus = checkIfAllergenExemptFromChoking(allergen.id!, allergen.name_he);
+                                    if (chokingStatus.isProne && chokingStatus.isExempt) {
+                                      return (
+                                        <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[9px] font-black mr-1 border border-emerald-200 shadow-2xs shrink-0">
+                                          ללא סכנת חנק (קמח/טחון)
+                                        </span>
+                                      );
+                                    }
+                                    return null;
+                                  })()}
+                                  {(() => {
+                                    const details = getAllergenDetectionDetails(allergen.id!);
+                                    if (details && details.ingredients.length > 0) {
+                                      return (
+                                        <span className="text-[10px] opacity-80 font-normal scale-95 border-r border-amber-300 pr-1.5 mr-1.5">
+                                          ({details.ingredients.join(', ')})
+                                        </span>
+                                      );
+                                    }
+                                    return null;
+                                  })()}
+                                  <X className="w-3 h-3 ml-0.5 text-amber-500 group-hover:text-amber-800 transition-colors" />
+                                </button>
+                              ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Search and Guidance Controls */}
+                      <div className="flex flex-col md:flex-row gap-4 items-center justify-between bg-stone-100/50 p-4 rounded-xl border border-stone-200">
+                        <div className="flex flex-col sm:flex-row items-center gap-3 w-full md:w-auto">
+                          <div className="relative w-full sm:w-64">
+                            <Search className="absolute right-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-stone-400" />
+                            <input
+                              type="text"
+                              placeholder="חפש אלרגן ברשימה..."
+                              value={allergenSearchQuery}
+                              onChange={(e) => setAllergenSearchQuery(e.target.value)}
+                              className="w-full pr-10 pl-4 py-2 bg-white border border-stone-200 rounded-xl text-xs font-bold text-stone-800 placeholder-stone-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-all text-right"
+                            />
+                            {allergenSearchQuery && (
+                              <button
+                                type="button"
+                                onClick={() => setAllergenSearchQuery('')}
+                                className="absolute left-3 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-700 transition-colors"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+
+                          {/* View Toggle Buttons */}
+                          <div className="flex bg-stone-200/60 p-1 rounded-xl border border-stone-300 w-full sm:w-auto shrink-0 justify-center">
+                            <button
+                              type="button"
+                              onClick={() => setAllergenViewMode('grid')}
+                              className={`flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                                allergenViewMode === 'grid'
+                                  ? 'bg-white text-stone-900 shadow-sm'
+                                  : 'text-stone-500 hover:text-stone-700'
+                              }`}
+                            >
+                              <LayoutGrid className="w-3.5 h-3.5" />
+                              <span>תצוגת כרטיסיות</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setAllergenViewMode('table')}
+                              className={`flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                                allergenViewMode === 'table'
+                                  ? 'bg-white text-stone-900 shadow-sm'
+                                  : 'text-stone-500 hover:text-stone-700'
+                              }`}
+                            >
+                              <List className="w-3.5 h-3.5" />
+                              <span>תצוגת רשימה</span>
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Visual Legend */}
+                        <div className="flex flex-wrap gap-4 items-center justify-center md:justify-end text-[10px] font-black text-stone-600">
+                          <span className="flex items-center gap-1.5">
+                            <span className="w-3 h-3 rounded bg-red-500 animate-pulse" />
+                            מכיל (סימון חובה)
+                          </span>
+                          <span className="flex items-center gap-1.5">
+                            <span className="w-3 h-3 rounded bg-amber-500" />
+                            עלול להכיל (סביבה/ספק)
+                          </span>
+                          <span className="flex items-center gap-1.5">
+                            <span className="w-3 h-3 rounded bg-emerald-500" />
+                            המלצת AI ✨
+                          </span>
+                          <span className="flex items-center gap-1.5">
+                            <span className="w-3 h-3 rounded bg-blue-500" />
+                            סומן ידנית 👤
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Unified Interactive Area */}
+                      {allergenViewMode === 'grid' ? (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3.5">
+                          {expandedAllergens
+                            .filter(allergen => {
+                              if (!allergenSearchQuery) return true;
+                              const query = allergenSearchQuery.toLowerCase();
+                              return (
+                                allergen.name_he.toLowerCase().includes(query) ||
+                                allergen.name_en.toLowerCase().includes(query)
+                              );
+                            })
+                            .sort((a, b) => {
+                              const aContains = containsAllergens.includes(a.id!);
+                              const aMayContain = mayContainAllergens.includes(a.id!);
+                              const bContains = containsAllergens.includes(b.id!);
+                              const bMayContain = mayContainAllergens.includes(b.id!);
+                              const aScore = aContains ? 0 : aMayContain ? 1 : 2;
+                              const bScore = bContains ? 0 : bMayContain ? 1 : 2;
+                              if (aScore !== bScore) return aScore - bScore;
+                              return expandedAllergens.indexOf(a) - expandedAllergens.indexOf(b);
+                            })
+                            .map((allergen, index) => {
+                              const isContains = containsAllergens.includes(allergen.id!);
+                              const isMayContain = mayContainAllergens.includes(allergen.id!);
+                              const isSelected = isContains || isMayContain;
+
+                              const usageContains = allergenUsage[allergen.id!]?.contains;
+                              const usageMayContain = allergenUsage[allergen.id!]?.mayContain;
+                              const countContains = usageContains?.size || 0;
+                              const countMayContain = usageMayContain?.size || 0;
+
+                              const aiSuggestion = aiSuggestions[allergen.id!];
+                              const isAiRecommended = !!aiSuggestion;
+                              const isManual = manuallySelectedAllergens.has(allergen.id!);
+
+                              // Styling properties based on active state
+                              let cardBorderColor = 'border-stone-200';
+                              let cardBgColor = 'bg-stone-50/50';
+
+                              if (isContains) {
+                                cardBorderColor = 'border-red-300 shadow-sm shadow-red-50';
+                                cardBgColor = 'bg-red-50/30';
+                              } else if (isMayContain) {
+                                cardBorderColor = 'border-amber-300 shadow-sm shadow-amber-50';
+                                cardBgColor = 'bg-amber-50/30';
+                              } else if (isAiRecommended) {
+                                cardBorderColor = 'border-emerald-200 border-dashed';
+                                cardBgColor = 'bg-emerald-50/10';
+                              }
+
+                              return (
+                                <motion.div
+                                  layout="position"
+                                  key={`allergen-tag-card-${allergen.id || index}`}
+                                  onClick={() => {
+                                    // Cycle state: None -> Contains -> May Contain -> None
+                                    if (!isContains && !isMayContain) {
+                                      // Transition to Contains
+                                      setContainsAllergens(prev => [...prev, allergen.id!]);
+                                      setMayContainAllergens(prev => prev.filter(id => id !== allergen.id));
+                                    } else if (isContains) {
+                                      // Transition to May Contain
+                                      setContainsAllergens(prev => prev.filter(id => id !== allergen.id));
+                                      setMayContainAllergens(prev => [...prev, allergen.id!]);
+                                    } else {
+                                      // Transition to None
+                                      setContainsAllergens(prev => prev.filter(id => id !== allergen.id));
+                                      setMayContainAllergens(prev => prev.filter(id => id !== allergen.id));
+                                    }
+                                    setManuallySelectedAllergens(prev => {
+                                      const n = new Set(prev);
+                                      n.add(allergen.id!);
+                                      return n;
+                                    });
+                                  }}
+                                  className={`flex flex-col justify-between p-3.5 rounded-2xl border-2 transition-all cursor-pointer hover:border-stone-400 hover:scale-[1.015] active:scale-[0.99] ${cardBorderColor} ${cardBgColor}`}
+                                >
+                                  <div>
+                                    {/* Allergen Label metadata */}
+                                    <div className="flex items-center justify-between mb-1.5">
+                                      <div className="flex items-center gap-1">
+                                        {isAiRecommended && (
+                                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[8px] font-bold text-emerald-800 bg-emerald-50 animate-pulse border border-emerald-150">
+                                            <Sparkles className="w-2.5 h-2.5 text-emerald-500" />
+                                            AI מציע
+                                          </span>
+                                        )}
+                                        {(countContains > 0 || countMayContain > 0) && (
+                                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[8px] font-bold text-blue-800 bg-blue-50 border border-blue-150">
+                                            <Database className="w-2.5 h-2.5 text-blue-500" />
+                                            ברכיבים
+                                          </span>
+                                        )}
+                                        {isManual && isSelected && (
+                                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[8px] font-bold text-indigo-800 bg-indigo-50 border border-indigo-150">
+                                            👤 ידני
+                                          </span>
+                                        )}
+                                      </div>
+                                      <span className="text-[9px] text-stone-400 font-bold font-mono uppercase tracking-tight">{allergen.eu_ref_code}</span>
+                                    </div>
+
+                                    {/* Allergen Name */}
+                                    <div className="space-y-0.5 mb-3.5 text-right w-full">
+                                      <h5 className={`text-xs font-black transition-colors ${isContains ? 'text-red-800' : isMayContain ? 'text-amber-800' : 'text-stone-700'}`}>
+                                        {allergen.name_he}
+                                      </h5>
+                                      <p className="text-[10px] text-stone-400 leading-none font-bold uppercase truncate max-w-[150px]">{allergen.name_en}</p>
+                                      {(() => {
+                                        const chokingStatus = checkIfAllergenExemptFromChoking(allergen.id!, allergen.name_he);
+                                        if (chokingStatus.isProne && chokingStatus.isExempt) {
+                                          return (
+                                            <div className="mt-1">
+                                              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 bg-emerald-50 text-emerald-800 border border-emerald-200 text-[9px] font-black rounded-lg">
+                                                🛡️ ללא סכנת חנק (קמח/טחון)
+                                              </span>
+                                            </div>
+                                          );
+                                        }
+                                        return null;
+                                      })()}
+                                      {(() => {
+                                        const details = getAllergenDetectionDetails(allergen.id!);
+                                        if (details) {
+                                          return (
+                                            <div className="mt-2 p-1.5 bg-rose-50/70 border border-rose-100 rounded-xl text-[9.5px] font-bold text-red-800 leading-normal text-right">
+                                              <span className="flex items-center gap-1 font-black mb-0.5 text-[10px]">
+                                                <AlertCircle className="w-2.5 h-2.5 text-red-500 shrink-0" />
+                                                זיהוי אוטומטי (Annex II / מאגר):
+                                              </span>
+                                              <span className="text-[9px] text-red-700 font-semibold leading-relaxed block">
+                                                {details.explanation}
+                                              </span>
+                                            </div>
+                                          );
+                                        }
+                                        return null;
+                                      })()}
+                                    </div>
+                                  </div>
+
+                                  {/* Active Selection Quick Pills */}
+                                  <div className="grid grid-cols-2 gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        let next = [...containsAllergens];
+                                        if (isContains) {
+                                          next = next.filter(id => id !== allergen.id);
+                                        } else {
+                                          next.push(allergen.id!);
+                                          setMayContainAllergens(prev => prev.filter(id => id !== allergen.id));
+                                        }
+                                        setContainsAllergens(next);
+                                        setManuallySelectedAllergens(prev => {
+                                          const n = new Set(prev);
+                                          n.add(allergen.id!);
+                                          return n;
+                                        });
+                                      }}
+                                      className={`px-2 py-1.5 rounded-xl text-[10px] font-bold tracking-tight text-center transition-all ${
+                                        isContains
+                                          ? 'bg-red-600 text-white border border-red-600 shadow-sm'
+                                          : 'bg-white text-stone-600 hover:text-red-700 hover:bg-red-50/50 border border-stone-200'
+                                      }`}
+                                    >
+                                      מכיל
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        let next = [...mayContainAllergens];
+                                        if (isMayContain) {
+                                          next = next.filter(id => id !== allergen.id);
+                                        } else {
+                                          next.push(allergen.id!);
+                                          setContainsAllergens(prev => prev.filter(id => id !== allergen.id));
+                                        }
+                                        setMayContainAllergens(next);
+                                        setManuallySelectedAllergens(prev => {
+                                          const n = new Set(prev);
+                                          n.add(allergen.id!);
+                                          return n;
+                                        });
+                                      }}
+                                      className={`px-2 py-1.5 rounded-xl text-[10px] font-bold tracking-tight text-center transition-all ${
+                                        isMayContain
+                                          ? 'bg-amber-500 text-white border border-amber-500 shadow-sm'
+                                          : 'bg-white text-stone-600 hover:text-amber-700 hover:bg-amber-50/50 border border-stone-200'
+                                      }`}
+                                    >
+                                      עלול להכיל
+                                    </button>
+                                  </div>
+                                </motion.div>
+                              );
+                            })}
+                        </div>
+                      ) : (
+                        /* Detailed List Table View */
+                        <div className="bg-white rounded-2xl border border-stone-200 overflow-hidden shadow-sm">
+                          <div className="overflow-x-auto">
+                            <table className="w-full text-right border-collapse text-xs">
+                              <thead>
+                                <tr className="bg-stone-50 border-b border-stone-250 text-stone-500 font-bold">
+                                  <th className="py-3 px-4 text-right">שם אלרגן</th>
+                                  <th className="py-3 px-4 text-center">קוד רפרנס</th>
+                                  <th className="py-3 px-4 text-right">זיהוי ואנליזת רכיבים</th>
+                                  <th className="py-3 px-4 text-center w-64">בחירת רמת סימון באריזה</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-stone-150">
+                                {expandedAllergens
+                                  .filter(allergen => {
+                                    if (!allergenSearchQuery) return true;
+                                    const query = allergenSearchQuery.toLowerCase();
+                                    return (
+                                      allergen.name_he.toLowerCase().includes(query) ||
+                                      allergen.name_en.toLowerCase().includes(query)
+                                    );
+                                  })
+                                  .sort((a, b) => {
+                                    const aContains = containsAllergens.includes(a.id!);
+                                    const aMayContain = mayContainAllergens.includes(a.id!);
+                                    const bContains = containsAllergens.includes(b.id!);
+                                    const bMayContain = mayContainAllergens.includes(b.id!);
+                                    const aScore = aContains ? 0 : aMayContain ? 1 : 2;
+                                    const bScore = bContains ? 0 : bMayContain ? 1 : 2;
+                                    if (aScore !== bScore) return aScore - bScore;
+                                    return expandedAllergens.indexOf(a) - expandedAllergens.indexOf(b);
+                                  })
+                                  .map((allergen, index) => {
+                                    const isContains = containsAllergens.includes(allergen.id!);
+                                    const isMayContain = mayContainAllergens.includes(allergen.id!);
+                                    const isSelected = isContains || isMayContain;
+
+                                    const usageContains = allergenUsage[allergen.id!]?.contains;
+                                    const usageMayContain = allergenUsage[allergen.id!]?.mayContain;
+                                    const countContains = usageContains?.size || 0;
+                                    const countMayContain = usageMayContain?.size || 0;
+
+                                    const aiSuggestion = aiSuggestions[allergen.id!];
+                                    const isAiRecommended = !!aiSuggestion;
+                                    const isManual = manuallySelectedAllergens.has(allergen.id!);
+
+                                    // Styling classes based on active state of row
+                                    let rowBgClass = 'hover:bg-stone-50/50 transition-colors';
+                                    if (isContains) {
+                                      rowBgClass = 'bg-red-50/30 hover:bg-red-50/45 transition-colors';
+                                    } else if (isMayContain) {
+                                      rowBgClass = 'bg-amber-50/30 hover:bg-amber-50/45 transition-colors';
+                                    } else if (isAiRecommended) {
+                                      rowBgClass = 'bg-emerald-50/10 hover:bg-emerald-50/20 transition-colors';
+                                    }
+
+                                    return (
+                                      <tr key={`allergen-table-row-${allergen.id || index}`} className={rowBgClass}>
+                                        {/* Allergen Names */}
+                                        <td className="py-3.5 px-4 text-right">
+                                          <div className="flex flex-col">
+                                            <span className={`text-[13px] font-black ${isContains ? 'text-red-800' : isMayContain ? 'text-amber-800' : 'text-stone-700'}`}>
+                                              {allergen.name_he}
+                                            </span>
+                                            <span className="text-[10px] text-stone-400 font-bold uppercase tracking-tight mt-0.5">
+                                              {allergen.name_en}
+                                            </span>
+                                            {(() => {
+                                              const chokingStatus = checkIfAllergenExemptFromChoking(allergen.id!, allergen.name_he);
+                                              if (chokingStatus.isProne && chokingStatus.isExempt) {
+                                                return (
+                                                  <div className="mt-1">
+                                                    <span className="inline-flex items-center gap-1.5 px-2 py-0.5 bg-emerald-50 text-emerald-800 border border-emerald-200 text-[9px] font-black rounded-lg">
+                                                      🛡️ ללא סכנת חנק (קמח/טחון)
+                                                    </span>
+                                                  </div>
+                                                );
+                                              }
+                                              return null;
+                                            })()}
+                                          </div>
+                                        </td>
+
+                                        {/* Reference Code */}
+                                        <td className="py-3.5 px-4 text-center font-mono text-[10px] font-extrabold text-stone-500 uppercase">
+                                          {allergen.eu_ref_code}
+                                        </td>
+
+                                        {/* Auto-Detections and alerts */}
+                                        <td className="py-3.5 px-4 text-right">
+                                          <div className="flex flex-col gap-1.5">
+                                            <div className="flex flex-wrap items-center gap-1.5">
+                                              {isAiRecommended && (
+                                                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[8px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-150 shrink-0">
+                                                  <Sparkles className="w-2.5 h-2.5 text-emerald-500" />
+                                                  מציע AI ✨
+                                                </span>
+                                              )}
+                                              {(countContains > 0 || countMayContain > 0) && (
+                                                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[8px] font-bold text-blue-800 bg-blue-50 border border-blue-150 shrink-0">
+                                                  <Database className="w-2.5 h-2.5 text-blue-500" />
+                                                  ברכיבים ({countContains + countMayContain})
+                                                </span>
+                                              )}
+                                              {(() => {
+                                                const details = getAllergenDetectionDetails(allergen.id!);
+                                                if (details && details.source === 'Annex II Keyword') {
+                                                  return (
+                                                    <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[8px] font-bold text-red-800 bg-red-50 border border-red-150 shrink-0 animate-pulse">
+                                                      <AlertTriangle className="w-2.5 h-2.5 text-red-500" />
+                                                      Annex II
+                                                    </span>
+                                                  );
+                                                }
+                                                return null;
+                                              })()}
+                                              {isManual && isSelected && (
+                                                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[8px] font-bold text-indigo-800 bg-indigo-50 border border-indigo-150 shrink-0">
+                                                  👤 ידני
+                                                </span>
+                                              )}
+                                              {!isAiRecommended && countContains === 0 && countMayContain === 0 && !isSelected && (
+                                                <span className="text-[10px] text-stone-450 font-medium">אין זיהויים</span>
+                                              )}
+                                            </div>
+                                            {(() => {
+                                              const details = getAllergenDetectionDetails(allergen.id!);
+                                              if (details) {
+                                                return (
+                                                  <div className="text-[10px] text-red-800 font-bold bg-red-50/40 px-2.5 py-1.5 rounded-xl border border-red-100/50 mt-1 max-w-sm text-right">
+                                                    <span className="font-extrabold text-[10.5px] block mb-0.5 font-sans">זיהוי אוטומטי (Annex II / מאגר):</span>
+                                                    <span className="text-[9.5px] text-red-700 font-semibold leading-relaxed block">{details.explanation}</span>
+                                                  </div>
+                                                );
+                                              }
+                                              return null;
+                                            })()}
+                                          </div>
+                                        </td>
+
+                                        {/* Segmented Selection pills */}
+                                        <td className="py-3.5 px-4">
+                                          <div className="flex items-center justify-center gap-1 bg-stone-100 p-1 rounded-xl border border-stone-200">
+                                            {/* Button Contains */}
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                let next = [...containsAllergens];
+                                                if (isContains) {
+                                                  next = next.filter(id => id !== allergen.id);
+                                                } else {
+                                                  next.push(allergen.id!);
+                                                  setMayContainAllergens(prev => prev.filter(id => id !== allergen.id));
+                                                }
+                                                setContainsAllergens(next);
+                                                setManuallySelectedAllergens(prev => {
+                                                  const n = new Set(prev);
+                                                  n.add(allergen.id!);
+                                                  return n;
+                                                });
+                                              }}
+                                              className={`flex-1 py-1.5 rounded-lg text-[9px] font-black transition-all text-center ${
+                                                isContains
+                                                  ? 'bg-red-600 text-white shadow-sm'
+                                                  : 'text-stone-500 hover:text-red-700 hover:bg-red-50'
+                                              }`}
+                                            >
+                                              מכיל
+                                            </button>
+
+                                            {/* Button May Contain */}
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                let next = [...mayContainAllergens];
+                                                if (isMayContain) {
+                                                  next = next.filter(id => id !== allergen.id);
+                                                } else {
+                                                  next.push(allergen.id!);
+                                                  setContainsAllergens(prev => prev.filter(id => id !== allergen.id));
+                                                }
+                                                setMayContainAllergens(next);
+                                                setManuallySelectedAllergens(prev => {
+                                                  const n = new Set(prev);
+                                                  n.add(allergen.id!);
+                                                  return n;
+                                                });
+                                              }}
+                                              className={`flex-1 py-1.5 rounded-lg text-[9px] font-black transition-all text-center ${
+                                                isMayContain
+                                                  ? 'bg-amber-500 text-white shadow-sm'
+                                                  : 'text-stone-500 hover:text-amber-700 hover:bg-amber-50'
+                                              }`}
+                                            >
+                                              עלול להכיל
+                                            </button>
+
+                                            {/* Clear Action Button */}
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                setContainsAllergens(prev => prev.filter(id => id !== allergen.id));
+                                                setMayContainAllergens(prev => prev.filter(id => id !== allergen.id));
+                                                setManuallySelectedAllergens(prev => {
+                                                  const n = new Set(prev);
+                                                  n.add(allergen.id!);
+                                                  return n;
+                                                });
+                                              }}
+                                              className={`px-3 py-1.5 rounded-lg text-[9px] font-black transition-all text-center ${
+                                                !isSelected
+                                                  ? 'bg-white text-stone-700 shadow-sm border border-stone-150'
+                                                  : 'text-stone-400 hover:text-stone-600 hover:bg-stone-50/50'
+                                              }`}
+                                            >
+                                              ללא
+                                            </button>
+                                          </div>
+                                        </td>
+                                      </tr>
+                                    );
+                                  })}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Explicit Explanations and Mapping Log */}
+                      {(containsAllergens.length > 0 || mayContainAllergens.length > 0) && (
+                        <div className="bg-white/80 p-5 rounded-2xl border border-stone-150 space-y-3.5 mt-2">
+                          <h4 className="text-xs font-black text-stone-800 flex items-center gap-1.5 border-b border-stone-100 pb-2">
+                            <Info className="w-4 h-4 text-emerald-600" />
+                            פירוט סיבות והסברים לאלרגנים שסומנו
+                          </h4>
+                          <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+                            {expandedAllergens.map(allergen => {
+                              const isContains = containsAllergens.includes(allergen.id!);
+                              const isMayContain = mayContainAllergens.includes(allergen.id!);
+                              if (!isContains && !isMayContain) return null;
+
+                              const typeText = isContains ? 'מכיל' : 'עלול להכיל';
+                              const badgeStyle = isContains 
+                                ? 'bg-red-50 text-red-700 border border-red-150' 
+                                : 'bg-amber-50 text-amber-700 border border-amber-150';
+
+                              const info = allergenExplanations[allergen.id!];
+                              const aiSuggestion = aiSuggestions[allergen.id!];
+
+                              return (
+                                <div key={`explanation-${allergen.id}`} className="text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2 bg-stone-50/80 rounded-xl">
+                                  <div className="flex items-center gap-2">
+                                    <span className={`px-2 py-0.5 rounded-lg text-[9px] font-black ${badgeStyle}`}>
+                                      {typeText}
+                                    </span>
+                                    <span className="font-bold text-stone-800">{allergen.name_he}</span>
+                                    <span className="text-[10px] text-stone-400 font-medium font-mono">({allergen.name_en})</span>
+                                  </div>
+                                  <div className="text-[11px] text-stone-600 font-bold text-right">
+                                    {info ? info.explanation : aiSuggestion ? `ניתוח AI: ${aiSuggestion.explanation}` : 'סומן ידנית על ידי המשתמש.'}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </motion.div>
               )}
@@ -5114,6 +6459,34 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                          </button>
                        </motion.div>
                      )}
+
+                      {(() => {
+                        const hasGroundNutsIngredients = selectedIngredients.some(ing => {
+                          const nameLower = ing.nameHe.toLowerCase();
+                          const rawNutsKeywords = ['שקד', 'בוטן', 'שומשום', 'פקאן', 'פיסטוק', 'אגוז לוז', 'אגוז מלך', 'קשיו', 'מקדמיה', 'ברזיל'];
+                          return rawNutsKeywords.some(kw => nameLower.includes(kw)) && isGroundOrProcessedForChoking(ing.nameHe);
+                        });
+                        const isChokingWarningExempt = hasGroundNutsIngredients && !hasActiveChokingHazard();
+                        
+                        if (isChokingWarningExempt) {
+                          return (
+                            <motion.div 
+                              initial={{ opacity: 0, scale: 0.95 }}
+                              animate={{ opacity: 1, scale: 1 }}
+                              className="p-4 bg-emerald-50/85 border border-emerald-200 text-emerald-900 rounded-2xl flex items-start gap-3 shadow-sm text-right w-full"
+                            >
+                              <ShieldCheck className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+                              <div className="flex-1 space-y-1">
+                                <p className="text-xs font-black text-emerald-800">סינון בטיחות חנק (תקן ישראלי 1145)</p>
+                                <p className="text-[11px] text-emerald-700 font-semibold leading-relaxed">
+                                  זוהו רכיבים המכילים אגוזים, בוטנים או שומשום (כמו <strong>קמח שקדים, חמאת בוטנים או אבקת אגוזים</strong>) אך הם במרקם טחון, אבקה או ממרח. בהתאם להנחיות תקן 1145, מוצרים אלו אינם מהווים סכנת חנק לילדים מתחת לגיל 5. בהתאם לכך, <strong>אזהרת החנק בוטלה או הוסרה אוטומטית</strong> למניעת אזהרות שווא של סכנת חנק.
+                                </p>
+                              </div>
+                            </motion.div>
+                          );
+                        }
+                        return null;
+                      })()}
 
                      <div className="bg-white rounded-[2rem] border border-stone-200 p-6 shadow-inner">
                        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
@@ -5243,12 +6616,14 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                         <Sparkles className="w-4 h-4" />
                         <span className="font-black text-xs uppercase tracking-wider">תוצאות המלצת AI לחיי מדף</span>
                       </div>
-                      <button
-                        onClick={() => setShelfLifeAiRecommendation(null)}
-                        className="text-stone-400 hover:text-stone-600 text-xs font-bold transition-colors"
-                      >
-                        סגור
-                      </button>
+                      {!isShelfLifeFromAi && (
+                        <button
+                          onClick={() => setShelfLifeAiRecommendation(null)}
+                          className="text-stone-400 hover:text-stone-600 text-xs font-bold transition-colors"
+                        >
+                          סגור
+                        </button>
+                      )}
                     </div>
 
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -5279,19 +6654,36 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
 
                       {/* Action to Apply */}
                       <div className="bg-white rounded-2xl p-4 border border-stone-100 shadow-sm flex flex-col justify-center items-center text-center space-y-2">
-                        <span className="text-[10px] font-bold text-stone-400">האם ברצונך להזין את הערכים במתכון?</span>
-                        <div className="flex gap-2 w-full">
-                          <button
-                            onClick={() => {
-                              acceptShelfLifeRecommendation();
-                              setShelfLifeAiRecommendation(null);
-                            }}
-                            className="flex-1 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black transition-all shadow-md shadow-emerald-100 flex items-center justify-center gap-1"
-                          >
-                            <Check className="w-3.5 h-3.5" />
-                            החל והזן
-                          </button>
-                        </div>
+                        {isShelfLifeFromAi ? (
+                          <>
+                            <span className="text-[10px] font-bold text-emerald-600 flex items-center gap-1">
+                              <Check className="w-3.5 h-3.5" /> ההמלצה מיושמת במתכון
+                            </span>
+                            <button
+                              onClick={() => {
+                                undoShelfLifeRecommendation();
+                              }}
+                              className="w-full py-2 bg-stone-100 hover:bg-stone-200 text-stone-700 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-1"
+                            >
+                              ביטול המלצת AI
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <span className="text-[10px] font-bold text-stone-400">האם ברצונך להזין את הערכים במתכון?</span>
+                            <div className="flex gap-2 w-full">
+                              <button
+                                onClick={() => {
+                                  acceptShelfLifeRecommendation();
+                                }}
+                                className="flex-1 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black transition-all shadow-md shadow-emerald-100 flex items-center justify-center gap-1"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                                החל והזן
+                              </button>
+                            </div>
+                          </>
+                        )}
                       </div>
                     </div>
 
@@ -5406,6 +6798,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                       if (val !== bestBeforeDays) {
                         setUseByDays(undefined);
                         setIsShelfLifeFromAi(false);
+                        setShelfLifeAiRecommendation(null);
                         
                         // Clear shelf-life related declarations
                         setSelectedDeclarations(prev => prev.filter(id => {
@@ -5495,6 +6888,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                       if (val !== useByDays) {
                         setBestBeforeDays(undefined);
                         setIsShelfLifeFromAi(false);
+                        setShelfLifeAiRecommendation(null);
                         
                         // Clear shelf-life related declarations
                         setSelectedDeclarations(prev => prev.filter(id => {
@@ -5528,6 +6922,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                       // When manually changing, clear AI flag and refresh relevant declarations if needed
                       if (val !== shelfLifeAfterOpeningDays) {
                         setIsShelfLifeFromAi(false);
+                        setShelfLifeAiRecommendation(null);
                         
                         // Clear shelf-life related declarations? 
                         // User said: "when user changes values... delete... including storage conditions and shelf life declarations"
@@ -5654,7 +7049,36 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
               </div>
             </div>
 
-            <div className="bg-stone-50/50 rounded-3xl p-6 border border-stone-100">
+            <div className="bg-stone-50/50 rounded-3xl p-6 border border-stone-100 space-y-6">
+              {/* סיווג כשרות */}
+              <div className="space-y-3 text-right">
+                <label className="text-[13px] font-black text-slate-700 uppercase tracking-wide block px-1">סיווג כשרות המתכון</label>
+                <div className="grid grid-cols-4 gap-2">
+                  {[
+                    { id: 'parve', label: 'פרווה', color: 'border-emerald-200 text-emerald-850 bg-emerald-50/40 hover:bg-emerald-50/70', activeColor: 'bg-emerald-600 text-white border-emerald-600 shadow-md shadow-emerald-100' },
+                    { id: 'dairy', label: 'חלבי', color: 'border-blue-200 text-blue-850 bg-blue-50/40 hover:bg-blue-50/70', activeColor: 'bg-blue-600 text-white border-blue-600 shadow-md shadow-blue-100' },
+                    { id: 'meat', label: 'בשרי', color: 'border-amber-200 text-amber-850 bg-amber-50/40 hover:bg-amber-50/70', activeColor: 'bg-amber-600 text-white border-amber-600 shadow-md shadow-amber-100' },
+                    { id: null, label: 'אין סיווג', color: 'border-stone-200 text-stone-600 bg-stone-100/55 hover:bg-stone-100', activeColor: 'bg-stone-800 text-white border-stone-800 shadow-sm' }
+                  ].map((opt) => {
+                    const isSelected = kosherType === opt.id;
+                    return (
+                      <button
+                        key={opt.id === null ? 'none' : opt.id}
+                        type="button"
+                        onClick={() => setKosherType(opt.id as any)}
+                        className={`py-2.5 px-3 rounded-xl border text-xs font-black transition-all duration-150 text-center flex items-center justify-center cursor-pointer ${
+                          isSelected ? opt.activeColor : `${opt.color} hover:scale-[1.02]`
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="h-px bg-stone-200/60" />
+
               <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
                 <div className="md:col-span-11 space-y-2">
                   <label className="text-[13px] font-semibold text-slate-600 uppercase tracking-wide block px-1">סוג כשרות</label>
@@ -5734,7 +7158,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
               selectedIngredients={selectedIngredients}
               containsAllergens={containsAllergens}
               mayContainAllergens={mayContainAllergens}
-              allergens={allergens}
+              allergens={expandedAllergens}
               allergenUsage={allergenUsage}
               isLiquid={isLiquid}
               nutrientsSummary={nutrientsSummary}
@@ -5779,8 +7203,9 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                   allergenUsage={allergenUsage}
                   containsAllergens={containsAllergens}
                   mayContainAllergens={mayContainAllergens}
-                  allergens={allergens}
+                  allergens={expandedAllergens}
                   kosherCertifications={kosherCertifications}
+                  kosherType={kosherType}
                   isPrintKosherEnabled={isPrintKosherEnabled}
                   setIsPrintKosherEnabled={setIsPrintKosherEnabled}
                   isPrintEntitiesEnabled={isPrintEntitiesEnabled}
@@ -5905,12 +7330,17 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                     const isAllergen = allergens.some(a => {
                       if (!containsAllergens.includes(a.id!)) return false;
                       const usage = allergenUsage[a.id!];
-                      return usage?.contains.has(ing.name);
+                      return usage?.contains.has(ing.nameHe);
                     });
+                    
+                    const qidBase = netWeight || totalWeight || 1;
+                    const qidPct = Math.round((ing.weight / qidBase) * 100);
+                    const isQidNeeded = isIngredientInProductName(ing.nameHe);
+                    const qidValue = isQidNeeded ? ` (${qidPct}%)` : '';
                     
                     return (
                       <span key={`${ing.instanceId || idx}-${idx}`} style={{ fontWeight: isAllergen ? 'bold' : 'normal' }}>
-                        {ing.name}{ing.QUID !== undefined && ` (${ing.QUID}%)`}{idx < selectedIngredients.length - 1 ? ', ' : '.'}
+                        {ing.nameHe}{qidValue}{idx < selectedIngredients.length - 1 ? ', ' : '.'}
                       </span>
                     );
                   })}
@@ -5922,13 +7352,13 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                     {containsAllergens.length > 0 && (
                       <div>
                         <span style={{ fontWeight: 'bold' }}>מכיל: </span>
-                        {containsAllergens.map(id => allergens.find(a => a.id === id)?.name_he || id).join(', ')}.
+                        {containsAllergens.map(id => expandedAllergens.find(a => a.id === id)?.name_he || id).join(', ')}.
                       </div>
                     )}
                     {mayContainAllergens.length > 0 && (
                       <div style={{ marginTop: '0.5mm' }}>
                         <span style={{ fontWeight: 'bold' }}>עלול להכיל: </span>
-                        {mayContainAllergens.map(id => allergens.find(a => a.id === id)?.name_he || id).join(', ')}.
+                        {mayContainAllergens.map(id => expandedAllergens.find(a => a.id === id)?.name_he || id).join(', ')}.
                       </div>
                     )}
                   </div>

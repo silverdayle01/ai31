@@ -23,7 +23,8 @@ import {
   getDocFromServer,
   writeBatch,
   enableNetwork,
-  disableNetwork
+  disableNetwork,
+  increment
 } from 'firebase/firestore';
 import { 
   signInWithPopup, 
@@ -80,6 +81,8 @@ import {
   User as UserIcon,
   Lock,
   Unlock,
+  Sparkles,
+  ShieldAlert,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { GoogleGenAI, Type, ThinkingLevel } from "@google/genai";
@@ -172,6 +175,68 @@ const DEFAULT_ALLERGENS: AllergenMaster[] = ANNEX_II_ALLERGENS.map(a => ({
   eu_ref_code: a.eu_ref_code,
   is_active: a.is_active
 }));
+
+const SUB_ALLERGENS_MAP_HE: Record<string, string> = {
+  '1_wheat': 'חיטה (גלוטן)',
+  '1_spelt': 'כוסמין (גלוטן)',
+  '1_kamut': 'קמוט (גלוטן)',
+  '1_rye': 'שיפון (גלוטן)',
+  '1_barley': 'שעורה (גלוטן)',
+  '1_oats': 'שיבולת שועל (גלוטן)',
+  '8_almond': 'שקד',
+  '8_hazelnut': 'אגוז לוז',
+  '8_walnut': 'אגוז מלך',
+  '8_cashew': 'אגוז קשיו',
+  '8_pecan': 'אגוז פקאן',
+  '8_brazil': 'אגוז ברזיל',
+  '8_pistachio': 'פיסטוק',
+  '8_macadamia': 'אגוז מקדמיה',
+};
+
+const resolveRecipeAllergenIds = (
+  allergenIds: string[],
+  recipeName?: string,
+  ingredients?: any[]
+): string[] => {
+  if (!allergenIds || allergenIds.length === 0) return [];
+  const resolved = new Set<string>();
+
+  const nameToSearch = `${recipeName || ''} ${ingredients?.map(ing => ing?.nameHe || ing?.name || '').join(' ') || ''}`.toLowerCase();
+
+  allergenIds.forEach(id => {
+    if (id === '1') {
+      let added = false;
+      if (nameToSearch.includes('חיטה')) { resolved.add('1_wheat'); added = true; }
+      if (nameToSearch.includes('כוסמין')) { resolved.add('1_spelt'); added = true; }
+      if (nameToSearch.includes('קמוט')) { resolved.add('1_kamut'); added = true; }
+      if (nameToSearch.includes('שיפון')) { resolved.add('1_rye'); added = true; }
+      if (nameToSearch.includes('שעורה')) { resolved.add('1_barley'); added = true; }
+      if (nameToSearch.includes('שיבולת שועל') || nameToSearch.includes('שבולת שועל')) { resolved.add('1_oats'); added = true; }
+      if (!added) resolved.add('1_wheat');
+    } else if (id === '8') {
+      let added = false;
+      if (nameToSearch.includes('שקד')) { resolved.add('8_almond'); added = true; }
+      if (nameToSearch.includes('לוז')) { resolved.add('8_hazelnut'); added = true; }
+      if (nameToSearch.includes('מלך')) { resolved.add('8_walnut'); added = true; }
+      if (nameToSearch.includes('קשיו')) { resolved.add('8_cashew'); added = true; }
+      if (nameToSearch.includes('פקאן')) { resolved.add('8_pecan'); added = true; }
+      if (nameToSearch.includes('ברזיל')) { resolved.add('8_brazil'); added = true; }
+      if (nameToSearch.includes('פיסטוק')) { resolved.add('8_pistachio'); added = true; }
+      if (nameToSearch.includes('מקדמיה')) { resolved.add('8_macadamia'); added = true; }
+      if (!added) resolved.add('8_almond');
+    } else {
+      resolved.add(id);
+    }
+  });
+
+  return Array.from(resolved);
+};
+
+const getAllergenDisplayNameHe = (id: string, allergensList: AllergenMaster[]): string => {
+  if (SUB_ALLERGENS_MAP_HE[id]) return SUB_ALLERGENS_MAP_HE[id];
+  const allergen = allergensList.find(a => String(a.id) === String(id));
+  return allergen?.name_he || id;
+};
 
 const DEFAULT_ALLERGEN_KEYWORDS: AllergenKeyword[] = Object.entries(INITIAL_ALLERGEN_KEYWORDS).flatMap(([allergen_id, list]) =>
   list.map((kw, idx) => ({
@@ -810,6 +875,7 @@ function App() {
     settings: 'none',
     help: 'read'
   });
+  const [currentUserProfile, setCurrentUserProfile] = useState<SystemUser | null>(null);
 
   const hasPermission = (module: keyof UserPermissions, type: 'read' | 'write' = 'read') => {
     if (isAdmin) return true;
@@ -892,8 +958,82 @@ function App() {
   const [allergenKeywords, setAllergenKeywords] = useState<AllergenKeyword[]>(DEFAULT_ALLERGEN_KEYWORDS);
   const [declarations, setDeclarations] = useState<Declaration[]>(DEFAULT_DECLARATIONS_LIST);
   const [isSeeding, setIsSeeding] = useState(false);
+  const getSubscriptionState = (profile: any) => {
+    if (!profile) return { isExpired: false, daysRemaining: null, totalDays: null };
+    if (!profile.subscriptionDuration) return { isExpired: false, daysRemaining: null, totalDays: null };
+    if (!profile.createdAt) return { isExpired: false, daysRemaining: profile.subscriptionDuration, totalDays: profile.subscriptionDuration };
+
+    const createdTime = profile.createdAt.seconds 
+      ? profile.createdAt.seconds * 1000 
+      : (profile.createdAt.toDate ? profile.createdAt.toDate().getTime() : new Date(profile.createdAt).getTime());
+
+    const expiryTime = createdTime + (profile.subscriptionDuration * 24 * 60 * 60 * 1000);
+    const now = Date.now();
+    const diffTime = expiryTime - now;
+    const daysRemaining = Math.max(0, Math.ceil(diffTime / (24 * 60 * 60 * 1000)));
+    const isExpired = diffTime <= 0;
+
+    return { isExpired, daysRemaining, totalDays: profile.subscriptionDuration };
+  };
+
+  const handleAiAnalysisRun = async (): Promise<boolean> => {
+    if (!user) return false;
+    if (isAdmin) return true; // Admin bypasses limits
+    
+    // 1. Subscription duration / expiry check
+    const sub = getSubscriptionState(currentUserProfile);
+    if (sub.isExpired) {
+      alert('פג תוקפו של המנוי שלך. לא ניתן לבצע פעולות AI. אנא פנה למנהל המערכת לחידוש המנוי.');
+      return false;
+    }
+
+    // 2. Limit check
+    if (currentUserProfile && currentUserProfile.aiAnalysisLimit !== null && currentUserProfile.aiAnalysisLimit !== undefined) {
+      const allowedLimit = currentUserProfile.aiAnalysisLimit;
+      const currentCount = currentUserProfile.aiAnalysisCount || 0;
+      if (currentCount >= allowedLimit) {
+        alert(`הגעת למגבלת השימוש בבינה מלאכותית (${allowedLimit} ניתוחים). פנה למנהל לשדרוג חבילה.`);
+        return false;
+      }
+    }
+
+    // 3. Allowed: Increment in Firestore
+    try {
+      const userRef = doc(db, 'users', user.uid);
+      await updateDoc(userRef, {
+        aiAnalysisCount: increment(1)
+      });
+      return true;
+    } catch (e) {
+      console.error("Failed to increment aiAnalysisCount in Firestore:", e);
+      if (currentUserProfile) {
+        setCurrentUserProfile({
+          ...currentUserProfile,
+          aiAnalysisCount: (currentUserProfile.aiAnalysisCount || 0) + 1
+        });
+      }
+      return true;
+    }
+  };
+
   const [activeRecipeEditors, setActiveRecipeEditors] = useState<{ id: string, initialRecipe: Recipe | null }[]>([]);
   const openRecipeEditor = (recipe: Recipe | null = null) => {
+    if (!recipe && !isAdmin) {
+      // Create new recipe check
+      const sub = getSubscriptionState(currentUserProfile);
+      if (sub.isExpired) {
+        alert('פג תוקפו של המנוי שלך. לא ניתן ליצור מתכונים חדשים. אנא פנה למנהל המערכת.');
+        return;
+      }
+      if (currentUserProfile && currentUserProfile.recipeCreationLimit !== null && currentUserProfile.recipeCreationLimit !== undefined) {
+        const userRecipesCount = recipes.filter(r => r.userId === user?.uid).length;
+        if (userRecipesCount >= currentUserProfile.recipeCreationLimit) {
+          alert(`הגעת למגבלת יצירת המתכונים שלך (${currentUserProfile.recipeCreationLimit} מתכונים). אנא פנה למנהל המערכת לשדרוג החבילה.`);
+          return;
+        }
+      }
+    }
+
     // If recipe is already being edited, focus that editor
     if (recipe && recipe.id) {
       const existing = activeRecipeEditors.find(e => e.initialRecipe?.id === recipe.id);
@@ -1097,7 +1237,9 @@ function App() {
     subIngredients: [] as SubIngredient[],
     calculateNutrientsFromSubIngredients: false,
     containsAllergens: [] as string[],
-    mayContainAllergens: [] as string[]
+    mayContainAllergens: [] as string[],
+    isPublic: false,
+    sharedWith: [] as string[]
   });
 
   const calculatedSubNutrients = useMemo(() => {
@@ -1232,6 +1374,53 @@ function App() {
     return () => unsubscribe();
   }, []);
 
+  useEffect(() => {
+    if (!user) {
+      setCurrentUserProfile(null);
+      return;
+    }
+    const unsubscribe = onSnapshot(doc(db, 'users', user.uid), (docSnap) => {
+      if (docSnap.exists()) {
+        const data = docSnap.data();
+        setCurrentUserProfile({
+          id: docSnap.id,
+          email: data.email || user.email || '',
+          displayName: data.displayName || user.displayName || '',
+          photoURL: data.photoURL || user.photoURL || '',
+          role: data.role || 'user',
+          permissions: data.permissions,
+          status: data.status || 'active',
+          createdAt: data.createdAt,
+          lastLogin: data.lastLogin,
+          aiAnalysisLimit: data.aiAnalysisLimit ?? null,
+          recipeCreationLimit: data.recipeCreationLimit ?? null,
+          isSupportAllowed: data.isSupportAllowed ?? true,
+          subscriptionDuration: data.subscriptionDuration ?? null,
+          aiAnalysisCount: data.aiAnalysisCount ?? 0,
+        });
+      } else {
+        // Fallback profile if document doesn't exist yet/offline
+        setCurrentUserProfile({
+          id: user.uid,
+          email: user.email || '',
+          displayName: user.displayName || 'משתמש',
+          photoURL: user.photoURL || '',
+          role: isAdmin ? 'admin' : 'user',
+          createdAt: null,
+          lastLogin: null,
+          aiAnalysisLimit: null,
+          recipeCreationLimit: null,
+          isSupportAllowed: true,
+          subscriptionDuration: null,
+          aiAnalysisCount: 0,
+        });
+      }
+    }, (error) => {
+      console.error("Error loading currentUserProfile:", error);
+    });
+    return () => unsubscribe();
+  }, [user, isAdmin]);
+
   const handleAddUser = async (email: string) => {
     try {
       const q = query(collection(db, 'users'), where('email', '==', email.toLowerCase()));
@@ -1262,9 +1451,20 @@ function App() {
     }
   };
 
-  const handleUpdateUserPermissions = async (userId: string, permissions: UserPermissions) => {
+  const handleUpdateUserPermissions = async (
+    userId: string, 
+    permissions: UserPermissions,
+    extraData?: Partial<SystemUser>
+  ) => {
     try {
-      await updateDoc(doc(db, 'users', userId), { permissions });
+      const updates: any = { permissions };
+      if (extraData) {
+        updates.aiAnalysisLimit = extraData.aiAnalysisLimit !== undefined ? extraData.aiAnalysisLimit : null;
+        updates.recipeCreationLimit = extraData.recipeCreationLimit !== undefined ? extraData.recipeCreationLimit : null;
+        updates.isSupportAllowed = extraData.isSupportAllowed !== undefined ? extraData.isSupportAllowed : true;
+        updates.subscriptionDuration = extraData.subscriptionDuration !== undefined ? extraData.subscriptionDuration : null;
+      }
+      await updateDoc(doc(db, 'users', userId), updates);
       setUserToEditPermissions(null);
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `users/${userId}`);
@@ -1366,6 +1566,14 @@ function App() {
         await updateDoc(doc(db, 'recipes', id), { ...cleanedData, updatedAt: serverTimestamp() });
         return id;
       } else {
+        if (!isAdmin && currentUserProfile && currentUserProfile.recipeCreationLimit !== null && currentUserProfile.recipeCreationLimit !== undefined) {
+          const userRecipesCount = recipes.filter(r => r.userId === user?.uid).length;
+          if (userRecipesCount >= currentUserProfile.recipeCreationLimit) {
+            const limitMsg = `הגעת למגבלת יצירת המתכונים שלך (${currentUserProfile.recipeCreationLimit} מתכונים). אנא פנה למנהל המערכת לשדרוג החבילה.`;
+            alert(limitMsg);
+            throw new Error(limitMsg);
+          }
+        }
         const docRef = await addDoc(collection(db, 'recipes'), { ...cleanedData, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
         return docRef.id;
       }
@@ -1533,7 +1741,20 @@ function App() {
     }
 
     setIsLoading(true);
-    const q = query(collection(db, 'foods'));
+    let q;
+    if (isAdmin) {
+      q = query(collection(db, 'foods'));
+    } else {
+      q = query(
+        collection(db, 'foods'),
+        or(
+          where('userId', '==', user.uid),
+          where('isPublic', '==', true),
+          where('sharedWith', 'array-contains', user.uid),
+          where('source', 'in', ['USDA', 'IL', 'ISR'])
+        )
+      );
+    }
     
     const unsubscribe = onSnapshot(q, (snapshot) => {
       setQuotaError(null);
@@ -1590,8 +1811,11 @@ function App() {
               unit: s.unit,
               gramWeight: s.gramWeight || s.gram_weight
             })) : [],
-            containsAllergens: data.containsAllergens || data.contains_allergens || [],
-            mayContainAllergens: data.mayContainAllergens || data.may_contain_allergens || []
+             containsAllergens: data.containsAllergens || data.contains_allergens || [],
+            mayContainAllergens: data.mayContainAllergens || data.may_contain_allergens || [],
+            isPublic: data.isPublic || false,
+            sharedWith: data.sharedWith || [],
+            userId: data.userId || null
           } as Food;
         });
         
@@ -1667,7 +1891,17 @@ function App() {
 
     const unsubscribe = onSnapshot(q, (snapshot) => {
       setQuotaError(null);
-      const recipeList = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Recipe));
+      const recipeList = snapshot.docs.map(doc => {
+        const data = doc.data();
+        const rawContains = data.containsAllergens || data.contains_allergens || [];
+        const rawMayContain = data.mayContainAllergens || data.may_contain_allergens || [];
+        return {
+          id: doc.id,
+          ...data,
+          containsAllergens: resolveRecipeAllergenIds(rawContains, data.name, data.ingredients),
+          mayContainAllergens: resolveRecipeAllergenIds(rawMayContain, data.name, data.ingredients),
+        } as Recipe;
+      });
       const uniqueRecipes = Array.from(new Map(recipeList.map(item => [item.id, item])).values());
       setRecipes(uniqueRecipes);
       // Cache recipes
@@ -1681,7 +1915,16 @@ function App() {
         const cached = localStorage.getItem('cached_recipes');
         if (cached) {
           try {
-            setRecipes(JSON.parse(cached));
+            const parsed = JSON.parse(cached) as Recipe[];
+            setRecipes(parsed.map((r: any) => {
+              const rawContains = r.containsAllergens || r.contains_allergens || [];
+              const rawMayContain = r.mayContainAllergens || r.may_contain_allergens || [];
+              return {
+                ...r,
+                containsAllergens: resolveRecipeAllergenIds(rawContains, r.name, r.ingredients),
+                mayContainAllergens: resolveRecipeAllergenIds(rawMayContain, r.name, r.ingredients),
+              };
+            }));
           } catch (e) {
             console.error("Failed to parse cached recipes:", e);
             setRecipes(DEFAULT_RECIPES);
@@ -2187,7 +2430,9 @@ function App() {
           publication_date: formData.publicationDate || new Date().toISOString().split('T')[0],
           last_synced_at: serverTimestamp(),
           sub_ingredients: formData.subIngredients || [],
-          userId: user?.uid,
+          userId: editingFood ? (editingFood.userId || user?.uid) : user?.uid,
+          isPublic: formData.isPublic || false,
+          sharedWith: formData.sharedWith || [],
           calculate_nutrients_from_sub_ingredients: formData.calculateNutrientsFromSubIngredients || false,
           nutrients,
           nutrients_summary: nutrientsSummary,
@@ -2240,7 +2485,10 @@ function App() {
               gramWeight: s.gram_weight
             })),
             containsAllergens: foodData.contains_allergens,
-            mayContainAllergens: foodData.may_contain_allergens
+            mayContainAllergens: foodData.may_contain_allergens,
+            isPublic: foodData.isPublic || false,
+            sharedWith: foodData.sharedWith || [],
+            userId: foodData.userId || null
           };
           setNewlyCreatedFoodForRecipe(newFood);
         }
@@ -2334,7 +2582,9 @@ function App() {
         nutrients: food.nutrients ? food.nutrients.reduce((acc, n) => ({ ...acc, [n.code]: n.value }), {} as Record<string, number>) : MANDATORY_NUTRIENTS.reduce((acc, n) => ({ ...acc, [n.id]: 0 }), {} as Record<string, number>),
         servings: food.servings || [],
         containsAllergens: food.containsAllergens || [],
-        mayContainAllergens: food.mayContainAllergens || []
+        mayContainAllergens: food.mayContainAllergens || [],
+        isPublic: food.isPublic || false,
+        sharedWith: food.sharedWith || []
       });
     } else {
       setEditingFood(null);
@@ -2359,7 +2609,9 @@ function App() {
         nutrients: MANDATORY_NUTRIENTS.reduce((acc, n) => ({ ...acc, [n.id]: 0 }), {} as Record<string, number>),
         servings: [] as FoodServing[],
         containsAllergens: [] as string[],
-        mayContainAllergens: [] as string[]
+        mayContainAllergens: [] as string[],
+        isPublic: false,
+        sharedWith: [] as string[]
       });
     }
     setIsModalOpen(true);
@@ -4545,7 +4797,7 @@ function App() {
                 </div>
               </div>
               
-              <div className="flex flex-wrap gap-4 w-full lg:w-auto">
+               <div className="flex flex-wrap gap-4 w-full lg:w-auto font-sans">
                 <div className="flex-1 lg:flex-none bg-white border border-stone-200 p-4 rounded-[1.5rem] shadow-sm flex items-center gap-4 min-w-[160px]">
                   <div className="w-12 h-12 bg-emerald-50 rounded-2xl flex items-center justify-center shrink-0">
                     <BookOpen className="w-6 h-6 text-emerald-600" />
@@ -4553,6 +4805,22 @@ function App() {
                   <div>
                     <p className="text-[12px] font-medium text-slate-500">סה"כ מתכונים</p>
                     <p className="text-[20px] font-bold text-slate-800 leading-none mt-1">{recipes.length}</p>
+                  </div>
+                </div>
+
+                <div className="flex-1 lg:flex-none bg-white border border-stone-200 p-4 rounded-[1.5rem] shadow-sm flex items-center gap-4 min-w-[200px]">
+                  <div className="w-12 h-12 bg-blue-50 rounded-2xl flex items-center justify-center shrink-0">
+                    <ShieldAlert className="w-6 h-6 text-blue-600" />
+                  </div>
+                  <div>
+                    <p className="text-[12px] font-medium text-slate-500">מכסת מתכונים בחשבון</p>
+                    <p className="text-[20px] font-bold text-slate-800 leading-none mt-1">
+                      {currentUserProfile?.recipeCreationLimit === null || currentUserProfile?.recipeCreationLimit === undefined ? (
+                        'ללא הגבלה'
+                      ) : (
+                        `${recipes.filter(r => r.userId === user?.uid).length} / ${currentUserProfile.recipeCreationLimit}`
+                      )}
+                    </p>
                   </div>
                 </div>
                 
@@ -4708,10 +4976,10 @@ function App() {
                             <div className="flex flex-wrap gap-2">
                               {recipe.containsAllergens && recipe.containsAllergens.length > 0 ? (
                                 recipe.containsAllergens.map((id, idx) => {
-                                  const allergen = allergens.find(a => a.id === id);
+                                  const displayName = getAllergenDisplayNameHe(id, allergens);
                                   return (
                                     <span key={`${id}-${idx}`} className="flex items-center justify-center px-3 py-2 bg-red-50 text-red-900 rounded-xl text-xs font-medium border border-red-100 leading-tight text-center">
-                                      {allergen?.name_he || id}
+                                      {displayName}
                                     </span>
                                   );
                                 })
@@ -4728,10 +4996,10 @@ function App() {
                             <div className="flex flex-wrap gap-2">
                               {recipe.mayContainAllergens && recipe.mayContainAllergens.length > 0 ? (
                                 recipe.mayContainAllergens.map((id, idx) => {
-                                  const allergen = allergens.find(a => a.id === id);
+                                  const displayName = getAllergenDisplayNameHe(id, allergens);
                                   return (
                                     <span key={`${id}-${idx}`} className="flex items-center justify-center px-3 py-2 bg-amber-50 text-amber-900 rounded-xl text-xs font-medium border border-amber-100 leading-tight text-center">
-                                      {allergen?.name_he || id}
+                                      {displayName}
                                     </span>
                                   );
                                 })
@@ -5096,10 +5364,26 @@ function App() {
                         {u.lastLogin?.toDate ? u.lastLogin.toDate().toLocaleString('he-IL') : 'לא ידוע'}
                       </span>
                     </div>
-                    <div className="flex justify-between items-center py-3">
+                    <div className="flex justify-between items-center py-3 border-b border-stone-50">
                       <span className="text-[10px] font-black text-stone-400 uppercase tracking-widest">תאריך הצטרפות</span>
                       <span className="text-xs font-bold text-stone-600">
                         {u.createdAt?.toDate ? u.createdAt.toDate().toLocaleDateString('he-IL') : 'לא ידוע'}
+                      </span>
+                    </div>
+                    <div className="flex justify-between items-center py-3 border-b border-stone-50">
+                      <span className="text-[10px] font-black text-stone-400 uppercase tracking-widest">מגבלת מתכונים</span>
+                      <span className="text-xs font-bold text-stone-600">
+                        {u.recipeCreationLimit === null || u.recipeCreationLimit === undefined ? 'ללא הגבלה (ברירת מחדל)' : `${u.recipeCreationLimit} מתכונים`}
+                      </span>
+                    </div>
+                    <div className="flex justify-between items-center py-3">
+                      <span className="text-[10px] font-black text-stone-400 uppercase tracking-widest">מתכונים שנבנו</span>
+                      <span className={`text-xs font-bold ${
+                        u.recipeCreationLimit !== null && u.recipeCreationLimit !== undefined && recipes.filter(r => r.userId === u.uid || r.userId === u.id).length >= u.recipeCreationLimit
+                          ? 'text-red-500 font-black'
+                          : 'text-stone-600'
+                      }`}>
+                        {recipes.filter(r => r.userId === u.uid || r.userId === u.id).length} מתכונים
                       </span>
                     </div>
 
@@ -5120,7 +5404,11 @@ function App() {
         )}
 
         {activeTab === 'settings' && (
-          <SaaSSettings isAdmin={isAdmin} />
+          <SaaSSettings 
+            isAdmin={isAdmin} 
+            currentUserProfile={currentUserProfile}
+            userRecipesCount={recipes.filter(r => r.userId === user?.uid).length}
+          />
         )}
 
         </div>
@@ -5293,6 +5581,161 @@ function App() {
                   })}
                 </div>
 
+                {/* Advanced Multi-Tenant SaaS Limits */}
+                <div className="pt-8 border-t border-stone-200 space-y-6 text-right">
+                  <div className="flex items-center gap-2 mb-4">
+                    <Sparkles className="w-5 h-5 text-indigo-600 animate-pulse" />
+                    <h4 className="text-lg font-black text-stone-900">מגבלות חבילה ותמיכה (SaaS)</h4>
+                  </div>
+                  
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+                    {/* AI Analyses Limit */}
+                    <div className="space-y-2">
+                      <label className="block text-xs font-black text-stone-500 uppercase tracking-widest px-1 font-bold">מגבלת ניתוחי רגולציה AI</label>
+                      <div className="flex gap-2">
+                        <select
+                          value={userToEditPermissions.aiAnalysisLimit === null || userToEditPermissions.aiAnalysisLimit === undefined ? 'unlimited' : 'limited'}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setUserToEditPermissions({
+                              ...userToEditPermissions,
+                              aiAnalysisLimit: val === 'unlimited' ? null : 50
+                            });
+                          }}
+                          className="flex-1 px-4 py-3 bg-white border border-stone-200 rounded-xl font-bold text-sm text-stone-800 focus:outline-none focus:ring-2 focus:ring-indigo-500/10 focus:border-indigo-500 cursor-pointer"
+                        >
+                          <option value="unlimited">ללא הגבלה (ברירת מחדל)</option>
+                          <option value="limited">הגדרת מגבלה כמותית</option>
+                        </select>
+                        {(userToEditPermissions.aiAnalysisLimit !== null && userToEditPermissions.aiAnalysisLimit !== undefined) && (
+                          <input
+                            type="number"
+                            min="1"
+                            value={userToEditPermissions.aiAnalysisLimit ?? 50}
+                            onChange={(e) => {
+                              const val = parseInt(e.target.value, 10);
+                              setUserToEditPermissions({
+                                ...userToEditPermissions,
+                                aiAnalysisLimit: isNaN(val) ? 0 : val
+                              });
+                            }}
+                            className="w-24 px-4 py-3 bg-white border border-stone-200 rounded-xl font-bold text-center text-sm font-mono text-stone-800 focus:outline-none focus:ring-2 focus:ring-indigo-500/10 focus:border-indigo-500"
+                          />
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Recipes Creation Limit */}
+                    <div className="space-y-2">
+                      <label className="block text-xs font-black text-stone-500 uppercase tracking-widest px-1 font-bold">מגבלת יצירת מתכונים חדשים</label>
+                      <div className="flex gap-2">
+                        <select
+                          value={userToEditPermissions.recipeCreationLimit === null || userToEditPermissions.recipeCreationLimit === undefined ? 'unlimited' : 'limited'}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setUserToEditPermissions({
+                              ...userToEditPermissions,
+                              recipeCreationLimit: val === 'unlimited' ? null : 10
+                            });
+                          }}
+                          className="flex-1 px-4 py-3 bg-white border border-stone-200 rounded-xl font-bold text-sm text-stone-800 focus:outline-none focus:ring-2 focus:ring-indigo-500/10 focus:border-indigo-500 cursor-pointer"
+                        >
+                          <option value="unlimited">ללא הגבלה (ברירת מחדל)</option>
+                          <option value="limited">הגדרת מגבלה כמותית</option>
+                        </select>
+                        {(userToEditPermissions.recipeCreationLimit !== null && userToEditPermissions.recipeCreationLimit !== undefined) && (
+                          <input
+                            type="number"
+                            min="1"
+                            value={userToEditPermissions.recipeCreationLimit ?? 10}
+                            onChange={(e) => {
+                              const val = parseInt(e.target.value, 10);
+                              setUserToEditPermissions({
+                                ...userToEditPermissions,
+                                recipeCreationLimit: isNaN(val) ? 0 : val
+                              });
+                            }}
+                            className="w-24 px-4 py-3 bg-white border border-stone-200 rounded-xl font-bold text-center text-sm font-mono text-stone-800 focus:outline-none focus:ring-2 focus:ring-indigo-500/10 focus:border-indigo-500"
+                          />
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Support Authorization */}
+                    <div className="space-y-2">
+                      <label className="block text-xs font-black text-stone-500 uppercase tracking-widest px-1 font-bold">גישה לשירותי תמיכה</label>
+                      <select
+                        value={userToEditPermissions.isSupportAllowed !== false ? 'allowed' : 'blocked'}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setUserToEditPermissions({
+                            ...userToEditPermissions,
+                            isSupportAllowed: val === 'allowed'
+                          });
+                        }}
+                        className="w-full px-4 py-3 bg-white border border-stone-200 rounded-xl font-bold text-sm text-stone-800 focus:outline-none focus:ring-2 focus:ring-indigo-500/10 focus:border-indigo-500 cursor-pointer"
+                      >
+                        <option value="allowed">מאופשר (ברירת מחדל)</option>
+                        <option value="blocked">חסום (ללא תמיכה)</option>
+                      </select>
+                    </div>
+
+                    {/* Subscription Duration Limit */}
+                    <div className="space-y-2">
+                      <label className="block text-xs font-black text-stone-500 uppercase tracking-widest px-1 font-bold">תוקף והגבלת זמן מנוי</label>
+                      <div className="flex gap-2">
+                        <select
+                          value={
+                            userToEditPermissions.subscriptionDuration === null || userToEditPermissions.subscriptionDuration === undefined 
+                              ? 'unlimited' 
+                              : (userToEditPermissions.subscriptionDuration === 30 || userToEditPermissions.subscriptionDuration === 365)
+                                ? userToEditPermissions.subscriptionDuration.toString()
+                                : 'custom'
+                          }
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            if (val === 'unlimited') {
+                              setUserToEditPermissions({ ...userToEditPermissions, subscriptionDuration: null });
+                            } else if (val === '30') {
+                              setUserToEditPermissions({ ...userToEditPermissions, subscriptionDuration: 30 });
+                            } else if (val === '365') {
+                              setUserToEditPermissions({ ...userToEditPermissions, subscriptionDuration: 365 });
+                            } else {
+                              setUserToEditPermissions({ ...userToEditPermissions, subscriptionDuration: 90 });
+                            }
+                          }}
+                          className="flex-1 px-4 py-3 bg-white border border-stone-200 rounded-xl font-bold text-sm text-stone-800 focus:outline-none focus:ring-2 focus:ring-indigo-500/10 focus:border-indigo-500 cursor-pointer"
+                        >
+                          <option value="unlimited">ללא הגבלת זמן (ברירת מחדל)</option>
+                          <option value="30">מוגבל ל-30 יום (חודש התנסות)</option>
+                          <option value="365">מוגבל ל-365 יום (שנה)</option>
+                          <option value="custom">מספר ימים מותאם אישית...</option>
+                        </select>
+                        {(userToEditPermissions.subscriptionDuration !== null && userToEditPermissions.subscriptionDuration !== undefined &&
+                         userToEditPermissions.subscriptionDuration !== 30 && 
+                         userToEditPermissions.subscriptionDuration !== 365) && (
+                          <div className="flex items-center gap-1.5 min-w-[110px]">
+                            <input
+                              type="number"
+                              min="1"
+                              value={userToEditPermissions.subscriptionDuration ?? 90}
+                              onChange={(e) => {
+                                const val = parseInt(e.target.value, 10);
+                                setUserToEditPermissions({
+                                  ...userToEditPermissions,
+                                  subscriptionDuration: isNaN(val) ? 0 : val
+                                });
+                              }}
+                              className="w-16 px-3 py-3 bg-white border border-stone-200 rounded-xl font-bold text-center text-sm font-mono text-stone-800 focus:outline-none focus:ring-2 focus:ring-indigo-500/10 focus:border-indigo-500"
+                            />
+                            <span className="text-xs font-black text-stone-400">ימים</span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
                 {/* User Status and Delete Actions */}
                 <div className="pt-8 border-t border-stone-200">
                   <div className="flex flex-col sm:flex-row gap-4">
@@ -5326,7 +5769,7 @@ function App() {
                   ביטול
                 </button>
                 <button 
-                  onClick={() => handleUpdateUserPermissions(userToEditPermissions.id, userToEditPermissions.permissions!)}
+                  onClick={() => handleUpdateUserPermissions(userToEditPermissions.id, userToEditPermissions.permissions!, userToEditPermissions)}
                   className="flex-[2] py-4 bg-emerald-600 text-white rounded-2xl font-black uppercase tracking-wider shadow-lg shadow-emerald-100 hover:bg-emerald-700 transition-all"
                 >
                   עדכן הרשאות
@@ -5693,6 +6136,7 @@ function App() {
           readOnly={!hasPermission('recipes', 'write')}
           zIndex={150 + index * 10}
           minimizedOffset={index}
+          onAiAnalysisRun={handleAiAnalysisRun}
         />
       ))}
 
@@ -5929,7 +6373,7 @@ function App() {
                           </div>
                         </div>
 
-                        <div className="group">
+                        <div className="group font-bold">
                           <label className="block text-xs font-black text-stone-400 uppercase tracking-widest mb-2 px-1">מותג / יצרן</label>
                           <input
                             type="text"
@@ -5939,6 +6383,59 @@ function App() {
                             placeholder="אופציונלי"
                           />
                         </div>
+
+                        {isAdmin && (
+                          <div className="sm:col-span-2 bg-amber-50/40 border border-amber-200/50 p-6 rounded-[1.25rem] space-y-4">
+                            <div className="flex items-center gap-2">
+                              <Share2 className="w-5 h-5 text-amber-600" />
+                              <h4 className="text-sm font-black text-amber-900">אפשרויות שיתוף רכיב (מנהל)</h4>
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                              <div className="space-y-2">
+                                <label className="block text-xs font-black text-stone-500 uppercase tracking-widest px-1">מי יכול לראות רכיב זה?</label>
+                                <select
+                                  value={formData.isPublic ? 'all' : (formData.sharedWith && formData.sharedWith.length > 0 ? 'specific' : 'private')}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    if (val === 'all') {
+                                      setFormData({ ...formData, isPublic: true, sharedWith: [] });
+                                    } else if (val === 'specific') {
+                                      setFormData({ ...formData, isPublic: false, sharedWith: formData.sharedWith && formData.sharedWith.length > 0 ? formData.sharedWith : [] });
+                                    } else {
+                                      setFormData({ ...formData, isPublic: false, sharedWith: [] });
+                                    }
+                                  }}
+                                  className="w-full px-4 py-3 bg-white border border-stone-200 rounded-xl focus:border-amber-500 focus:ring-4 focus:ring-amber-500/5 outline-none transition-all font-bold text-stone-800 cursor-pointer"
+                                >
+                                  <option value="private">רק המנהל (פרטי)</option>
+                                  <option value="all">כל המשתמשים במערכת (גלובלי)</option>
+                                  <option value="specific">משתמש ספציפי...</option>
+                                </select>
+                              </div>
+
+                              {(!formData.isPublic && formData.sharedWith !== undefined) && (
+                                <div className="space-y-2">
+                                  <label className="block text-xs font-black text-stone-500 uppercase tracking-widest px-1">בחר משתמש לשיתוף</label>
+                                  <select
+                                    value={formData.sharedWith[0] || ''}
+                                    onChange={(e) => {
+                                      const selectedUid = e.target.value;
+                                      setFormData({ ...formData, sharedWith: selectedUid ? [selectedUid] : [] });
+                                    }}
+                                    className="w-full px-4 py-3 bg-white border border-stone-200 rounded-xl focus:border-amber-500 focus:ring-4 focus:ring-amber-500/5 outline-none transition-all font-bold text-stone-800 cursor-pointer"
+                                  >
+                                    <option value="">-- בחר משתמש --</option>
+                                    {users.filter(u => u.uid !== user?.uid).map(u => (
+                                      <option key={u.uid} value={u.uid}>
+                                        {u.displayName || u.email} ({u.email})
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        )}
                       </div>
                     </div>
 

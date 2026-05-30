@@ -56,6 +56,9 @@ export interface Food {
   isCompositeIngredient?: boolean;
   containsAllergens?: string[];
   mayContainAllergens?: string[];
+  userId?: string;
+  isPublic?: boolean;
+  sharedWith?: string[];
 }
 
 export interface RecipeIngredient {
@@ -116,6 +119,7 @@ export interface Recipe {
   bestBeforeDays?: number;
   kosherCertification?: string;
   kosherCertifications?: string[];
+  kosherType?: 'parve' | 'dairy' | 'meat' | null;
   sku?: string;
   packagingWeightGrams?: number;
   useByDays?: number;
@@ -125,6 +129,10 @@ export interface Recipe {
   isPublic?: boolean;
   sharedWith?: string[]; // Array of user UIDs
   originalAuthorId?: string;
+  isShelfLifeFromAi?: boolean;
+  shelfLifeAiRecommendation?: any;
+  isComplianceApplied?: boolean;
+  complianceResult?: any;
 }
 
 export interface CookingFactor {
@@ -181,6 +189,11 @@ export interface SystemUser {
   status?: 'active' | 'suspended';
   createdAt: any;
   lastLogin: any;
+  aiAnalysisLimit?: number | null;
+  recipeCreationLimit?: number | null;
+  isSupportAllowed?: boolean;
+  subscriptionDuration?: number | null; // in days
+  aiAnalysisCount?: number;
 }
 
 export interface AdditiveLimit {

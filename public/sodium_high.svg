@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="150" height="150" viewBox="0 0 100 100" style="direction: rtl;">
+  <circle cx="50" cy="50" r="46" fill="#e1251b" />
+  <circle cx="50" cy="50" r="28" fill="#ffffff" />
+  <path id="sodium-path-top" d="M 12 50 A 38 38 0 0 1 88 50" fill="none" />
+  <path id="sodium-path-bottom" d="M 88 50 A 38 38 0 0 1 12 50" fill="none" />
+  <text fill="#ffffff" fontSize="13" fontWeight="900" fontFamily="system-ui, -apple-system, Arial, sans-serif" letterSpacing="0.5">
+    <textPath href="#sodium-path-top" startOffset="50%" textAnchor="middle">נתרן</textPath>
+  </text>
+  <text fill="#ffffff" fontSize="10.5" fontWeight="900" fontFamily="system-ui, -apple-system, Arial, sans-serif" letterSpacing="0.2">
+    <textPath href="#sodium-path-bottom" startOffset="50%" textAnchor="middle">בכמות גבוהה</textPath>
+  </text>
+  <path d="M 42,42 L 46,42 Q 50,38 54,42 L 58,42 L 61,64 Q 61,67 58,67 L 42,67 Q 39,67 39,64 Z" fill="none" stroke="#e1251b" strokeWidth="2.5" />
+  <path d="M 44,42 C 44,38 56,38 56,42 Z" fill="#e1251b" />
+  <circle cx="47" cy="40" r="1.2" fill="#ffffff" />
+  <circle cx="50" cy="39" r="1.2" fill="#ffffff" />
+  <circle cx="53" cy="40" r="1.2" fill="#ffffff" />
+  <line x1="45" y1="46" x2="45" y2="63" stroke="#e1251b" strokeWidth="2" strokeLinecap="round" />
+  <line x1="50" y1="46" x2="50" y2="63" stroke="#e1251b" strokeWidth="2" strokeLinecap="round" />
+  <line x1="55" y1="46" x2="55" y2="63" stroke="#e1251b" strokeWidth="2" strokeLinecap="round" />
+</svg>

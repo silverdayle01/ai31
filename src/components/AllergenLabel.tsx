@@ -71,25 +71,97 @@ export const AllergenLabel: React.FC<AllergenLabelProps> = ({
   const [isTranslateDeclarationsEnabled, setIsTranslateDeclarationsEnabled] = useState(false);
   const printRef = useRef<HTMLDivElement>(null);
 
+  const subAllergensMapHe: Record<string, string> = {
+    '1_wheat': 'חיטה (גלוטן)',
+    '1_spelt': 'כוסמין (גלוטן)',
+    '1_kamut': 'קמוט (גלוטן)',
+    '1_rye': 'שיפון (גלוטן)',
+    '1_barley': 'שעורה (גלוטן)',
+    '1_oats': 'שיבולת שועל (גלוטן)',
+    '8_almond': 'שקד',
+    '8_hazelnut': 'אגוז לוז',
+    '8_walnut': 'אגוז מלך',
+    '8_cashew': 'אגוז קשיו',
+    '8_pecan': 'אגוז פקאן',
+    '8_brazil': 'אגוז ברזיל',
+    '8_pistachio': 'פיסטוק',
+    '8_macadamia': 'אגוז מקדמיה',
+  };
+
+  const subAllergensMapAr: Record<string, string> = {
+    '1_wheat': 'القمح (الغلوتين)',
+    '1_spelt': 'الحنطة (الغلوتين)',
+    '1_kamut': 'القمح الكاموت (الغلوتين)',
+    '1_rye': 'الجاودار (الغلوتين)',
+    '1_barley': 'الشعير (الغلوتين)',
+    '1_oats': 'الشوفان (الغلوتين)',
+    '8_almond': 'اللوز',
+    '8_hazelnut': 'البندق',
+    '8_walnut': 'عين الجمل (الجوز)',
+    '8_cashew': 'الكاجو',
+    '8_pecan': 'البقان',
+    '8_brazil': 'الجوز البرازيلي',
+    '8_pistachio': 'الفستق',
+    '8_macadamia': 'الماكاديميا',
+  };
+
   const getAllergenNamesHe = (ids: string[]) => {
     return ids.map(id => {
-      const allergen = allergensMaster.find(a => a.id === id);
+      if (subAllergensMapHe[id]) return subAllergensMapHe[id];
+      const allergen = allergensMaster.find(a => String(a.id) === String(id));
       return allergen?.name_he || allergen?.nameHe || id;
     });
   };
 
   const getAllergenNamesAr = (ids: string[]) => {
     return ids.map(id => {
-      const allergen = allergensMaster.find(a => a.id === id);
+      if (subAllergensMapAr[id]) return subAllergensMapAr[id];
+      const allergen = allergensMaster.find(a => String(a.id) === String(id));
       return allergen?.name_ar || allergen?.nameAr || allergen?.name_he || allergen?.nameHe || id;
     });
   };
 
-  const containsNamesHe = getAllergenNamesHe(contains);
-  const mayContainNamesHe = getAllergenNamesHe(mayContain);
+  const resolveLabelAllergenIds = (ids: string[]) => {
+    if (!ids || ids.length === 0) return [];
+    const resolved = new Set<string>();
+    const nameToSearch = (recipeName || '').toLowerCase();
+    
+    ids.forEach(id => {
+      if (id === '1') {
+        let added = false;
+        if (nameToSearch.includes('חיטה')) { resolved.add('1_wheat'); added = true; }
+        if (nameToSearch.includes('כוסמין')) { resolved.add('1_spelt'); added = true; }
+        if (nameToSearch.includes('קמוט')) { resolved.add('1_kamut'); added = true; }
+        if (nameToSearch.includes('שיפון')) { resolved.add('1_rye'); added = true; }
+        if (nameToSearch.includes('שעורה')) { resolved.add('1_barley'); added = true; }
+        if (nameToSearch.includes('שיבולת שועל') || nameToSearch.includes('שבולת שועל')) { resolved.add('1_oats'); added = true; }
+        if (!added) resolved.add('1_wheat');
+      } else if (id === '8') {
+        let added = false;
+        if (nameToSearch.includes('שקד')) { resolved.add('8_almond'); added = true; }
+        if (nameToSearch.includes('לוז')) { resolved.add('8_hazelnut'); added = true; }
+        if (nameToSearch.includes('מלך')) { resolved.add('8_walnut'); added = true; }
+        if (nameToSearch.includes('קשיו')) { resolved.add('8_cashew'); added = true; }
+        if (nameToSearch.includes('פקאן')) { resolved.add('8_pecan'); added = true; }
+        if (nameToSearch.includes('ברזיל')) { resolved.add('8_brazil'); added = true; }
+        if (nameToSearch.includes('פיסטוק')) { resolved.add('8_pistachio'); added = true; }
+        if (nameToSearch.includes('מקדמיה')) { resolved.add('8_macadamia'); added = true; }
+        if (!added) resolved.add('8_almond');
+      } else {
+        resolved.add(id);
+      }
+    });
+    return Array.from(resolved);
+  };
+
+  const resolvedContains = resolveLabelAllergenIds(contains);
+  const resolvedMayContain = resolveLabelAllergenIds(mayContain);
+
+  const containsNamesHe = getAllergenNamesHe(resolvedContains);
+  const mayContainNamesHe = getAllergenNamesHe(resolvedMayContain);
   
-  const containsNamesAr = getAllergenNamesAr(contains);
-  const mayContainNamesAr = getAllergenNamesAr(mayContain);
+  const containsNamesAr = getAllergenNamesAr(resolvedContains);
+  const mayContainNamesAr = getAllergenNamesAr(resolvedMayContain);
 
   const [printMode, setPrintMode] = useState<'all' | 'allergens' | 'declarations'>('all');
 

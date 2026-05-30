@@ -26,6 +26,21 @@ service cloud.firestore {
       return request.auth.token.email == '061albert@gmail.com' || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
     }
 
+    function isOwnerOrSharedFood(data) {
+      return data.userId == request.auth.uid || 
+             data.isPublic == true || 
+             (data.sharedWith != null && request.auth.uid in data.sharedWith) ||
+             data.source == 'USDA' || 
+             data.source == 'IL' || 
+             data.source == 'ISR';
+    }
+
+    function isOwnerOrSharedRecipe(data) {
+      return data.userId == request.auth.uid || 
+             data.isPublic == true || 
+             (data.sharedWith != null && request.auth.uid in data.sharedWith);
+    }
+
     match /users/{userId} {
       allow get: if isEmailVerified() && (request.auth.uid == userId || hasPermission('users', 'read'));
       allow list: if isEmailVerified() && hasPermission('users', 'read');
@@ -34,14 +49,17 @@ service cloud.firestore {
     }
 
     match /foods/{foodId} {
-      allow read: if isEmailVerified() && hasPermission('foods', 'read');
-      allow write: if isEmailVerified() && hasPermission('foods', 'write');
+      allow read: if isEmailVerified() && (isGlobalAdmin() || isOwnerOrSharedFood(resource.data));
+      allow create: if isEmailVerified() && (isGlobalAdmin() || request.resource.data.userId == request.auth.uid);
+      allow update: if isEmailVerified() && (isGlobalAdmin() || (resource.data.userId == request.auth.uid && request.resource.data.userId == request.auth.uid));
+      allow delete: if isEmailVerified() && (isGlobalAdmin() || resource.data.userId == request.auth.uid);
     }
 
     match /recipes/{recipeId} {
-      allow read: if isEmailVerified() && hasPermission('recipes', 'read');
-      allow create: if isEmailVerified() && hasPermission('recipes', 'write');
-      allow update, delete: if isEmailVerified() && hasPermission('recipes', 'write');
+      allow read: if isEmailVerified() && (isGlobalAdmin() || isOwnerOrSharedRecipe(resource.data));
+      allow create: if isEmailVerified() && (isGlobalAdmin() || request.resource.data.userId == request.auth.uid);
+      allow update: if isEmailVerified() && (isGlobalAdmin() || (resource.data.userId == request.auth.uid && request.resource.data.userId == request.auth.uid));
+      allow delete: if isEmailVerified() && (isGlobalAdmin() || resource.data.userId == request.auth.uid);
     }
 
     match /cooking_factors/{id} {
@@ -75,6 +93,10 @@ service cloud.firestore {
     match /label_versions/{id} {
       allow read: if isEmailVerified() && hasPermission('recipes', 'read');
       allow write: if isEmailVerified() && hasPermission('recipes', 'write');
+    }
+    match /system_assets/{id} {
+      allow read: if isEmailVerified();
+      allow write: if isEmailVerified() && isGlobalAdmin();
     }
   }
 }

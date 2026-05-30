@@ -54,12 +54,12 @@ export class PackagingAiService {
     }
   }
 
-  async recommendShelfLife(name: string, description: string, ingredients: string[], existingDeclarations: string[]): Promise<ShelfLifeRecommendation | null> {
+  async recommendShelfLife(name: string, description: string, ingredients: string[], existingDeclarations: string[], availableDeclarations?: any[]): Promise<ShelfLifeRecommendation | null> {
     try {
       const response = await fetch('/api/ai/recommend-shelf-life', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, description, ingredients, existingDeclarations })
+        body: JSON.stringify({ name, description, ingredients, existingDeclarations, availableDeclarations })
       });
       
       if (!response.ok) {

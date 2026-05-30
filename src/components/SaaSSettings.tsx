@@ -20,9 +20,15 @@ import { motion, AnimatePresence } from 'motion/react';
 
 interface SaaSSettingsProps {
   isAdmin: boolean;
+  currentUserProfile: any;
+  userRecipesCount: number;
 }
 
-export const SaaSSettings: React.FC<SaaSSettingsProps> = ({ isAdmin }) => {
+export const SaaSSettings: React.FC<SaaSSettingsProps> = ({ 
+  isAdmin,
+  currentUserProfile,
+  userRecipesCount
+}) => {
   // Tabs for the settings panel
   const [activeSubTab, setActiveSubTab] = useState<'profile' | 'subscription' | 'preferences'>('profile');
   
@@ -276,120 +282,195 @@ export const SaaSSettings: React.FC<SaaSSettingsProps> = ({ isAdmin }) => {
           </div>
         )}
 
-        {activeSubTab === 'subscription' && (
-          <div className="space-y-8 animate-fade-in text-right">
-            <div>
-              <h3 className="text-xl font-black text-stone-900 flex items-center gap-2">
-                <CreditCard className="w-5 h-5 text-indigo-600" />
-                פרטי מינוי SaaS ומדדי שימוש
-              </h3>
-              <p className="text-xs text-stone-400 font-medium mt-1">
-                נהל את סוג החשבון שלך, צפה במותרות הצריכה והורד חשבוניות קודמות.
-              </p>
-            </div>
+        {activeSubTab === 'subscription' && (() => {
+          const profile = currentUserProfile || {
+            email: 'משתמש מנותק',
+            aiAnalysisLimit: null,
+            recipeCreationLimit: null,
+            isSupportAllowed: true,
+            subscriptionDuration: null,
+            aiAnalysisCount: 0,
+            lastLogin: null
+          };
 
-            {/* Current Plan Overview Banner */}
-            <div className="bg-gradient-to-r from-slate-900 to-indigo-950 text-white rounded-[2rem] p-6 sm:p-8 flex flex-col md:flex-row justify-between items-start md:items-center gap-6 shadow-xl">
-              <div className="space-y-2">
-                <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-gradient-to-r from-emerald-550 to-teal-500 rounded-full text-[10px] font-extrabold uppercase tracking-widest bg-emerald-600">
-                  <ShieldCheck className="w-3.5 h-3.5" />
-                  חשבון פעיל (ACTIVE)
-                </div>
-                <h4 className="text-2xl sm:text-3xl font-black">NutriCalc Business Enterprise</h4>
-                <p className="text-xs font-semibold text-indigo-200">
-                  תוקף המינוי עד ל-<strong>15 ביוני 2026</strong> (חידוש אוטומטי במחיר ₪249 לחודש)
+          const isDurationLimited = profile.subscriptionDuration !== null && profile.subscriptionDuration !== undefined;
+          
+          const createdTime = profile.createdAt?.seconds 
+            ? profile.createdAt.seconds * 1000 
+            : (profile.createdAt?.toDate ? profile.createdAt.toDate().getTime() : (profile.createdAt ? new Date(profile.createdAt).getTime() : null));
+
+          const joiningDate = profile.createdAt?.toDate 
+            ? profile.createdAt.toDate().toLocaleDateString('he-IL')
+            : (profile.createdAt ? new Date(profile.createdAt).toLocaleDateString('he-IL') : 'לא ידוע');
+
+          const lastLoginDate = profile.lastLogin?.toDate 
+            ? profile.lastLogin.toDate().toLocaleString('he-IL')
+            : (profile.lastLogin ? new Date(profile.lastLogin).toLocaleString('he-IL') : 'לא ידוע');
+
+          let daysRemaining: number | null = null;
+          let isExpired = false;
+          let expiryDateStr = 'לא ידוע';
+          if (isDurationLimited && createdTime) {
+            const expiryTime = createdTime + (profile.subscriptionDuration * 24 * 60 * 60 * 1000);
+            const now = Date.now();
+            const diffTime = expiryTime - now;
+            daysRemaining = Math.max(0, Math.ceil(diffTime / (24 * 60 * 60 * 1000)));
+            isExpired = diffTime <= 0;
+            expiryDateStr = new Date(expiryTime).toLocaleDateString('he-IL');
+          }
+
+          const aiLimitText = profile.aiAnalysisLimit === null || profile.aiAnalysisLimit === undefined 
+            ? 'ללא הגבלה' 
+            : profile.aiAnalysisLimit;
+
+          const recipeLimitText = profile.recipeCreationLimit === null || profile.recipeCreationLimit === undefined 
+            ? 'ללא הגבלה' 
+            : profile.recipeCreationLimit;
+
+          return (
+            <div className="space-y-8 animate-fade-in text-right">
+              <div>
+                <h3 className="text-xl font-black text-stone-900 flex items-center gap-2">
+                  <CreditCard className="w-5 h-5 text-indigo-600" />
+                  פרטי מינוי SaaS ומדדי שימוש
+                </h3>
+                <p className="text-xs text-stone-400 font-medium mt-1">
+                  צפה בפרטי החשבון המותאמים אישית שלך, במדיניות החבילה שנקבעה על ידי מנהל המערכת, ובמגבלות השימוש המעודכנות.
                 </p>
               </div>
-              <div className="bg-white/10 backdrop-blur-md border border-white/15 px-6 py-4 rounded-2xl shrink-0 w-full md:w-auto text-center md:text-right">
-                <p className="text-[10px] font-black text-indigo-200 uppercase tracking-widest">אמצעי תשלום משויך</p>
-                <div className="flex items-center justify-center md:justify-start gap-2.5 mt-1.5 font-mono text-base font-extrabold">
-                  <div className="w-8 h-5 bg-white/20 rounded-md flex items-center justify-center">
-                    <span className="text-[8px] tracking-tight uppercase">VISA</span>
+
+              {/* Core Account Info Banner */}
+              <div className="bg-gradient-to-r from-slate-900 to-indigo-950 text-white rounded-[2rem] p-6 sm:p-8 flex flex-col lg:flex-row justify-between items-start lg:items-center gap-6 shadow-xl">
+                <div className="space-y-4 w-full">
+                  <div className="flex justify-between items-center w-full">
+                    <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-gradient-to-r from-emerald-550 to-teal-500 rounded-full text-[10px] font-extrabold uppercase tracking-widest bg-emerald-600">
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      {isExpired ? 'פג תוקף (EXPIRED)' : 'מנוי פעיל (ACTIVE)'}
+                    </div>
                   </div>
-                  <span>•••• 8492</span>
+                  <h4 className="text-2xl sm:text-3xl font-black">{profile.email || 'משתמש קצה'}</h4>
+                  
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 pt-4 border-t border-white/10 text-xs text-indigo-200">
+                    <div>
+                      <span className="font-bold block text-white/50 text-[10px] uppercase tracking-wider mb-1">תאריך הצטרפות:</span>
+                      <span className="font-mono text-white text-sm">{joiningDate}</span>
+                    </div>
+                    <div>
+                      <span className="font-bold block text-white/50 text-[10px] uppercase tracking-wider mb-1">חיבור אחרון למערכת:</span>
+                      <span className="font-mono text-white text-sm">{lastLoginDate}</span>
+                    </div>
+                    <div>
+                      <span className="font-bold block text-white/50 text-[10px] uppercase tracking-wider mb-1">סטטוס תוקף מנוי:</span>
+                      {isDurationLimited ? (
+                        <span className="font-bold text-amber-400 text-sm block">
+                          מוגבל ל-{profile.subscriptionDuration} יום
+                        </span>
+                      ) : (
+                        <span className="font-bold text-emerald-400 text-sm block">ללא הגבלת זמן (חבילה קבועה)</span>
+                      )}
+                    </div>
+                    {isDurationLimited && (
+                      <div>
+                        <span className="font-bold block text-white/50 text-[10px] uppercase tracking-wider mb-1">תאריך סיום שימוש:</span>
+                        <span className="font-mono text-white text-sm block">{expiryDateStr}</span>
+                        <span className="text-[10px] text-amber-300 font-bold block mt-0.5">
+                          (נותרו {daysRemaining} ימים)
+                        </span>
+                      </div>
+                    )}
+                  </div>
                 </div>
+              </div>
+
+              {/* SaaS Metrics Bars & Limits Grid */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                
+                {/* AI Gemini Analyses Usage */}
+                <div className="border border-stone-200 rounded-2xl p-6 bg-stone-50/50 space-y-4">
+                  <div className="flex justify-between items-center">
+                    <span className="text-[10px] font-black text-stone-400 uppercase tracking-widest">שאילתות ואנליזות AI</span>
+                    <span className="bg-indigo-100 text-indigo-700 text-[10px] font-black px-2.5 py-0.5 rounded-full">
+                      {profile.aiAnalysisCount || 0} / {aiLimitText}
+                    </span>
+                  </div>
+                  <div className="space-y-1">
+                    <div className="text-lg font-black text-stone-900">ניתוח רגולטורי AI</div>
+                    <div className="h-2 w-full bg-stone-200 rounded-full overflow-hidden">
+                      <div 
+                        className="h-full bg-indigo-650 bg-indigo-600 rounded-full" 
+                        style={{ 
+                          width: profile.aiAnalysisLimit 
+                            ? `${Math.min(100, ((profile.aiAnalysisCount || 0) / profile.aiAnalysisLimit) * 100)}%` 
+                            : '40%' 
+                        }} 
+                      />
+                    </div>
+                  </div>
+                  <p className="text-[10px] text-stone-400 font-bold leading-relaxed">
+                    {profile.aiAnalysisLimit 
+                      ? `ביצעת ${profile.aiAnalysisCount || 0} מתוך ${profile.aiAnalysisLimit} ניתוחי AI המאושרים בחשבונך.` 
+                      : 'ניתוח רגולטורי באמצעות בינה מלאכותית מאופשר עבורך ללא מגבלת שימוש כמותית.'}
+                  </p>
+                </div>
+
+                {/* Recipes Created Usage */}
+                <div className="border border-stone-200 rounded-2xl p-6 bg-stone-50/50 space-y-4">
+                  <div className="flex justify-between items-center">
+                    <span className="text-[10px] font-black text-stone-400 uppercase tracking-widest">מתכונים פעילים במערכת</span>
+                    <span className="bg-emerald-100 text-emerald-700 text-[10px] font-black px-2.5 py-0.5 rounded-full">
+                      {userRecipesCount} / {recipeLimitText}
+                    </span>
+                  </div>
+                  <div className="space-y-1">
+                    <div className="text-lg font-black text-stone-900">מתכונים פעילים</div>
+                    <div className="h-2 w-full bg-stone-200 rounded-full overflow-hidden">
+                      <div 
+                        className="h-full bg-emerald-600 rounded-full" 
+                        style={{ 
+                          width: profile.recipeCreationLimit 
+                            ? `${Math.min(100, (userRecipesCount / profile.recipeCreationLimit) * 100)}%` 
+                            : '25%' 
+                        }} 
+                      />
+                    </div>
+                  </div>
+                  <p className="text-[10px] text-stone-400 font-bold leading-relaxed">
+                    {profile.recipeCreationLimit 
+                      ? `יצרת ${userRecipesCount} מתוך ${profile.recipeCreationLimit} מתכונים המאושרים בחבילה שלך.` 
+                      : 'יצירת מתכונים חדשים במערכת מאופשרת עבורך ללא מגבלת שימוש כמותית.'}
+                  </p>
+                </div>
+
+                {/* Support Authorization Status */}
+                <div className="border border-stone-200 rounded-2xl p-6 bg-stone-50/50 space-y-4">
+                  <div className="flex justify-between items-center">
+                    <span className="text-[10px] font-black text-stone-400 uppercase tracking-widest">תמיכה ושירות לקוחות</span>
+                    <span className={`text-[10px] font-black px-2.5 py-0.5 rounded-full ${
+                      profile.isSupportAllowed !== false ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700'
+                    }`}>
+                      {profile.isSupportAllowed !== false ? 'מאופשר' : 'לא מאופשר'}
+                    </span>
+                  </div>
+                  <div className="space-y-1">
+                    <div className="text-lg font-black text-stone-900">שירות תמיכה וליווי</div>
+                    <div className="h-2 w-full bg-stone-200 rounded-full overflow-hidden">
+                      <div 
+                        className={`h-full rounded-full ${profile.isSupportAllowed !== false ? 'bg-emerald-500' : 'bg-red-500'}`} 
+                        style={{ width: profile.isSupportAllowed !== false ? '100%' : '15%' }} 
+                      />
+                    </div>
+                  </div>
+                  <p className="text-[10px] text-stone-400 font-bold leading-relaxed">
+                    {profile.isSupportAllowed !== false 
+                      ? 'הנך זכאי לקבל תמיכה טכנית וייעוץ רגולטורי מלא מול מחלקת השירות שלנו.' 
+                      : 'גישה לשירות התמיכה הטכנית וייעוץ חסומה כעת תחת החבילה המוגדרת.'}
+                  </p>
+                </div>
+
               </div>
             </div>
-
-            {/* SaaS Metrics Bars & Limits */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-              {/* AI Gemini Analyses */}
-              <div className="border border-stone-200 rounded-2xl p-6 bg-stone-50/50 space-y-4">
-                <div className="flex justify-between items-center">
-                  <span className="text-[10px] font-black text-stone-400 uppercase tracking-widest">שאילתות AI ואנליזות</span>
-                  <span className="bg-indigo-100 text-indigo-700 text-[10px] font-black px-2 py-0.5 rounded-full">142 / 500</span>
-                </div>
-                <div className="space-y-1">
-                  <div className="text-lg font-black text-stone-900">מדד ניתוח רגולטורי AI</div>
-                  <div className="h-2 w-full bg-stone-200 rounded-full overflow-hidden">
-                    <div className="h-full bg-indigo-650 bg-indigo-600 rounded-full" style={{ width: '28.4%' }} />
-                  </div>
-                </div>
-                <p className="text-[10px] text-stone-400 font-bold leading-relaxed">הסימנים ומילות המפתח למתכון מנוהלים עצמאית, ללא תוספת תשלום.</p>
-              </div>
-
-              {/* Private Recipes Limit */}
-              <div className="border border-stone-200 rounded-2xl p-6 bg-stone-50/50 space-y-4">
-                <div className="flex justify-between items-center">
-                  <span className="text-[10px] font-black text-stone-400 uppercase tracking-widest">רשימות ומתכונים</span>
-                  <span className="bg-emerald-100 text-emerald-700 text-[10px] font-black px-2 py-0.5 rounded-full">87 / ללא הגבלה</span>
-                </div>
-                <div className="space-y-1">
-                  <div className="text-lg font-black text-stone-900">סניף מתכונים רשומים</div>
-                  <div className="h-2 w-full bg-stone-200 rounded-full overflow-hidden">
-                    <div className="h-full bg-emerald-600 rounded-full" style={{ width: '45%' }} />
-                  </div>
-                </div>
-                <p className="text-[10px] text-stone-400 font-bold leading-relaxed">החשבון הארגוני שלך תומך במספר בלתי מוגבל של מתכונים בשרת.</p>
-              </div>
-
-              {/* Team Members */}
-              <div className="border border-stone-200 rounded-2xl p-6 bg-stone-50/50 space-y-4">
-                <div className="flex justify-between items-center">
-                  <span className="text-[10px] font-black text-stone-400 uppercase tracking-widest">מושבים ומשתמשים</span>
-                  <span className="bg-amber-100 text-amber-700 text-[10px] font-black px-2 py-0.5 rounded-full">3 / 5 חברים</span>
-                </div>
-                <div className="space-y-1">
-                  <div className="text-lg font-black text-stone-900">משתמשי צוות NutriCalc</div>
-                  <div className="h-2 w-full bg-stone-200 rounded-full overflow-hidden">
-                    <div className="h-full bg-amber-500 rounded-full" style={{ width: '60%' }} />
-                  </div>
-                </div>
-                <p className="text-[10px] text-stone-400 font-bold leading-relaxed">ניתן לרכוש מושבים משלימים נוספים תחת ניהול המשתמשים הראשי.</p>
-              </div>
-            </div>
-
-            {/* Invoices segment */}
-            <div className="border border-stone-200 rounded-2xl overflow-hidden shadow-sm">
-              <div className="bg-stone-50 border-b border-stone-200 px-6 py-4 flex justify-between items-center">
-                <span className="text-sm font-black text-stone-900">היסטוריית חיובים וקבלות</span>
-                <span className="text-[10px] font-black text-stone-400 uppercase tracking-widest">PDF Downloads</span>
-              </div>
-              <table className="w-full text-right text-xs border-collapse">
-                <tbody>
-                  {[
-                    { id: 'FC-94821', date: '15/05/2026', amount: '₪249.00', desc: 'Enterprise SaaS Monthly subscription' },
-                    { id: 'FC-93108', date: '15/04/2026', amount: '₪249.00', desc: 'Enterprise SaaS Monthly subscription' },
-                    { id: 'FC-91902', date: '15/03/2026', amount: '₪249.00', desc: 'Enterprise SaaS Monthly subscription' },
-                  ].map((inv, i) => (
-                    <tr key={i} className="border-b border-stone-150 hover:bg-stone-50/50 transition-colors">
-                      <td className="p-4 font-bold text-stone-900 font-mono">{inv.id}</td>
-                      <td className="p-4 text-stone-500">{inv.date}</td>
-                      <td className="p-4 font-extrabold text-stone-900 font-mono">{inv.amount}</td>
-                      <td className="p-4 text-stone-400 text-[10px] hidden sm:table-cell">{inv.desc}</td>
-                      <td className="p-4 text-left">
-                        <button className="text-indigo-650 hover:underline font-bold flex items-center gap-1 inline-flex cursor-pointer">
-                          <ExternalLink className="w-3.5 h-3.5" />
-                          <span>הורד דוח קבלה</span>
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
+          );
+        })()}
 
         {activeSubTab === 'preferences' && (
           <div className="space-y-8 animate-fade-in text-right">

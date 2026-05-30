@@ -29,7 +29,10 @@
           "description": "Alternative names or aliases for the food item" 
         },
         "publicationDate": { "type": "string", "format": "date", "description": "Original publication date" },
-        "lastSyncedAt": { "type": "string", "format": "date-time", "description": "Last sync timestamp" }
+        "lastSyncedAt": { "type": "string", "format": "date-time", "description": "Last sync timestamp" },
+        "userId": { "type": "string", "description": "Creator user UID" },
+        "isPublic": { "type": "boolean", "description": "Shared globally with all users" },
+        "sharedWith": { "type": "array", "items": { "type": "string" }, "description": "Array of user UIDs this food is shared with" }
       },
       "required": ["id", "source", "sourceRecordId", "nameEn", "baseUnit", "lastSyncedAt"]
     },
@@ -93,7 +96,9 @@
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" },
         "userId": { "type": "string" },
-        "cooking_factor_id": { "type": "string", "description": "Reference to a cooking factor ID" }
+        "cooking_factor_id": { "type": "string", "description": "Reference to a cooking factor ID" },
+        "isPublic": { "type": "boolean", "description": "Shared globally with all users" },
+        "sharedWith": { "type": "array", "items": { "type": "string" }, "description": "Array of user UIDs this recipe is shared with" }
       },
       "required": ["name", "totalWeight", "ingredients", "userId"]
     },
@@ -231,6 +236,18 @@
         "category": { "type": "string", "description": "Optional category for grouping" }
       },
       "required": ["text"]
+    },
+    "SystemAsset": {
+      "title": "SystemAsset",
+      "description": "System-wide warning stickers and visual assets stored as strings.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "content": { "type": "string", "description": "Raw string content of the asset (e.g. SVG source)" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "content"]
     }
   },
   "firestore": {
@@ -289,6 +306,10 @@
     "/declarations/{declarationId}": {
       "schema": "Declaration",
       "description": "Collection of regulatory declarations."
+    },
+    "/system_assets/{assetId}": {
+      "schema": "SystemAsset",
+      "description": "Collection of warning stickers and visual assets."
     }
   }
 }
