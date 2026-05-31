@@ -87,7 +87,7 @@ const formatAiError = (error: any): string => {
   return msg || 'שרת ה-AI אינו זמין כרגע. אנא נסה שוב בעוד מספר רגעים.';
 };
 
-const callAiAnalyze = async (prompt: string) => {
+const callAiAnalyze = async (prompt: string, config?: any) => {
   if (!navigator.onLine) {
     throw new Error('חיבור האינטרנט שלך אינו תקין. אנא בדוק את החיבור ונסה שוב.');
   }
@@ -96,7 +96,7 @@ const callAiAnalyze = async (prompt: string) => {
     const response = await fetch('/api/ai/analyze', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ prompt })
+      body: JSON.stringify({ prompt, config })
     });
     
     const contentType = response.headers.get('content-type');
@@ -408,6 +408,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
   const [isPrintAllergensEnabled, setIsPrintAllergensEnabled] = useState(true);
   const [isPrintDeclarationsEnabled, setIsPrintDeclarationsEnabled] = useState(true);
   const [isPrintExpirationEnabled, setIsPrintExpirationEnabled] = useState(true);
+  const [isDateOmitedWithImprintText, setIsDateOmitedWithImprintText] = useState(false);
   const [isPrintKosherEnabled, setIsPrintKosherEnabled] = useState(true);
   const [isPrintEntitiesEnabled, setIsPrintEntitiesEnabled] = useState(true);
   const [showWeightLossExplanation, setShowWeightLossExplanation] = useState(false);
@@ -447,6 +448,12 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
   const [isShelfLifeFromAi, setIsShelfLifeFromAi] = useState(false);
   const [previousShelfLife, setPreviousShelfLife] = useState<{ useByDays?: number; bestBeforeDays?: number; shelfLifeAfterOpeningDays?: number; declarations: string[] } | null>(null);
   const packagingAi = React.useRef(new PackagingAiService());
+
+  const [showNameRules, setShowNameRules] = useState(false);
+  const [showPredictionRules, setShowPredictionRules] = useState(false);
+  const [showAllergenRules, setShowAllergenRules] = useState(false);
+  const [showShelfLifeRules, setShowShelfLifeRules] = useState(false);
+  const [showDeclarationRules, setShowDeclarationRules] = useState(false);
 
   const handleShelfLifeAiRecommend = async () => {
     setIsShelfLifeAiRecommending(true);
@@ -617,6 +624,14 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
   const [isVersionsLoading, setIsVersionsLoading] = useState(false);
 
   const [ingredientsViewMode, setIngredientsViewMode] = useState<'cards' | 'table'>('table');
+  const [mobileNutrientEditIndices, setMobileNutrientEditIndices] = useState<number[]>([]);
+  
+  const toggleMobileNutrientEdit = (index: number) => {
+    setMobileNutrientEditIndices(prev => 
+      prev.includes(index) ? prev.filter(i => i !== index) : [...prev, index]
+    );
+  };
+  
   const [isIngredientsExpanded, setIsIngredientsExpanded] = useState(false);
   const [isTableColumnsExpanded, setIsTableColumnsExpanded] = useState<boolean>(false);
   const [ingredientFilterQuery, setIngredientFilterQuery] = useState('');
@@ -709,18 +724,31 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
         2. דרישת QUID (סימון כמותי של רכיבים): 
            - אם שם המזון מדגיש רכיבי מזון מיוחדים בשמו (למשל: "עוגת שוקולד עם אגוזים"), חובה לציין את אחוז הרכיב בסוגריים בשם המוצר, צמוד לשם הרכיב.
            - עליך להשתמש באחוזים המדויקים שסופקו לך ברשימת הרכיבים עבור הרכיבים המודגשים.
+        3. פטור מדרישת QUID במקרה שהמוצר בנוי מרכיב אחד בלבד:
+           - אם המתכון/מוצר בנוי/מורכב מרכיב אחד בלבד (רשימת הרכיבים מכילה רק חומר גלם/רכיב יחיד), מיושם פטור מוחלט ואין כל צורך לציין את שיעור ה-QUID (האחוז בסוגריים) על גבי שם המתכון המסחרי או שם המזון. השם נחשב תקין לחלוטין כמו שהוא, ללא צורך ברישום אחוזים (לדוגמה "דבש" או "שמן זית"). במקרה כזה, וודא שלא להציג הערה או בעיה של חוסר באחוזי QUID בשם.
         
-        החזר את התשובה בפורמט JSON בלבד בעברית:
-        {
-          "isValid": boolean,
-          "issues": ["רשימת בעיות שנמצאו"],
-          "recommendations": ["המלצות לשיפור השם הקיים"],
-          "correctedName": "שם מוצע מתוקן כולל אחוזי QUID בסוגריים עבור כל רכיב מודגש (למשל: 'עוגת שוקולד (15.0%) עם אגוזים (5.0%)')",
-          "explanation": "הסבר מפורט על מה תוקן ולמה. ציין במפורש שהאחוזים חושבו לפי הנוסחה: (משקל רכיב גולמי / ${weightType}) * 100"
-        }
+        החזר את התשובה בפורמט JSON בלבד בעברית.
       `;
 
-      const result = await callAiAnalyze(prompt);
+      const responseSchema = {
+        type: "OBJECT",
+        properties: {
+          isValid: { type: "BOOLEAN" },
+          issues: {
+            type: "ARRAY",
+            items: { type: "STRING" }
+          },
+          recommendations: {
+            type: "ARRAY",
+            items: { type: "STRING" }
+          },
+          correctedName: { type: "STRING" },
+          explanation: { type: "STRING" }
+        },
+        required: ["isValid", "issues", "recommendations", "correctedName", "explanation"]
+      };
+
+      const result = await callAiAnalyze(prompt, { responseSchema });
       const data = extractJsonData(result.text);
       setComplianceResult(data);
     } catch (err) {
@@ -854,6 +882,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
   };
 
   const isIngredientInProductName = (ingName: string | undefined) => {
+    if (selectedIngredients.length <= 1) return false;
     if (!name || !ingName) return false;
     const recipeName = name.toLowerCase().trim();
     const ingredientName = ingName.toLowerCase().trim();
@@ -916,6 +945,15 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
 
   const autoSyncRecipeName = (currentName: string, ingredients: RecipeIngredient[], netW: number, totalW: number): string => {
     if (!currentName || ingredients.length === 0) return currentName;
+    
+    if (ingredients.length === 1) {
+      // In case there is only 1 ingredient, there is no need to indicate QUID on the recipe name.
+      // Clean up any existing QUID (e.g. "Honey (100%)" or "Honey 100%" to just "Honey")
+      let cleanName = currentName;
+      cleanName = cleanName.replace(/\s*\(\s*\d+(?:\.\d+)?\s*%\s*\)/g, '');
+      cleanName = cleanName.replace(/\s*\d+(?:\.\d+)?\s*%/g, '');
+      return cleanName;
+    }
     
     let updatedName = currentName;
     const currentNet = netW || totalW;
@@ -1019,6 +1057,14 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
   };
 
   const syncAllQuidsInName = () => {
+    if (selectedIngredients.length <= 1) {
+      // In case of a single ingredient, do not show QUID
+      let cleanName = name;
+      cleanName = cleanName.replace(/\s*\(\s*\d+(?:\.\d+)?\s*%\s*\)/g, '');
+      cleanName = cleanName.replace(/\s*\d+(?:\.\d+)?\s*%/g, '');
+      setName(cleanName);
+      return;
+    }
     let updatedName = name;
     selectedIngredients.forEach(ing => {
       const isQidNeeded = isIngredientInProductName(ing.nameHe);
@@ -1635,6 +1681,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
         setIsPrintAllergensEnabled(initialRecipe.labelConfig.printAllergensEnabled ?? true);
         setIsPrintDeclarationsEnabled(initialRecipe.labelConfig.printDeclarationsEnabled ?? true);
         setIsPrintExpirationEnabled(initialRecipe.labelConfig.printExpirationEnabled ?? true);
+        setIsDateOmitedWithImprintText(initialRecipe.labelConfig.isDateOmitedWithImprintText || false);
         setIsPrintKosherEnabled(initialRecipe.labelConfig.printKosherEnabled ?? true);
         setIsPrintEntitiesEnabled(initialRecipe.labelConfig.printEntitiesEnabled ?? true);
         setCalorieCalculationMethod(initialRecipe.labelConfig.calorieCalculationMethod || 'standard');
@@ -1976,17 +2023,42 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
       רכיבים: ${ingredientList}
       
       זהה עבור כל רכיב איזה אלרגנים הוא מכיל או עלול להכיל.
-      החזר תוצאה במבנה JSON הבא בלבד:
-      {
-        "contains": [{"id": "allergen_id", "explanation": "הסבר בעברית מדוע זה מכיל את האלרגן"}],
-        "may_contain": [{"id": "allergen_id", "explanation": "הסבר בעברית מדוע זה עלול להכיל את האלרגן"}]
-      }
+      החזר תוצאה במבנה JSON בלבד.
       
       מזהי אלרגנים (IDs) לשימוש (החזר את ה-ID המדויק מהרשימה מתחת):
       ${expandedAllergens.map(a => `"${a.id}" (שם: ${a.name_he})`).join('\n')}
       `;
 
-      const result = await callAiAnalyze(prompt);
+      const responseSchema = {
+        type: "OBJECT",
+        properties: {
+          contains: {
+            type: "ARRAY",
+            items: {
+              type: "OBJECT",
+              properties: {
+                id: { type: "STRING" },
+                explanation: { type: "STRING" }
+              },
+              required: ["id", "explanation"]
+            }
+          },
+          may_contain: {
+            type: "ARRAY",
+            items: {
+              type: "OBJECT",
+              properties: {
+                id: { type: "STRING" },
+                explanation: { type: "STRING" }
+              },
+              required: ["id", "explanation"]
+            }
+          }
+        },
+        required: ["contains", "may_contain"]
+      };
+
+      const result = await callAiAnalyze(prompt, { responseSchema });
       const responseText = result.text || '';
       const aiResult = extractJsonData(responseText);
 
@@ -2110,15 +2182,49 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
       13. 'חומר משמר' (Preservative): Check if any additives are preservatives.
       
       Instructions:
-      Return a JSON object where keys are the declaration IDs provided above, and values are a string explaining WHY this matches the SI 1145 regulations.
-      Be accurate. If you are not sure, do not include it.
-      
-      Example: {"decl_id": "המוצר מכיל 2.5 גרם שומן ל-100 גרם, העומד בתקן דל שומן"}
+      Identify which declarations apply (from the matching IDs provided above based on SI 1145).
+      Return a JSON array of objects. Each object must have "id" (the exact declaration ID string) and "explanation" (the reason why it applies, in Hebrew).
+      Only include matching/applicable declarations in the array. If no declarations apply, return an empty array: [].
       `;
 
-      const result = await callAiAnalyze(prompt);
-      const responseText = result.text || '{}';
-      const suggestions = extractJsonData(responseText);
+      const responseSchema = {
+        type: "ARRAY",
+        items: {
+          type: "OBJECT",
+          properties: {
+            id: { 
+              type: "STRING", 
+              description: "The declaration ID that applies. MUST be selected from the IDs provided above." 
+            },
+            explanation: { 
+              type: "STRING", 
+              description: "The explanation why this declaration is recommended based on SI 1145, in Hebrew." 
+            }
+          },
+          required: ["id", "explanation"]
+        }
+      };
+
+      const result = await callAiAnalyze(prompt, { responseSchema });
+      const responseText = result.text || '[]';
+      const parsedData = extractJsonData(responseText);
+      
+      const suggestions: Record<string, string> = {};
+      if (Array.isArray(parsedData)) {
+        parsedData.forEach((item: any) => {
+          if (item && item.id) {
+            suggestions[item.id] = item.explanation || '';
+          }
+        });
+      } else if (parsedData && typeof parsedData === 'object') {
+        Object.entries(parsedData).forEach(([key, val]) => {
+          if (typeof val === 'string') {
+            suggestions[key] = val;
+          } else if (val && typeof val === 'object' && (val as any).explanation) {
+            suggestions[key] = (val as any).explanation;
+          }
+        });
+      }
       
       setDeclarationAiSuggestions(suggestions);
       
@@ -2760,7 +2866,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
           isAllowed = await onAiAnalysisRun();
         }
         if (isAllowed) {
-          const translateResponse = await callAiAnalyze(`Translate this food recipe name from Hebrew to professional English: "${currentRecipe.name}". Return ONLY the translation.`);
+          const translateResponse = await callAiAnalyze(`Translate this food recipe name from Hebrew to professional English: "${currentRecipe.name}". Return ONLY the translation.`, { responseMimeType: "text/plain" });
           nameEn = translateResponse.text?.trim() || currentRecipe.name;
         }
       } catch (aiErr) {
@@ -3085,6 +3191,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
           printAllergensEnabled: isPrintAllergensEnabled,
           printDeclarationsEnabled: isPrintDeclarationsEnabled,
           printExpirationEnabled: isPrintExpirationEnabled,
+          isDateOmitedWithImprintText: isDateOmitedWithImprintText,
           printKosherEnabled: isPrintKosherEnabled,
           printEntitiesEnabled: isPrintEntitiesEnabled,
           calorieCalculationMethod: calorieCalculationMethod
@@ -3205,12 +3312,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
         מקדמי תהליך הכנה (חובה לבחור מתוך הרשימה):
         ${factorsList}
         
-        החזר את התשובה בפורמט JSON בלבד:
-        {
-          "categoryId": "ID_OF_CATEGORY_FROM_LIST",
-          "cookingFactorId": "ID_OF_COOKING_FACTOR_FROM_LIST",
-          "reasoning": "הסבר קצר בעברית"
-        }
+        החזר את התשובה בפורמט JSON בלבד.
         
         חשוב מאוד:
         1. ב-categoryId חובה להשתמש ב-ID המדויק מתוך רשימת הקטגוריות שסופקה.
@@ -3218,7 +3320,17 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
         3. אם אין התאמה טובה למקדם הכנה, החזר מחרוזת ריקה ב-cookingFactorId.
       `;
 
-      const result = await callAiAnalyze(prompt);
+      const responseSchema = {
+        type: "OBJECT",
+        properties: {
+          categoryId: { type: "STRING" },
+          cookingFactorId: { type: "STRING" },
+          reasoning: { type: "STRING" }
+        },
+        required: ["categoryId", "cookingFactorId", "reasoning"]
+      };
+
+      const result = await callAiAnalyze(prompt, { responseSchema });
       const text = result.text;
       if (!text) throw new Error('Empty response from AI');
       
@@ -3451,7 +3563,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                         </div>
 
                         {/* Compliance Action */}
-                        <div className="flex justify-start pt-1">
+                        <div className="flex justify-start items-center gap-3 pt-1">
                           <button
                             onClick={(e) => {
                               e.preventDefault();
@@ -3475,8 +3587,63 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                               </>
                             )}
                           </button>
+
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              setShowNameRules(!showNameRules);
+                            }}
+                            className={`flex items-center gap-1.5 px-2 py-1 rounded-lg text-[10px] font-black transition-all border ${
+                              showNameRules 
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200' 
+                                : 'text-stone-400 hover:text-stone-600 border-stone-200 hover:bg-stone-50'
+                            }`}
+                            title="הצגת כללי בינת המכונה עבור חלק זה"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>מידע על הכללים</span>
+                          </button>
                         </div>
                       </div>
+
+                      <AnimatePresence>
+                        {showNameRules && (
+                          <motion.div
+                            initial={{ opacity: 0, height: 0 }}
+                            animate={{ opacity: 1, height: 'auto' }}
+                            exit={{ opacity: 0, height: 0 }}
+                            className="overflow-hidden mt-3"
+                          >
+                            <div className="bg-emerald-50/40 border border-emerald-100/60 p-4 rounded-2xl text-right">
+                              <h6 className="text-[11px] font-black text-emerald-800 mb-2 flex items-center gap-1.5">
+                                <Eye className="w-3.5 h-3.5" />
+                                שלבי הניתוח המפורטים של ה-AI לבדיקת תקינות השם (תקן 1145):
+                              </h6>
+                              <ul className="text-[10px] text-emerald-700/90 leading-relaxed font-semibold list-decimal list-inside space-y-2">
+                                <li>
+                                  <strong className="text-emerald-900">הצלבה סמנטית ואימות חומרי גלם (QUID):</strong> סורק את הנוכחות הממשית של כל פרי או רכיב המוצהר בשם המוצר (כגון "ריבת עגבניות שרי") ישירות מתוך רשימת חומרי הגלם המוזמנים למתכון.
+                                </li>
+                                <li>
+                                  <strong className="text-emerald-900">חישוב אחוזים ושאילתת הצגת רכיבים בסוגריים:</strong> מחשב את אחוז המשקל היחסי המדויק של רכיב המפתח המודגש, ומנחה על חובת הוספת האחוז בסוגריים צמוד לשם הרכיב (כלל QUID) למניעת הטעייה.
+                                </li>
+                                <li>
+                                  <strong className="text-emerald-950">פטור מדרישת QUID במקרה שהמוצר בנוי מרכיב אחד בלבד:</strong> במקרה שהמתכון/מוצר מורכב מרכיב אחד בלבד, אין כל צורך או חובה לציין את שיעורו האחוזי (QUID) על גבי שם המתכון המסחרי, והשם נדגש כתקין לחלוטין גם ללא ציון אחוזים.
+                                </li>
+                                <li>
+                                  <strong className="text-emerald-900">איתור צורך בתוספת המילה "בטעם":</strong> מנתח את הימצאותם של חומרי טעם וריח או תמציות סינתטיות/טבעיות במקום פרי מלא, ומחייב הצגת המילים "בטעם [הנבחר]" אם מקור הטעם אינו פרי/רכיב ממשי.
+                                </li>
+                                <li>
+                                  <strong className="text-emerald-900">בקרת כינויים רגולטוריים רשמיים:</strong> משווה את אחוז הרכיבים המרכזיים להגדרות התקנים הרשמיים בישראל לשיוך הכינוי המדויק ביותר (כגון קביעה האם המוצר הוא "מיץ סחוט", "משקה קל", "נקטר", "ממרח" או "ריבה").
+                                </li>
+                                <li>
+                                  <strong className="text-emerald-900">מניעת ניסוחים מטעים והבטחות רפואיות:</strong> סורק ומזהה מילות סופרלטיב או ייחוס של תכונות ריפוי או מניעה של מחלות (האסורות לפי פקודת בריאות הציבור) ומציע חלופות קבילות משפטית.
+                                </li>
+                              </ul>
+                            </div>
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
 
                       <AnimatePresence>
                             {(complianceResult || complianceError) && (
@@ -3685,15 +3852,62 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                     <div className="space-y-4">
                       <div className="flex items-center justify-between mb-1">
                         <label className="text-[13px] font-semibold text-slate-600 uppercase tracking-wide">תהליך הכנה ובישול</label>
-                        <button 
-                          onClick={getAiRecommendations}
-                          disabled={isAiLoading || selectedIngredients.length === 0}
-                          className="flex items-center gap-2 text-[10px] font-black text-emerald-600 hover:text-emerald-700 transition-colors disabled:opacity-30"
-                        >
-                          <Sparkles className={`w-3 h-3 ${isAiLoading ? 'animate-spin' : ''}`} />
-                          חיזוי בינה מלאכותית
-                        </button>
+                        <div className="flex items-center gap-2">
+                          <button 
+                            onClick={getAiRecommendations}
+                            disabled={isAiLoading || selectedIngredients.length === 0}
+                            className="flex items-center gap-1 text-[10px] font-black text-emerald-600 hover:text-emerald-700 transition-colors disabled:opacity-30 border border-emerald-100/50 bg-emerald-50/30 px-2 py-0.5 rounded-lg"
+                          >
+                            <Sparkles className={`w-3 h-3 ${isAiLoading ? 'animate-spin' : ''}`} />
+                            חיזוי בינה מלאכותית
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setShowPredictionRules(!showPredictionRules)}
+                            className={`p-1 rounded-lg border transition-all ${
+                              showPredictionRules 
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200' 
+                                : 'text-stone-400 hover:text-stone-600 border-stone-100 hover:bg-stone-50'
+                            }`}
+                            title="הסבר על כללי המלצת ה-AI לחיזוי קטגוריה ופקטורים"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
+
+                      <AnimatePresence>
+                        {showPredictionRules && (
+                          <motion.div
+                            initial={{ opacity: 0, height: 0 }}
+                            animate={{ opacity: 1, height: 'auto' }}
+                            exit={{ opacity: 0, height: 0 }}
+                            className="overflow-hidden"
+                          >
+                            <div className="bg-emerald-50/40 border border-emerald-100/60 p-4 rounded-2xl text-right">
+                              <h6 className="text-[11px] font-black text-emerald-800 mb-2 flex items-center gap-1.5">
+                                <Eye className="w-3.5 h-3.5" />
+                                שלבי הניתוח המפורטים של ה-AI לחיזוי קטגוריית מזון וגורמי עיבוד:
+                              </h6>
+                              <ul className="text-[10px] text-emerald-700/90 leading-relaxed font-semibold list-decimal list-inside space-y-2">
+                                <li>
+                                  <strong className="text-emerald-900">אומדן אובדן נוזלים וירידה במשקל (Moisture Loss):</strong> ה-AI מנתח את שיטת העבודה וההכנה של המתכון (אפייה, טיגון, צלייה, בישול ממושך, ייבוש) ומעריך מתמטית את אחוז המים שיתאדו לקבלת הרכב תזונתי מדויק ל-100 גרם מוגמר.
+                                </li>
+                                <li>
+                                  <strong className="text-emerald-950">חישוב שימור ערכים תזונתיים (Nutrient Retention Matrix):</strong> מעריך במדויק את המנות והרגישות התרמית של המיקרו-נוטריינטים (כגון ויטמינים מסוימים הנהרסים בחום או שומנים הנספגים במהלך טיגון בשמן עמוק).
+                                </li>
+                                <li>
+                                  <strong className="text-emerald-900">מיפוי לקטגוריה רשמית של משרד הבריאות:</strong> מפרק את רשימת הרכיבים ומשייך לקבוצת המזון המתאימה מתוך ההנחיות הרשמיות לסימון תזונתי (למשל: סלטים מוכנים, דברי מאפה, גבינות קשות) לצורך גזירת ספי סימונים שליליים.
+                                </li>
+                                <li>
+                                  <strong className="text-emerald-900">זיהוי הצטמצמות של מוצקים מומסים (Brix) והתגבשות:</strong> בוחן שינויי פאזה צפויים במבנה הפיזיקלי של המזון, וממליץ על התאמות במאזן המים המוגדרים לקבלת תשואה ריאליסטית.
+                                </li>
+                              </ul>
+                            </div>
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
+
                       <div className="relative">
                         <select 
                           value={selectedCookingFactorId}
@@ -4388,7 +4602,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                       ? 'max-h-[740px]' 
                                       : 'max-h-none'
                                 }`}>
-                                  <table className={`w-full text-right border-separate border-spacing-0 transition-all duration-300 ${isTableColumnsExpanded ? 'min-w-[1600px] lg:min-w-[2400px]' : 'min-w-[1000px]'}`} dir="rtl">
+                                  <table className={`w-full text-right border-separate border-spacing-0 transition-all duration-300 ${isTableColumnsExpanded ? 'min-w-0 lg:min-w-[1600px] xl:min-w-[2400px]' : 'min-w-0 lg:min-w-[1000px]'}`} dir="rtl">
                                     <thead className="sticky top-0 z-40">
                                       <tr>
                                         <th className="sticky right-0 top-0 z-50 bg-[#f8fafc] py-3 px-2 md:p-4 text-center w-12 md:w-20 border-b border-stone-200 min-w-[3rem] md:min-w-[5rem] shadow-sm">
@@ -4414,7 +4628,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                           return (
                                             <th 
                                               key={`header-${n.id}-${idx}`} 
-                                              className={`sticky top-0 z-30 p-4 text-center border-b border-stone-200 group/th relative ${
+                                              className={`sticky top-0 z-30 p-4 text-center border-b border-stone-200 group/th relative hidden lg:table-cell ${
                                                 isMandatory 
                                                   ? 'bg-[#f0fdf4] text-emerald-950 font-black' 
                                                   : 'bg-[#f0f9ff] text-blue-950 font-black'
@@ -4552,6 +4766,43 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                                       exit={{ height: 0, opacity: 0 }}
                                                       className="overflow-hidden"
                                                     >
+                                                      <div className="bg-[#f8fafc] rounded-xl p-3 border border-slate-200 mt-2 block lg:hidden max-w-md">
+                                                        <span className="block text-[10px] font-black text-slate-500 mb-1.5 uppercase tracking-wider text-right">עריכת ערכים תזונתיים ל-100 גרם:</span>
+                                                        <div className="grid grid-cols-2 gap-2 mt-1" dir="rtl">
+                                                          {visibleNutrients.map((n, nIdx) => {
+                                                            const nutrient = ing.nutrients.find(nut => nut.code === n.id);
+                                                            const valPer100 = nutrient ? nutrient.value : undefined;
+                                                            const totalVal = valPer100 !== undefined ? (valPer100 * ing.weight / 100) : undefined;
+                                                            return (
+                                                              <div key={`m-nut-edit-${ing.instanceId || idx}-${n.id}-${nIdx}`} className="bg-white p-2 rounded-lg border border-stone-200 shadow-xxs flex flex-col justify-between">
+                                                                <div className="flex justify-between items-center text-[10px] pb-1 border-b border-stone-100 mb-1">
+                                                                  <span className="font-semibold text-slate-700 truncate max-w-[70px]">{n.labelHe}</span>
+                                                                  <span className="text-stone-400 font-bold">({n.unitHe})</span>
+                                                                </div>
+                                                                <div className="space-y-1">
+                                                                  <div className="flex items-center justify-between text-[11px]">
+                                                                    <span className="text-stone-400">ל-100ג׳:</span>
+                                                                    <input 
+                                                                      type="number"
+                                                                      value={valPer100 !== undefined ? Number(valPer100.toFixed(2)) : ''}
+                                                                      onChange={(e) => updateIngredientNutrient(ing.originalIndex, n.id, Number(e.target.value))}
+                                                                      className="w-12 bg-stone-50 border border-stone-200 rounded px-1 py-0.5 text-center font-rubik text-[10px] font-bold text-slate-800 outline-none focus:border-blue-500"
+                                                                      placeholder="0"
+                                                                    />
+                                                                  </div>
+                                                                  <div className="flex items-center justify-between text-[10px]">
+                                                                    <span className="text-stone-500 font-medium">סה"כ:</span>
+                                                                    <span className="font-semibold font-rubik text-slate-800">
+                                                                      {totalVal !== undefined ? formatNutrientValue(totalVal) : '-'}
+                                                                    </span>
+                                                                  </div>
+                                                                </div>
+                                                              </div>
+                                                            );
+                                                          })}
+                                                        </div>
+                                                      </div>
+
                                                       <div className="bg-slate-50/80 rounded-xl p-3 border border-slate-200/50 mt-1 max-w-md">
                                                         <span className="block text-[10px] font-black text-slate-400 mb-1.5 uppercase tracking-wider">הרכב רכיב מורכב:</span>
                                                         {ing.subIngredients && ing.subIngredients.length > 0 ? (
@@ -4614,7 +4865,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                               return (
                                                 <td 
                                                   key={`cell-${ing.instanceId || idx}-${n.id}-${nIdx}`} 
-                                                  className={`p-3 text-center border-l border-r border-stone-100/50 ${
+                                                  className={`p-3 text-center border-l border-r border-stone-100/50 hidden lg:table-cell ${
                                                     isMandatory ? 'bg-emerald-50/10' : 'bg-blue-50/10'
                                                   }`}
                                                 >
@@ -4680,24 +4931,19 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                                 return (
                                                   <>
                                                     <span 
-                                                      onClick={() => {
-                                                        if (isIngredientInProductName(ing.nameHe)) {
-                                                          syncNameWithIngredientPercentage(ing.nameHe, calculatedPct);
-                                                        }
-                                                      }}
-                                                      className={`px-3 py-1 rounded-xl font-rubik text-sm font-black transition-all duration-300 border shadow-xxs cursor-pointer ${
+                                                      className={`px-3 py-1 rounded-xl font-rubik text-sm font-black transition-all duration-300 border shadow-xxs ${
                                                         isIngredientInProductName(ing.nameHe) 
                                                           ? (isMismatched 
-                                                              ? 'bg-red-500 text-white border-red-600 scale-105 shadow-md hover:bg-red-600' 
-                                                              : 'bg-amber-100 text-amber-800 border-amber-300 scale-105 shadow-sm hover:bg-amber-200')
-                                                          : 'bg-stone-50 text-stone-850 hover:bg-stone-100 border-stone-200'
+                                                              ? 'bg-red-50 text-red-700 border-red-200' 
+                                                              : 'bg-amber-50 text-amber-800 border-amber-200')
+                                                          : 'bg-stone-50 text-stone-800 border-stone-200'
                                                       }`}
                                                       title={isMismatched 
-                                                        ? `אחוז ה-QUID בשם המוצר (${parsedPct}%) שונה מהאחוז המחושב לפי משקל (${calculatedPct}%). לחץ כדי לסנכרן ולעדכן את שם המוצר ל-${calculatedPct}%!` 
-                                                        : `לחץ לחישוב: (${ing.weight}g / ${(netWeight || totalWeight)}g) * 100 = ${((ing.weight / (netWeight || totalWeight)) * 100).toFixed(1)}%`}
+                                                        ? `אחוז ה-QUID בשם המוצר (${parsedPct}%) שונה מהאחוז המחושב לפי משקל (${calculatedPct}%).` 
+                                                        : `חישוב: (${ing.weight}g / ${(netWeight || totalWeight)}g) * 100 = ${((ing.weight / (netWeight || totalWeight)) * 100).toFixed(1)}%`}
                                                     >
                                                       {displayPct}%
-                                                    </span >
+                                                    </span>
                                                     <div className="absolute top-1/2 -translate-y-1/2 right-full mr-2 w-56 p-3 bg-[#0f172a] text-white text-[10px] font-medium rounded-xl opacity-0 pointer-events-none group-hover/quid-cell:opacity-100 transition-all duration-200 z-50 shadow-2xl text-right leading-relaxed border border-slate-800">
                                                       <div className="text-emerald-400 font-bold mb-1">פירוט חישוב QUID:</div>
                                                       <div className="space-y-1">
@@ -4707,7 +4953,6 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                                         {parsedPct !== undefined && (
                                                           <div className="pt-1 mt-1 border-t border-slate-750">
                                                             אחוז רשום בשם המוצר: <strong className={isMismatched ? 'text-red-400' : 'text-emerald-400'}>{parsedPct}%</strong>
-                                                            {isMismatched && <div className="text-[9px] text-amber-300 font-bold mt-0.5">לחץ על הכפתור לסנכרון מהיר!</div>}
                                                           </div>
                                                         )}
                                                       </div>
@@ -4760,7 +5005,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                             return sum + (nutrient ? nutrient.value * ing.weight / 100 : 0);
                                           }, 0);
                                           return (
-                                            <td key={`total-${n.id}-${idx}`} className="p-4 text-center font-rubik text-sm font-black text-[#1e293b] border-l border-r border-stone-200/30 bg-[#fafafa]">
+                                            <td key={`total-${n.id}-${idx}`} className="p-4 text-center font-rubik text-sm font-black text-[#1e293b] border-l border-r border-stone-200/30 bg-[#fafafa] hidden lg:table-cell">
                                               <div className="flex flex-col items-center gap-1">
                                                 <span>{(total > 0 || (n.id === 'energy_kcal' && calculateSummaryCustomCalories() > 0)) ? formatNutrientValue(total) : '-'}</span>
                                                 {n.id === 'energy_kcal' && (
@@ -4773,9 +5018,9 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                           );
                                         })}
                                         {/* Placeholder cells for trailing columns (QUID, Show on Label, Delete) */}
-                                        <td className="bg-[#fafafa] border-b border-stone-200"></td>
-                                        <td className="bg-[#fafafa] border-b border-stone-200"></td>
-                                        <td className="bg-[#fafafa] border-b border-stone-200"></td>
+                                        <td className="bg-[#fafafa] border-b border-stone-200 hidden lg:table-cell"></td>
+                                        <td className="bg-[#fafafa] border-b border-stone-200 hidden lg:table-cell"></td>
+                                        <td className="bg-[#fafafa] border-b border-stone-200 hidden lg:table-cell"></td>
                                       </tr>
 
                                       {/* Row 2: Values per 100g before preparation and cooking */}
@@ -4791,7 +5036,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                           const rawVal = totalWeight > 0 ? (total / totalWeight) * 100 : 0;
                                           const rawCustomEnergy = totalWeight > 0 ? (calculateSummaryCustomCalories() / totalWeight) * 100 : 0;
                                           return (
-                                            <td key={`raw100-${n.id}-${idx}`} className="p-4 text-center font-rubik text-sm font-bold text-[#1e293b] border-l border-r border-stone-200/20 bg-[#faf6eb]">
+                                            <td key={`raw100-${n.id}-${idx}`} className="p-4 text-center font-rubik text-sm font-bold text-[#1e293b] border-l border-r border-stone-200/20 bg-[#faf6eb] hidden lg:table-cell">
                                               <div className="flex flex-col items-center gap-1">
                                                 <span>{(rawVal > 0 || (n.id === 'energy_kcal' && rawCustomEnergy > 0)) ? formatNutrientValue(rawVal) : '-'}</span>
                                                 {n.id === 'energy_kcal' && (
@@ -4804,9 +5049,9 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                           );
                                         })}
                                         {/* Placeholder cells for trailing columns (QUID, Show on Label, Delete) */}
-                                        <td className="bg-[#faf6eb] border-b border-stone-150"></td>
-                                        <td className="bg-[#faf6eb] border-b border-stone-150"></td>
-                                        <td className="bg-[#faf6eb] border-b border-stone-150"></td>
+                                        <td className="bg-[#faf6eb] border-b border-stone-150 hidden lg:table-cell"></td>
+                                        <td className="bg-[#faf6eb] border-b border-stone-150 hidden lg:table-cell"></td>
+                                        <td className="bg-[#faf6eb] border-b border-stone-150 hidden lg:table-cell"></td>
                                       </tr>
 
                                       {/* Row 3: Final nutrition values per 100g after cooking and preparation */}
@@ -4823,7 +5068,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                           const cookedVal = finalWeight > 0 ? (total / finalWeight) * 100 : 0;
                                           const cookedCustomEnergy = finalWeight > 0 ? (calculateSummaryCustomCalories() / finalWeight) * 100 : 0;
                                           return (
-                                            <td key={`cooked100-${n.id}-${idx}`} className="p-4 text-center font-rubik text-sm font-black text-indigo-950 bg-[#f1f3fa]">
+                                            <td key={`cooked100-${n.id}-${idx}`} className="p-4 text-center font-rubik text-sm font-black text-indigo-950 bg-[#f1f3fa] hidden lg:table-cell">
                                               <div className="flex flex-col items-center gap-1">
                                                 <span>{(cookedVal > 0 || (n.id === 'energy_kcal' && cookedCustomEnergy > 0)) ? formatNutrientValue(cookedVal) : '-'}</span>
                                                 {n.id === 'energy_kcal' && (
@@ -4836,9 +5081,9 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                           );
                                         })}
                                         {/* Placeholder cells for trailing columns (QUID, Show on Label, Delete) */}
-                                        <td className="bg-[#f1f3fa] border-b border-slate-300"></td>
-                                        <td className="bg-[#f1f3fa] border-b border-slate-300"></td>
-                                        <td className="bg-[#f1f3fa] border-b border-slate-300"></td>
+                                        <td className="bg-[#f1f3fa] border-b border-slate-300 hidden lg:table-cell"></td>
+                                        <td className="bg-[#f1f3fa] border-b border-slate-300 hidden lg:table-cell"></td>
+                                        <td className="bg-[#f1f3fa] border-b border-slate-300 hidden lg:table-cell"></td>
                                       </tr>
                                     </tfoot>
                                   </table>
@@ -5600,40 +5845,86 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                   className="overflow-hidden"
                 >
                   <div className="pt-6 space-y-8">
-                    <div className="flex flex-col sm:flex-row gap-4 items-start sm:items-center justify-between p-4 bg-white/50 rounded-2xl border border-stone-100">
-                      <p className="text-xs text-stone-500 font-medium leading-relaxed max-w-lg">
-                        ניהול הערכים התזונתיים והאלרגנים מאפשר לך לזהות באופן אוטומטי רכיבים המחייבים סימון לפי מילות מפתח והצהרות ספקים.
-                      </p>
-                      <div className="flex flex-wrap gap-2 shrink-0">
-                         {(containsAllergens.length > 0 || mayContainAllergens.length > 0) && (
-                           <button
-                             onClick={() => {
-                               setContainsAllergens([]);
-                               setMayContainAllergens([]);
-                             }}
-                             className="flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold text-red-600 hover:bg-red-50 transition-all border border-red-100"
-                           >
-                             <Trash2 className="w-3.5 h-3.5" />
-                             נקה הכל
-                           </button>
-                         )}
-                        <button
-                          onClick={analyzeAllergens}
-                          disabled={isAllergenAnalysisLoading || selectedIngredients.length === 0}
-                          className="flex items-center gap-2 px-4 py-2 bg-white text-stone-700 rounded-xl text-xs font-bold hover:bg-emerald-50 hover:text-emerald-700 border border-stone-200 hover:border-emerald-200 transition-all shadow-sm disabled:opacity-50"
-                        >
-                          {isAllergenAnalysisLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Calculator className="w-3.5 h-3.5" />}
-                          זהה רכיבים ומילות מפתח
-                        </button>
-                        <button
-                          onClick={analyzeAllergensWithAi}
-                          disabled={isAiLoading || selectedIngredients.length === 0}
-                          className="flex items-center gap-2 px-4 py-2 bg-emerald-600 text-white rounded-xl text-xs font-bold hover:bg-emerald-700 transition-all shadow-md disabled:opacity-50"
-                        >
-                          {isAiLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-                          ניתוח AI (תקן 1145)
-                        </button>
+                    <div className="flex flex-col gap-4 p-4 bg-white/50 rounded-2xl border border-stone-100">
+                      <div className="flex flex-col sm:flex-row gap-4 items-start sm:items-center justify-between">
+                        <p className="text-xs text-stone-500 font-medium leading-relaxed max-w-lg">
+                          ניהול הערכים התזונתיים והאלרגנים מאפשר לך לזהות באופן אוטומטי רכיבים המחייבים סימון לפי מילות מפתח והצהרות ספקים.
+                        </p>
+                        <div className="flex flex-wrap gap-2 shrink-0">
+                           {(containsAllergens.length > 0 || mayContainAllergens.length > 0) && (
+                             <button
+                               onClick={() => {
+                                 setContainsAllergens([]);
+                                 setMayContainAllergens([]);
+                               }}
+                               className="flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold text-red-600 hover:bg-red-50 transition-all border border-red-100"
+                             >
+                               <Trash2 className="w-3.5 h-3.5" />
+                               נקה הכל
+                             </button>
+                           )}
+                          <button
+                            onClick={analyzeAllergens}
+                            disabled={isAllergenAnalysisLoading || selectedIngredients.length === 0}
+                            className="flex items-center gap-2 px-4 py-2 bg-white text-stone-700 rounded-xl text-xs font-bold hover:bg-emerald-50 hover:text-emerald-700 border border-stone-200 hover:border-emerald-200 transition-all shadow-sm disabled:opacity-50"
+                          >
+                            {isAllergenAnalysisLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Calculator className="w-3.5 h-3.5" />}
+                            זהה רכיבים ומילות מפתח
+                          </button>
+                          <button
+                            onClick={analyzeAllergensWithAi}
+                            disabled={isAiLoading || selectedIngredients.length === 0}
+                            className="flex items-center gap-2 px-4 py-2 bg-emerald-600 text-white rounded-xl text-xs font-bold hover:bg-emerald-700 transition-all shadow-md disabled:opacity-50"
+                          >
+                            {isAiLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                            ניתוח AI (תקן 1145)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setShowAllergenRules(!showAllergenRules)}
+                            className={`p-2 rounded-xl border transition-all ${
+                              showAllergenRules 
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200' 
+                                : 'text-stone-400 hover:text-stone-600 border-stone-200 bg-white hover:bg-stone-50'
+                            }`}
+                            title="הסבר על כללי המלצת ה-AI לזיהוי אלרגנים"
+                          >
+                            <Eye className="w-4 h-4" />
+                          </button>
+                        </div>
                       </div>
+
+                      <AnimatePresence>
+                        {showAllergenRules && (
+                          <motion.div
+                            initial={{ opacity: 0, height: 0 }}
+                            animate={{ opacity: 1, height: 'auto' }}
+                            exit={{ opacity: 0, height: 0 }}
+                            className="overflow-hidden"
+                          >
+                            <div className="bg-emerald-50/40 border border-emerald-100/60 p-4 rounded-2xl text-right">
+                              <h6 className="text-[11px] font-black text-emerald-800 mb-2 flex items-center gap-1.5">
+                                <Eye className="w-3.5 h-3.5" />
+                                שלבי הניתוח המפורטים של ה-AI לקביעת רשימת אלרגנים במתכון:
+                              </h6>
+                              <ul className="text-[10px] text-emerald-700/90 leading-relaxed font-semibold list-decimal list-inside space-y-2">
+                                <li>
+                                  <strong className="text-emerald-900">סריקה וזיהוי לקסיקלי רב-לשוני של 14 האלרגנים המרכזיים:</strong> מריץ הצלבה של שמות רכיבי המקור (בעברית ובאנגלית) מול הצהרות האלרגנים הנדרשות לפי תקנות בריאות הציבור ונספח Annex II האירופי.
+                                </li>
+                                <li>
+                                  <strong className="text-emerald-950">זיהוי אלרגנים נסתרים ברכיבים מורכבים (Sub-ingredients):</strong> סורק תתי-רכיבים לזיהוי רכיבים סמויים או מופקים (כגון "עמילן מעובד" שעשוי להחביא גלוטן, "לציטין" ממקור סויה, או "קזאין" ממקור חלבי).
+                                </li>
+                                <li>
+                                  <strong className="text-emerald-900">סיווג בין אלרגן ודאי ("מכיל") לחשש זיהום משני ("עלול להכיל"):</strong> מעריך את קווי הייצור והצהרות הספקים שיועלו במערכת על מנת להבחין בין נוכחות מכוונת לבין חשש ריאלי לקרוס-קונטמינציה במפעל.
+                                </li>
+                                <li>
+                                  <strong className="text-emerald-900">אנליזת פטורים רגולטוריים:</strong> מוודא פטורים מסימון לאלרגנים מסוימים שעברו עיבוד ואינטנסיביות (כמו שילוב שמן סויה מזוכך לחלוטין או סירופי גלוקוז מבוססי חיטה המותרים ללא הצהרת אלרגן).
+                                </li>
+                              </ul>
+                            </div>
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
                     </div>
 
                     {allergenAiMessage && (
@@ -6415,7 +6706,21 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                 >
                   <div className="pt-6 space-y-6">
                      <div className="flex items-center justify-between">
-                       <p className="text-sm text-stone-500 font-medium">בחר הצהרת בריאותיות או סימונים להצגה על התווית</p>
+                       <div className="flex items-center gap-2">
+                          <p className="text-sm text-stone-500 font-medium">בחר הצהרת בריאותיות או סימונים להצגה על התווית</p>
+                          <button
+                            type="button"
+                            onClick={() => setShowDeclarationRules(!showDeclarationRules)}
+                            className={`p-1.5 rounded-xl border transition-all ${
+                              showDeclarationRules 
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200' 
+                                : 'text-stone-400 hover:text-stone-600 border-stone-200 bg-white hover:bg-stone-50'
+                            }`}
+                            title="הסבר על כללי המלצת ה-AI להצהרות וסימונים"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                        <div className="flex items-center gap-3">
                          {selectedDeclarations.length > 0 && (
                            <button
@@ -6438,6 +6743,30 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                          </button>
                        </div>
                      </div>
+
+                     <AnimatePresence>
+                       {showDeclarationRules && (
+                         <motion.div
+                           initial={{ opacity: 0, height: 0 }}
+                           animate={{ opacity: 1, height: 'auto' }}
+                           exit={{ opacity: 0, height: 0 }}
+                           className="overflow-hidden mb-4"
+                         >
+                           <div className="bg-emerald-50/40 border border-emerald-100/60 p-4 rounded-2xl text-right animate-none">
+                             <h6 className="text-[11px] font-black text-emerald-800 mb-1.5 flex items-center gap-1.5">
+                               <Eye className="w-3.5 h-3.5" />
+                               כללי המלצת AI לבדיקת רגולציה - הצהרות וסימונים:
+                             </h6>
+                             <ul className="text-[10px] text-emerald-700/90 leading-relaxed font-semibold list-disc list-inside space-y-1">
+                               <li><strong className="text-emerald-900">סילוק וספי סימון תזונתי שלילי (מדבקות אדומות):</strong> בוחן את כמות הנתרן, הסוכרים והשומן הרווי ל-100 גרם במתכון המוגמר, ומאמת מול ספי החוק למוצר מוצק או נוזל לצורך השמה חיונית של סימונים אדומים בחזית האריזה.</li>
+                               <li><strong className="text-emerald-950">איתור רכיבי מתכון המחייבים אזהרות ייעודיות:</strong> מפעיל סריקה לזיהוי רכיבים הדורשים אזהרה רגולטורית מיוחדת (כגון הימצאות פנילאלנין/אספרטיים, רב-כהליים מעל 10%, או קפאין מעל ספי תקנות בריאות הציבור).</li>
+                               <li><strong className="text-emerald-900">בחינת זכאות להצהרות חיוביות (Claims Audit):</strong> מצליב סמנטית ערכים ייחודיים (כמו סיבים תזונתיים או חלבון) על מנת לוודא עמידה בדרישות הסף להכרזה בריאותית מאושרת כגון "ללא תוספת סוכר", "מופחת שומן" או "מקור לסיבים".</li>
+                               <li><strong className="text-emerald-900">בדיקת אופן ההצגה והצמדת המדבקות:</strong> מנחה על כללי גודל היחס, מיקום ודפוסי צביעה קונטרסטיים נדרשים להצגה תקנית של אזהרות הבריאות בחזית האריזה בהתאם לדרישות העדכניות של תקן 1145.</li>
+                             </ul>
+                           </div>
+                         </motion.div>
+                       )}
+                     </AnimatePresence>
 
                      {declarationAiMessage && (
                        <motion.div 
@@ -6592,15 +6921,53 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                     <p className="text-[9px] text-stone-400 font-bold uppercase tracking-tighter">ניהול תאריכי ייצור ותפוגה על פי רגישות המוצר</p>
                 </div>
               </div>
-              <button
-                onClick={handleShelfLifeAiRecommend}
-                disabled={isShelfLifeAiRecommending}
-                className="flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-full text-[10px] font-black uppercase tracking-wider transition-all shadow-lg shadow-emerald-200 disabled:opacity-50"
-              >
-                {isShelfLifeAiRecommending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-                המלצת AI לחיי מדף
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={handleShelfLifeAiRecommend}
+                  disabled={isShelfLifeAiRecommending}
+                  className="flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-full text-[10px] font-black uppercase tracking-wider transition-all shadow-lg shadow-emerald-200 disabled:opacity-50"
+                >
+                  {isShelfLifeAiRecommending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-4 h-4" />}
+                  המלצת AI לחיי מדף
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowShelfLifeRules(!showShelfLifeRules)}
+                  className={`p-2 rounded-full border transition-all ${
+                    showShelfLifeRules 
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200' 
+                      : 'text-stone-400 hover:text-stone-600 border-stone-100 bg-white hover:bg-stone-50'
+                  }`}
+                  title="הסבר על כללי המלצת ה-AI לחיי מדף"
+                >
+                  <Eye className="w-4 h-4" />
+                </button>
+              </div>
             </div>
+
+            <AnimatePresence>
+              {showShelfLifeRules && (
+                <motion.div
+                  initial={{ opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: 'auto' }}
+                  exit={{ opacity: 0, height: 0 }}
+                  className="mb-6 overflow-hidden"
+                >
+                  <div className="bg-emerald-50/40 border border-emerald-100/60 p-5 rounded-3xl text-right">
+                    <h6 className="text-xs font-black text-emerald-800 mb-2 flex items-center gap-1.5">
+                      <Eye className="w-4 h-4" />
+                      כללי המלצת AI למידע ותאריכי תפוגה במתכון:
+                    </h6>
+                    <ul className="text-[11px] text-emerald-700/90 leading-relaxed font-semibold list-disc list-inside space-y-1.5">
+                      <li><strong className="text-emerald-900">הערכת פרמטרי שימור כימיים ופיזיקליים:</strong> אנליזה של רמות ה-pH (חומציות) המוערכות, אחוז המלחים והסוכרים, וחומרים משמרים פעילים לקביעת זמינות המים ($a_w$) ורגישות המוצר לקלקול מיקרוביולוגי.</li>
+                      <li><strong className="text-emerald-950">סיווג רגישות המזון וקביעת סוג ההצהרה:</strong> הבחנה חוקית בין מוצרים רגישים המתקלקלים במהירות הדורשים הצהרת "לשימוש עד" (Use By) לבין מוצרים יציבים שאינם מהווים סכנה בריאותית מהירה, הדורשים "עדיף להשתמש לפני" (Best Before).</li>
+                      <li><strong className="text-emerald-900">קביעת תנאי אחסון מבוססי שרשרת קור:</strong> הגדרת טמפרטורה ותנאי סביבה מדויקים (קירור 0-4°C, הגנה מאור שמש, הקפאה במינוס 18°C) להבטחת בטיחות המוצר.</li>
+                      <li><strong className="text-emerald-900">פרוטוקול קלקול לאחר פתיחה (Period After Opening):</strong> הערכת קצב חדירת החמצן והלחות הלא-רצויה לאחר הסרת החותם, לגזירת המלצה מספרית על ימי השימוש המרביים שנותרו למוצר לאחר פתיחתו הראשונה.</li>
+                    </ul>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
 
             <AnimatePresence>
               {shelfLifeAiRecommendation && (
@@ -6941,6 +7308,24 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                 </div>
               </div>
             </div>
+
+            {/* Toggle: "The date is imprinted on the packaging" */}
+            <div className="flex items-center gap-3 bg-stone-50/55 p-4 rounded-2xl border border-stone-100/80 shadow-inner max-w-xl mt-6">
+              <input 
+                type="checkbox"
+                id="isDateOmitedWithImprintText"
+                checked={isDateOmitedWithImprintText}
+                onChange={(e) => setIsDateOmitedWithImprintText(e.target.checked)}
+                className="w-4.5 h-4.5 rounded text-emerald-600 border-stone-300 focus:ring-emerald-500/20 cursor-pointer"
+              />
+              <label 
+                htmlFor="isDateOmitedWithImprintText" 
+                className="text-xs font-bold text-stone-700 select-none cursor-pointer flex flex-col text-right pr-1"
+              >
+                <span>סמן שהטקסט הבא יופיע בתווית במקום התאריכים: "התאריך מוטבע על גבי האריזה"</span>
+                <span className="text-[10px] text-stone-400 font-normal mt-0.5 leading-relaxed">לדוגמה במקום תאריך מחושב יוצג: לשימוש עד: התאריך מוטבע על גבי האריזה</span>
+              </label>
+            </div>
           </div>
 
           {/* Section 4: Producer / Marketer / Importer Details */}
@@ -7230,6 +7615,8 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                   onDeclarationsChange={(newDecs) => setSelectedDeclarations(newDecs)}
                   isPrintExpirationEnabled={isPrintExpirationEnabled}
                   setIsPrintExpirationEnabled={setIsPrintExpirationEnabled}
+                  isDateOmitedWithImprintText={isDateOmitedWithImprintText}
+                  setIsDateOmitedWithImprintText={setIsDateOmitedWithImprintText}
                   shelfLifeAiRecommendation={shelfLifeAiRecommendation}
                   isShelfLifeFromAi={isShelfLifeFromAi}
                   calorieCalculationMethod={calorieCalculationMethod}
@@ -7423,7 +7810,13 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                     <div style={{ fontWeight: 'bold', marginBottom: '0.5mm' }}>תאריכי ייצור ותפוגה:</div>
                     תאריך ייצור: {new Date().toLocaleDateString('he-IL')}
                     <br />
-                    {useByDays ? (
+                    {isDateOmitedWithImprintText ? (
+                      bestBeforeDays ? (
+                        <span>עדיף להשתמש לפני: התאריך מוטבע על גבי האריזה</span>
+                      ) : (
+                        <span>לשימוש עד: התאריך מוטבע על גבי האריזה</span>
+                      )
+                    ) : useByDays ? (
                       <span>לשימוש עד: {new Date(Date.now() + useByDays * 86400000).toLocaleDateString('he-IL')}</span>
                     ) : bestBeforeDays ? (
                       <span>עדיף להשתמש לפני: {new Date(Date.now() + bestBeforeDays * 86400000).toLocaleDateString('he-IL')}</span>

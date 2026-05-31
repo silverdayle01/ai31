@@ -100,6 +100,14 @@ export interface Recipe {
     arabicEnabled?: boolean;
     calorieCalculationMethod?: 'standard' | 'formulated';
     showNonMandatoryNutrients?: boolean;
+    isDateOmitedWithImprintText?: boolean;
+    printExpirationEnabled?: boolean;
+    printIngredientsEnabled?: boolean;
+    printLabelEnabled?: boolean;
+    printAllergensEnabled?: boolean;
+    printDeclarationsEnabled?: boolean;
+    printKosherEnabled?: boolean;
+    printEntitiesEnabled?: boolean;
   };
   createdAt?: any;
   updatedAt?: any;

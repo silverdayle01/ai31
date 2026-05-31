@@ -2,7 +2,7 @@ import express from "express";
 import { createServer as createViteServer } from "vite";
 import path from "path";
 import { fileURLToPath } from "url";
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenAI, Type } from "@google/genai";
 import dotenv from "dotenv";
 import moduleLib from "module";
 
@@ -10,6 +10,33 @@ dotenv.config();
 
 const app = express();
 const PORT = 3000;
+
+// Helper to map string types to GoogleGenAI Type enums
+const mapStringToSchemaType = (schema: any): any => {
+  if (!schema || typeof schema !== "object") return schema;
+
+  const result = { ...schema };
+  if (typeof result.type === "string") {
+    const typeUpper = result.type.toUpperCase();
+    if (typeUpper in Type) {
+      result.type = Type[typeUpper as keyof typeof Type];
+    }
+  }
+
+  if (result.properties) {
+    const mappedProps: any = {};
+    for (const key of Object.keys(result.properties)) {
+      mappedProps[key] = mapStringToSchemaType(result.properties[key]);
+    }
+    result.properties = mappedProps;
+  }
+
+  if (result.items) {
+    result.items = mapStringToSchemaType(result.items);
+  }
+
+  return result;
+};
 
 // Initialize Gemini
 const ai = new GoogleGenAI({
@@ -285,6 +312,10 @@ app.get("/api/font-standards", (req, res) => {
       
       if (!prompt) {
         return res.status(400).json({ error: "Prompt is required" });
+      }
+
+      if (config.responseSchema) {
+        config.responseSchema = mapStringToSchemaType(config.responseSchema);
       }
 
       const result = await retryWithBackoff(() => ai.models.generateContent({

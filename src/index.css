@@ -58,6 +58,22 @@
   }
 }
 
+/* Sleek Scrollbar for Sticker Preview */
+.custom-sticker-scrollbar::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+.custom-sticker-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+.custom-sticker-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(0, 0, 0, 0.15) !important;
+  border-radius: 99px;
+}
+.custom-sticker-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgba(0, 0, 0, 0.3) !important;
+}
+
 /* Custom Scrollbar */
 ::-webkit-scrollbar {
   width: 8px;

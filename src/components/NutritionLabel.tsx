@@ -3,7 +3,7 @@ import { db } from '../firebase';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
-import { X, Info, ChevronDown, ChevronUp, FileText, Maximize2, Minimize2, LayoutGrid, ShieldAlert, Download, Layers, Sparkles, Loader2, Calendar, Clock, Printer, CheckCircle2, Building2, Plus, Minus } from 'lucide-react';
+import { X, Info, ChevronDown, ChevronUp, FileText, Maximize2, Minimize2, LayoutGrid, ShieldAlert, Download, Layers, Sparkles, Loader2, Calendar, Clock, Printer, CheckCircle2, Building2, Plus, Minus, Eye, FileCode } from 'lucide-react';
 import { ALL_NUTRIENTS } from '../constants/nutrients';
 import { NUTRITION_LABELING_REQUIREMENTS, LabelRequirement } from '../constants/labelingRequirements';
 import { RecipeIngredient, EntityDetail, CustomServing } from '../types';
@@ -46,6 +46,8 @@ interface NutritionLabelProps {
   setIsPrintDeclarationsEnabled?: (enabled: boolean) => void;
   isPrintExpirationEnabled?: boolean;
   setIsPrintExpirationEnabled?: (enabled: boolean) => void;
+  isDateOmitedWithImprintText?: boolean;
+  setIsDateOmitedWithImprintText?: (enabled: boolean) => void;
   isPrintKosherEnabled?: boolean;
   setIsPrintKosherEnabled?: (enabled: boolean) => void;
   isPrintEntitiesEnabled?: boolean;
@@ -206,6 +208,8 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
   isShelfLifeFromAi = false,
   isPrintExpirationEnabled = true,
   setIsPrintExpirationEnabled,
+  isDateOmitedWithImprintText = false,
+  setIsDateOmitedWithImprintText,
   isPrintKosherEnabled = true,
   setIsPrintKosherEnabled,
   isPrintEntitiesEnabled = true,
@@ -225,11 +229,107 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
   const [zoomLevel, setZoomLevel] = useState(1);
   const [isGuideZoomed, setIsGuideZoomed] = useState(false);
   const [isArabicEnabled, setIsArabicEnabled] = useState(isArabicEnabledProp);
+  const [showPackagingRules, setShowPackagingRules] = useState(false);
+  const [viewMode, setViewMode] = useState<'html' | 'svg'>('html');
+  const baseWidth = 600;
 
   const [fopSugarOverride, setFopSugarOverride] = useState<boolean | null>(null);
   const [fopSodiumOverride, setFopSodiumOverride] = useState<boolean | null>(null);
   const [fopSatFatOverride, setFopSatFatOverride] = useState<boolean | null>(null);
   const [fopGreenSelected, setFopGreenSelected] = useState<boolean>(false);
+
+  const [fopSugarScale, setFopSugarScale] = useState<number>(1.0);
+  const [fopSatFatScale, setFopSatFatScale] = useState<number>(1.0);
+  const [fopSodiumScale, setFopSodiumScale] = useState<number>(1.0);
+  const [fopGreenScale, setFopGreenScale] = useState<number>(1.0);
+
+  // Dynamic scaling SVG helpers for download
+  const getSugarSvgWithScale = (scale: number) => {
+    const size = Math.round(150 * scale);
+    return sugarSvgContent
+      .replace(/width="[0-9%pxtem]+"|width='[0-9%pxtem]+/g, `width="${size}"`)
+      .replace(/height="[0-9%pxtem]+"|height='[0-9%pxtem]+/g, `height="${size}"`);
+  };
+
+  const getSatFatSvgWithScale = (scale: number) => {
+    const size = Math.round(150 * scale);
+    return `<?xml version="1.0" encoding="utf-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 100 100" style="direction: rtl;">
+  <circle cx="50" cy="50" r="46" fill="#e1251b" />
+  <circle cx="50" cy="50" r="28" fill="#ffffff" />
+  <path id="fat-path-top" d="M 12 50 A 38 38 0 0 1 88 50" fill="none" />
+  <path id="fat-path-bottom" d="M 88 50 A 38 38 0 0 1 12 50" fill="none" />
+  <text fill="#ffffff" fontSize="11" fontWeight="900" fontFamily="system-ui, -apple-system, Arial, sans-serif" letterSpacing="0.2">
+    <textPath href="#fat-path-top" startOffset="50%" textAnchor="middle">שומן רווי</textPath>
+  </text>
+  <text fill="#ffffff" fontSize="10.5" fontWeight="900" fontFamily="system-ui, -apple-system, Arial, sans-serif" letterSpacing="0.2">
+    <textPath href="#fat-path-bottom" startOffset="50%" textAnchor="middle">בכמות גבוהה</textPath>
+  </text>
+  <path d="M 32,65 Q 50,65 68,65" stroke="#e1251b" strokeWidth="3" strokeLinecap="round" />
+  <rect x="36" y="50" width="28" height="11" rx="2" fill="none" stroke="#e1251b" strokeWidth="2.5" />
+  <path d="M 40,54 L 72,40 C 74,39 76,41 76,43 C 76,45 74,47 72,48 L 46,57 Z" fill="#e1251b" stroke="#ffffff" strokeWidth="0.5" />
+</svg>`;
+  };
+
+  const getSodiumSvgWithScale = (scale: number) => {
+    const size = Math.round(150 * scale);
+    return `<?xml version="1.0" encoding="utf-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 100 100" style="direction: rtl;">
+  <circle cx="50" cy="50" r="46" fill="#e1251b" />
+  <circle cx="50" cy="50" r="28" fill="#ffffff" />
+  <path id="sodium-path-top" d="M 12 50 A 38 38 0 0 1 88 50" fill="none" />
+  <path id="sodium-path-bottom" d="M 88 50 A 38 38 0 0 1 12 50" fill="none" />
+  <text fill="#ffffff" fontSize="13" fontWeight="900" fontFamily="system-ui, -apple-system, Arial, sans-serif" letterSpacing="0.5">
+    <textPath href="#sodium-path-top" startOffset="50%" textAnchor="middle">נתרן</textPath>
+  </text>
+  <text fill="#ffffff" fontSize="10.5" fontWeight="900" fontFamily="system-ui, -apple-system, Arial, sans-serif" letterSpacing="0.2">
+    <textPath href="#sodium-path-bottom" startOffset="50%" textAnchor="middle">בכמות גבוהה</textPath>
+  </text>
+  <path d="M 42,42 L 46,42 Q 50,38 54,42 L 58,42 L 61,64 Q 61,67 58,67 L 42,67 Q 39,67 39,64 Z" fill="none" stroke="#e1251b" strokeWidth="2.5" />
+  <path d="M 44,42 C 44,38 56,38 56,42 Z" fill="#e1251b" />
+  <circle cx="47" cy="40" r="1.2" fill="#ffffff" />
+  <circle cx="50" cy="39" r="1.2" fill="#ffffff" />
+  <circle cx="53" cy="40" r="1.2" fill="#ffffff" />
+  <line x1="45" y1="46" x2="45" y2="63" stroke="#e1251b" strokeWidth="2" strokeLinecap="round" />
+  <line x1="50" y1="46" x2="50" y2="63" stroke="#e1251b" strokeWidth="2" strokeLinecap="round" />
+  <line x1="55" y1="46" x2="55" y2="63" stroke="#e1251b" strokeWidth="2" strokeLinecap="round" />
+</svg>`;
+  };
+
+  const getGreenSvgWithScale = (scale: number) => {
+    const size = Math.round(150 * scale);
+    if (greenSvgContent) {
+      return greenSvgContent
+        .replace(/width="[0-9%pxtem]+"|width='[0-9%pxtem]+/g, `width="${size}"`)
+        .replace(/height="[0-9%pxtem]+"|height='[0-9%pxtem]+/g, `height="${size}"`);
+    }
+    return `<?xml version="1.0" encoding="utf-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 100 100" style="direction: rtl;">
+  <circle cx="50" cy="50" r="46" fill="#008a45" />
+  <circle cx="50" cy="50" r="28" fill="#ffffff" />
+  <path id="green-path-top" d="M 12 50 A 38 38 0 0 1 88 50" fill="none" />
+  <path id="green-path-bottom" d="M 88 50 A 38 38 0 0 1 12 50" fill="none" />
+  <text fill="#ffffff" fontSize="13" fontWeight="900" fontFamily="system-ui, -apple-system, Arial, sans-serif" letterSpacing="0.5">
+    <textPath href="#green-path-top" startOffset="50%" textAnchor="middle">בחר ירוק</textPath>
+  </text>
+  <text fill="#ffffff" fontSize="11" fontWeight="900" fontFamily="system-ui, -apple-system, Arial, sans-serif" letterSpacing="0.2">
+    <textPath href="#green-path-bottom" startOffset="50%" textAnchor="middle">הבחירה הבריאה</textPath>
+  </text>
+  <path d="M 35 52 L 45 62 L 65 38" stroke="#008a45" strokeWidth="6" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+</svg>`;
+  };
+
+  const downloadSvgFile = (svgContent: string, fileName: string) => {
+    const blob = new Blob([svgContent], { type: 'image/svg+xml;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
 
   // Default SVG representation for Israel's "high sugar" stamp
   const DEFAULT_SUGAR_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="148" height="148" viewBox="0 0 148 148" version="1.1">
@@ -260,6 +360,20 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
 
   const [sugarSvgContent, setSugarSvgContent] = useState<string>(DEFAULT_SUGAR_SVG);
   const [sugarDownloadUrl, setSugarDownloadUrl] = useState<string>('/sugar_high.svg');
+  const [greenSvgContent, setGreenSvgContent] = useState<string>('');
+
+  // Fetch the green stamp SVG as raw string on mount
+  useEffect(() => {
+    fetch('/green_stamp.svg')
+      .then(res => res.text())
+      .then(text => {
+        if (text && text.trim().startsWith('<svg')) {
+          setGreenSvgContent(text);
+          console.log("Loaded green stamp SVG from /green_stamp.svg");
+        }
+      })
+      .catch(err => console.warn("Failed to load /green_stamp.svg dynamically:", err));
+  }, []);
 
   // Load high sugar sticker asset from Firestore, auto-seeding it if it doesn't exist
   useEffect(() => {
@@ -332,8 +446,8 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
     );
   };
 
-  const renderSodiumStamp = (_scale: number = 1) => {
-    const size = 150;
+  const renderSodiumStamp = (scale: number = 1) => {
+    const size = 150 * scale;
     return (
       <svg width={size} height={size} viewBox="0 0 100 100" className="inline-block" style={{ direction: 'rtl' }}>
         <circle cx="50" cy="50" r="46" fill="#e1251b" />
@@ -358,8 +472,8 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
     );
   };
 
-  const renderSatFatStamp = (_scale: number = 1) => {
-    const size = 150;
+  const renderSatFatStamp = (scale: number = 1) => {
+    const size = 150 * scale;
     return (
       <svg width={size} height={size} viewBox="0 0 100 100" className="inline-block" style={{ direction: 'rtl' }}>
         <circle cx="50" cy="50" r="46" fill="#e1251b" />
@@ -381,12 +495,25 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
 
   const renderGreenStamp = (scale: number = 1) => {
     const size = 150 * scale;
+    if (greenSvgContent) {
+      const scaledSvg = greenSvgContent
+        .replace(/width="[0-9%pxtem]+"|width='[0-9%pxtem]+'/g, `width="${size}"`)
+        .replace(/height="[0-9%pxtem]+"|height='[0-9%pxtem]+'/g, `height="${size}"`);
+      return (
+        <div 
+          className="inline-block"
+          style={{ width: `${size}px`, height: `${size}px` }}
+          dangerouslySetInnerHTML={{ __html: scaledSvg }}
+        />
+      );
+    }
     return (
       <img
         src="/green_stamp.svg"
         alt="הסימון הירוק"
         style={{ width: `${size}px`, height: `${size}px` }}
         className="inline-block"
+        referrerPolicy="no-referrer"
       />
     );
   };
@@ -410,7 +537,15 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
   const showSodium = fopSodiumOverride !== null ? fopSodiumOverride : sysHighSodium;
   const showSatFat = fopSatFatOverride !== null ? fopSatFatOverride : sysHighSatFat;
 
-  const renderFopStamps = (isForPrint: boolean = false, scale: number = 1) => {
+  const getFopRegulationsBaseMm = () => {
+    const area = ((flatDims.width || 80) * (flatDims.height || 60)) / 100;
+    if (area > 320) return 25;
+    if (area > 120) return 20;
+    if (area > 20) return 15;
+    return 11;
+  };
+
+  const renderFopStamps = (isForSim: boolean = false, scale: number = 1) => {
     const showSugar = fopSugarOverride !== null ? fopSugarOverride : sysHighSugar;
     const showSodium = fopSodiumOverride !== null ? fopSodiumOverride : sysHighSodium;
     const showSatFat = fopSatFatOverride !== null ? fopSatFatOverride : sysHighSatFat;
@@ -418,31 +553,48 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
 
     if (!showSugar && !showSodium && !showSatFat && !showGreen) return null;
 
+    const baseMm = getFopRegulationsBaseMm();
+
+    const getStampScale = (userScale: number) => {
+      if (isForSim) {
+        // Pixel size at actual simulator sizing is (baseMm * userScale * pxPerMm)
+        // Since original design diameter size in code is 150px:
+        return (baseMm * userScale * pxPerMm) / 150;
+      } else {
+        // Normal rendering scales stage proportionally
+        return (baseMm * userScale * scale * 2.8) / 150;
+      }
+    };
+
     return (
       <div 
         className="fop-stamps-container flex items-center justify-center gap-4 flex-wrap select-none" 
         style={{ 
-          marginTop: `${15 * scale}px`, 
-          marginBottom: `${15 * scale}px`,
-          padding: `${8 * scale}px`,
+          marginTop: `${15 * (isForSim ? 1 : scale)}px`, 
+          marginBottom: `${15 * (isForSim ? 1 : scale)}px`,
+          padding: `${8 * (isForSim ? 1 : scale)}px`,
           backgroundColor: '#ffffff',
-          borderRadius: `${12 * scale}px`,
-          border: isForPrint ? 'none' : '1px dashed rgba(0,0,0,0.1)'
+          borderRadius: `${12 * (isForSim ? 1 : scale)}px`,
+          border: 'none'
         }}
         dir="rtl"
       >
-        {showSugar && renderSugarStamp(scale)}
-        {showSatFat && renderSatFatStamp(scale)}
-        {showSodium && renderSodiumStamp(scale)}
-        {showGreen && renderGreenStamp(scale)}
+        {showSugar && renderSugarStamp(getStampScale(fopSugarScale))}
+        {showSatFat && renderSatFatStamp(getStampScale(fopSatFatScale))}
+        {showSodium && renderSodiumStamp(getStampScale(fopSodiumScale))}
+        {showGreen && renderGreenStamp(getStampScale(fopGreenScale))}
       </div>
     );
   };
 
-  const [packagingType, setPackagingType] = useState<'box' | 'cylinder' | 'flat'>('box');
+  const [packagingType, setPackagingType] = useState<'box' | 'cylinder' | 'flat'>('flat');
   const [boxDims, setBoxDims] = useState({ length: 0, height: 0, depth: 0 });
   const [cylinderDims, setCylinderDims] = useState({ diameter: 0, height: 0 });
   const [flatDims, setFlatDims] = useState({ width: 0, height: 0 });
+  
+  const [pxPerMm, setPxPerMm] = useState<number>(2.0);
+  const [isResizing, setIsResizing] = useState(false);
+  const resizeRef = useRef<{ startX: number; startY: number; startW: number; startH: number } | null>(null);
   
   const [isAiRecommending, setIsAiRecommending] = useState(false);
   const [fontStandards, setFontStandards] = useState<any[]>([]);
@@ -472,26 +624,22 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
       const recommendation = await packagingAi.current.recommendPackaging(recipeName || '', recipeDescription || '', weight);
       
       if (recommendation) {
-        setPackagingType(recommendation.packaging_type);
+        setPackagingType('flat');
         setAiExplanation(recommendation.explanation);
         
+        let w = 0;
+        let h = 0;
         if (recommendation.packaging_type === 'box') {
-          setBoxDims({
-            length: recommendation.dimensions.length || 0,
-            height: recommendation.dimensions.height || 0,
-            depth: recommendation.dimensions.depth || 0
-          });
+          w = recommendation.dimensions.length || 0;
+          h = recommendation.dimensions.height || 0;
         } else if (recommendation.packaging_type === 'cylinder') {
-          setCylinderDims({
-            diameter: recommendation.dimensions.diameter || 0,
-            height: recommendation.dimensions.height || 0
-          });
-        } else if (recommendation.packaging_type === 'flat') {
-          setFlatDims({
-            width: recommendation.dimensions.width || 0,
-            height: recommendation.dimensions.height || 0
-          });
+          w = recommendation.dimensions.diameter || 0;
+          h = recommendation.dimensions.height || 0;
+        } else {
+          w = recommendation.dimensions.width || 0;
+          h = recommendation.dimensions.height || 0;
         }
+        setFlatDims({ width: w, height: h });
       }
     } catch (error: any) {
       console.error("AI Packaging Recommendation failed:", error);
@@ -513,6 +661,58 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
       setIsAiRecommending(false);
     }
   };
+
+  const startResize = (e: React.MouseEvent | React.TouchEvent) => {
+    e.preventDefault();
+    const clientX = 'touches' in e ? e.touches[0].clientX : e.clientX;
+    const clientY = 'touches' in e ? e.touches[0].clientY : e.clientY;
+    
+    setIsResizing(true);
+    resizeRef.current = {
+      startX: clientX,
+      startY: clientY,
+      startW: flatDims.width || 80,
+      startH: flatDims.height || 60,
+    };
+  };
+
+  useEffect(() => {
+    if (!isResizing) return;
+
+    const handleMouseMove = (e: MouseEvent | TouchEvent) => {
+      if (!resizeRef.current) return;
+      const clientX = 'touches' in e ? e.touches[0].clientX : (e as MouseEvent).clientX;
+      const clientY = 'touches' in e ? e.touches[0].clientY : (e as MouseEvent).clientY;
+      
+      const deltaX = clientX - resizeRef.current.startX;
+      const deltaY = clientY - resizeRef.current.startY;
+      
+      const deltaW = deltaX / pxPerMm;
+      const deltaH = deltaY / pxPerMm;
+      
+      const newWidth = Math.max(10, Math.min(400, Math.round(resizeRef.current.startW + deltaW)));
+      const newHeight = Math.max(10, Math.min(400, Math.round(resizeRef.current.startH + deltaH)));
+      
+      setFlatDims({ width: newWidth, height: newHeight });
+    };
+
+    const handleMouseUp = () => {
+      setIsResizing(false);
+      resizeRef.current = null;
+    };
+
+    window.addEventListener('mousemove', handleMouseMove);
+    window.addEventListener('mouseup', handleMouseUp);
+    window.addEventListener('touchmove', handleMouseMove);
+    window.addEventListener('touchend', handleMouseUp);
+
+    return () => {
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('mouseup', handleMouseUp);
+      window.removeEventListener('touchmove', handleMouseMove);
+      window.removeEventListener('touchend', handleMouseUp);
+    };
+  }, [isResizing, pxPerMm]);
 
   // Sync prop with local state if prop changes
   React.useEffect(() => {
@@ -701,10 +901,22 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
       >
         <div style={{ marginBottom: `${4 * scaleFactor}px` }}>
           <span style={{ fontWeight: 'bold' }}>תאריך ייצור: </span>
-          <span>{prodDate.toLocaleDateString('he-IL')}</span>
+          <span>{isDateOmitedWithImprintText ? 'התאריך מוטבע על גבי האריזה' : prodDate.toLocaleDateString('he-IL')}</span>
         </div>
-        <div style={{ marginBottom: hasUseBy || hasBestBefore ? `${4 * scaleFactor}px` : '0' }}>
-          {hasUseBy ? (
+        <div style={{ marginBottom: (hasUseBy || hasBestBefore || isDateOmitedWithImprintText) ? `${4 * scaleFactor}px` : '0' }}>
+          {isDateOmitedWithImprintText ? (
+            hasBestBefore ? (
+              <>
+                <span style={{ fontWeight: 'bold' }}>עדיף להשתמש לפני: </span>
+                <span style={{ fontWeight: 'bold' }}>התאריך מוטבע על גבי האריזה</span>
+              </>
+            ) : (
+              <>
+                <span style={{ fontWeight: 'bold' }}>לשימוש עד: </span>
+                <span style={{ fontWeight: 'bold' }}>התאריך מוטבע על גבי האריזה</span>
+              </>
+            )
+          ) : hasUseBy ? (
             <>
               <span style={{ fontWeight: 'bold' }}>לשימוש עד: </span>
               <span style={{ fontWeight: '900', textDecorationLine: 'underline', textDecorationThickness: `${1.5 * scaleFactor}px`, textDecorationColor: 'black' }}>{addDays(prodDate, useByDays)}</span>
@@ -939,37 +1151,37 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
       // Calculate panels based on type
       if (packagingType === 'box') {
         const { length, height, depth } = boxDims;
-        totalWidthMm = 2 * (length + depth) * 10;
-        totalHeightMm = height * 10;
+        totalWidthMm = 2 * (length + depth);
+        totalHeightMm = height;
         panels = [
-          { name: 'צד א\'', width: depth * 10, height: totalHeightMm, x: 0, type: 'secondary' },
-          { name: 'חזית', width: length * 10, height: totalHeightMm, x: depth * 10, type: 'front' },
-          { name: 'צד ב\'', width: depth * 10, height: totalHeightMm, x: (depth + length) * 10, type: 'secondary' },
-          { name: 'גב', width: length * 10, height: totalHeightMm, x: (2 * depth + length) * 10, type: 'back' },
+          { name: 'צד א\'', width: depth, height: totalHeightMm, x: 0, type: 'secondary' },
+          { name: 'חזית', width: length, height: totalHeightMm, x: depth, type: 'front' },
+          { name: 'צד ב\'', width: depth, height: totalHeightMm, x: (depth + length), type: 'secondary' },
+          { name: 'גב', width: length, height: totalHeightMm, x: (2 * depth + length), type: 'back' },
         ];
       } else if (packagingType === 'cylinder') {
         const { diameter, height } = cylinderDims;
-        totalWidthMm = Math.PI * diameter * 10;
-        totalHeightMm = height * 10;
+        totalWidthMm = Math.PI * diameter;
+        totalHeightMm = height;
         panels = [
           { name: 'חזית/מעטפת', width: totalWidthMm * 0.4, height: totalHeightMm, x: totalWidthMm * 0.3, type: 'front' },
           { name: 'מידע', width: totalWidthMm * 0.6, height: totalHeightMm, x: 0, type: 'back' }
         ];
       } else { // flat
         const { width, height } = flatDims;
-        totalWidthMm = 2 * width * 10;
-        totalHeightMm = height * 10;
+        totalWidthMm = 2 * width;
+        totalHeightMm = height;
         panels = [
-          { name: 'חזית', width: width * 10, height: totalHeightMm, x: 0, type: 'front' },
-          { name: 'גב', width: width * 10, height: totalHeightMm, x: width * 10, type: 'back' }
+          { name: 'חזית', width: width, height: totalHeightMm, x: 0, type: 'front' },
+          { name: 'גב', width: width, height: totalHeightMm, x: width, type: 'back' }
         ];
       }
 
-      // Calculate Front Area for font rules
+      // Calculate Front Area for font rules (converting from mm² to cm²)
       let frontAreaCm2 = 0;
-      if (packagingType === 'box') frontAreaCm2 = boxDims.length * boxDims.height;
-      else if (packagingType === 'cylinder') frontAreaCm2 = cylinderDims.diameter * cylinderDims.height;
-      else frontAreaCm2 = flatDims.width * flatDims.height;
+      if (packagingType === 'box') frontAreaCm2 = (boxDims.length * boxDims.height) / 100;
+      else if (packagingType === 'cylinder') frontAreaCm2 = (cylinderDims.diameter * cylinderDims.height) / 100;
+      else frontAreaCm2 = (flatDims.width * flatDims.height) / 100;
 
       // Find relevant standard
       const netWeight = totalWeight || 0;
@@ -1239,17 +1451,25 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
           if (isPrintExpirationEnabled) {
             const prodDate = productionDate ? new Date(productionDate) : new Date();
             let expiryStr = '____';
-            if (useByDays) {
+            let labelType = 'תוקף';
+            let prodDateStr = prodDate.toLocaleDateString('he-IL');
+            if (isDateOmitedWithImprintText) {
+              expiryStr = 'התאריך מוטבע על גבי האריזה';
+              prodDateStr = 'התאריך מוטבע על גבי האריזה';
+              labelType = bestBeforeDays ? 'עדיף להשתמש לפני' : 'לשימוש עד';
+            } else if (useByDays) {
               const d = new Date(prodDate); d.setDate(d.getDate() + useByDays);
               expiryStr = d.toLocaleDateString('he-IL');
+              labelType = 'לשימוש עד';
             } else if (bestBeforeDays) {
               const d = new Date(prodDate); d.setDate(d.getDate() + bestBeforeDays);
               expiryStr = d.toLocaleDateString('he-IL');
+              labelType = 'עדיף להשתמש לפני';
             }
             const dateEl = document.createElement('div');
             dateEl.style.fontSize = `${fonts.date}mm`;
             dateEl.style.marginBottom = '1mm';
-            dateEl.innerHTML = `<b>ייצור:</b> ${prodDate.toLocaleDateString('he-IL')} | <b>תוקף:</b> ${expiryStr}`;
+            dateEl.innerHTML = `<b>ייצור:</b> ${prodDateStr} | <b>${labelType}:</b> ${expiryStr}`;
             infoFooter.appendChild(dateEl);
           }
 
@@ -1273,22 +1493,28 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
             expSection.style.borderLeft = '1mm solid #eee';
             
             const prodDate = productionDate ? new Date(productionDate) : new Date();
-            const dateStr = prodDate.toLocaleDateString('he-IL');
+            const dateStr = isDateOmitedWithImprintText ? 'התאריך מוטבע על גבי האריזה' : prodDate.toLocaleDateString('he-IL');
             
             let expiryStr = '____';
-            if (useByDays) {
+            let labelType = 'תוקף';
+            if (isDateOmitedWithImprintText) {
+              expiryStr = 'התאריך מוטבע על גבי האריזה';
+              labelType = bestBeforeDays ? 'עדיף להשתמש לפני' : 'לשימוש עד';
+            } else if (useByDays) {
               const d = new Date(prodDate);
               d.setDate(d.getDate() + useByDays);
               expiryStr = d.toLocaleDateString('he-IL');
+              labelType = 'לשימוש עד';
             } else if (bestBeforeDays) {
               const d = new Date(prodDate);
               d.setDate(d.getDate() + bestBeforeDays);
               expiryStr = d.toLocaleDateString('he-IL');
+              labelType = 'עדיף להשתמש לפני';
             }
 
             expSection.innerHTML = `
               <div><strong>תאריך ייצור:</strong> ${dateStr}</div>
-              <div style="margin-top:1mm"><strong>תוקף:</strong> ${expiryStr}</div>
+              <div style="margin-top:1mm"><strong>${labelType}:</strong> ${expiryStr}</div>
             `;
             panelDiv.appendChild(expSection);
           }
@@ -1339,19 +1565,49 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
         logging: false,
         backgroundColor: '#ffffff',
         onclone: (clonedDoc) => {
-          const styles = clonedDoc.getElementsByTagName('style');
-          for (let i = 0; i < styles.length; i++) {
-            const s = styles[i];
-            if (s.innerHTML.includes('oklch')) {
-              s.innerHTML = s.innerHTML.replace(/oklch\([^)]+\)/g, '#1e293b');
+          // Comprehensive override of oklch-based Tailwind base vars so computed styles fallback safely
+          const styleOverride = clonedDoc.createElement('style');
+          styleOverride.textContent = `
+            :root, * {
+              --background: #ffffff !important;
+              --foreground: #0f172a !important;
+              --card: #ffffff !important;
+              --card-foreground: #0f172a !important;
+              --border: #e2e8f0 !important;
+              --input: #e2e8f0 !important;
             }
-          }
+          `;
+          clonedDoc.head.appendChild(styleOverride);
+
+          // Deep clean all stylesheets
+          const styles = clonedDoc.querySelectorAll('style');
+          styles.forEach(s => {
+            if (s.textContent?.includes('oklch') || s.textContent?.includes('oklab')) {
+              s.textContent = s.textContent
+                .replace(/oklch\s*\([^)]+\)/g, '#1e293b')
+                .replace(/oklab\s*\([^)]+\)/g, '#1e293b');
+            }
+          });
+
+          // Inline styles scan & sanitize
+          const elementsWithInlineStyle = clonedDoc.querySelectorAll('[style]');
+          elementsWithInlineStyle.forEach(el => {
+            const styleAttr = el.getAttribute('style') || '';
+            if (styleAttr.includes('oklch') || styleAttr.includes('oklab')) {
+              el.setAttribute('style', styleAttr
+                .replace(/oklch\s*\([^)]+\)/g, '#1e293b')
+                .replace(/oklab\s*\([^)]+\)/g, '#1e293b'));
+            }
+          });
+
           const links = clonedDoc.getElementsByTagName('link');
           for (let i = links.length - 1; i >= 0; i--) {
-            if (links[i].rel === 'stylesheet') {
-              links[i].parentNode?.removeChild(links[i]);
+            const l = links[i];
+            if (l.rel === 'stylesheet') {
+              l.remove();
             }
           }
+
           const cloneContainer = clonedDoc.getElementById('pdf-packaging-1-1');
           if (cloneContainer) {
             cloneContainer.style.position = 'relative';
@@ -1373,6 +1629,1323 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
       document.body.removeChild(container);
     } catch (error) {
       console.error('Error in packaging 1:1 PDF:', error);
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleExportThermalStickerPDF = async () => {
+    setIsSaving(true);
+    try {
+      const html2canvas = (await import('html2canvas')).default;
+      const { jsPDF } = await import('jspdf');
+
+      // Create a temporary container styled exactly as an elegant 100x150 mm direct thermal sticker
+      const container = document.createElement('div');
+      container.setAttribute('id', 'thermal-sticker-export-container');
+      container.style.position = 'absolute';
+      container.style.left = '-9999px';
+      container.style.top = '0';
+      container.style.width = '100mm';
+      container.style.height = '150mm';
+      container.style.padding = '4mm';
+      container.style.boxSizing = 'border-box';
+      container.style.background = 'white';
+      container.style.color = 'black';
+      container.style.fontFamily = 'Arial, sans-serif';
+      container.style.direction = 'rtl';
+      container.style.border = '0.4mm solid black';
+      container.style.display = 'flex';
+      container.style.flexDirection = 'column';
+      container.style.justifyContent = 'space-between';
+      container.style.alignItems = 'stretch';
+      container.style.overflow = 'hidden';
+
+      // Assemble content inside container
+      // 1. Header (Name, Arabic, Weight)
+      const headerHtml = `
+        <div style="border-bottom: 2px solid black; padding-bottom: 2mm; margin-bottom: 2mm; text-align: right;">
+          <h1 style="font-size: 13pt; font-weight: 900; margin: 0; color: black; line-height: 1.2;">
+            ${recipeName || 'שם מוצר'}
+          </h1>
+          ${isArabicEnabledProp && arabicName ? `
+            <h2 style="font-size: 10pt; font-weight: bold; margin: 1mm 0 0 0; color: #444; line-height: 1.2;">
+              ${arabicName}
+            </h2>
+          ` : ''}
+          <div style="font-size: 9.5pt; font-weight: bold; margin-top: 2mm; color: black;">
+            תכולה נטו: ${netWeight || totalWeight || 0} ${isLiquid ? 'מ"ל' : 'גרם'}
+          </div>
+        </div>
+      `;
+
+      // 2. Ingredients & allergen lists
+      let ingredientsContent = '';
+      if (ingredients && ingredients.length > 0 && isPrintIngredientsEnabled) {
+        const ingredientsText = ingredients.map((ing, idx) => {
+          // Check if this ingredient contains any of the selected "contains" allergens
+          const isAllergen = allergens && allergens.some(a => {
+            if (!containsAllergens || !containsAllergens.includes(a.id!)) return false;
+            const usage = allergenUsage?.[a.id!];
+            return usage?.contains.has(ing.nameHe);
+          });
+
+          const qidBase = netWeight || totalWeight || 1;
+          const qidPct = Math.round((ing.weight / qidBase) * 100);
+          const isQidNeeded = isIngredientInProductName ? isIngredientInProductName(ing.nameHe) : false;
+          const qidValue = isQidNeeded ? ` (${qidPct}%)` : '';
+
+          return `<span style="font-weight: ${isAllergen ? 'bold' : 'normal'}">${ing.nameHe}${qidValue}${idx < ingredients.length - 1 ? ', ' : '.'}</span>`;
+        }).join('');
+
+        ingredientsContent += `
+          <div style="font-size: 7.5pt; line-height: 1.3; margin-bottom: 2mm; word-break: break-all;">
+            <strong style="font-size: 8pt;">רכיבים:</strong> ${ingredientsText}
+          </div>
+        `;
+      }
+
+      // Allergens
+      let allergensContent = '';
+      if (isPrintAllergensEnabled && ((containsAllergens && containsAllergens.length > 0) || (mayContainAllergens && mayContainAllergens.length > 0))) {
+        allergensContent += `<div style="font-size: 7.5pt; line-height: 1.3; margin-bottom: 2mm; border-top: 0.1mm solid #000; padding-top: 1mm;">`;
+        if (containsAllergens && containsAllergens.length > 0) {
+          const names = containsAllergens.map(id => {
+            const allergen = allergens?.find(a => a.id === id);
+            return allergen?.name_he || id;
+          }).join(', ');
+          allergensContent += `<div><strong>מכיל:</strong> ${names}.</div>`;
+        }
+        if (mayContainAllergens && mayContainAllergens.length > 0) {
+          const names = mayContainAllergens.map(id => {
+            const allergen = allergens?.find(a => a.id === id);
+            return allergen?.name_he || id;
+          }).join(', ');
+          allergensContent += `<div style="margin-top: 0.5mm;"><strong>עלול להכיל:</strong> ${names}.</div>`;
+        }
+        allergensContent += `</div>`;
+      }
+
+      const topSectionHtml = `
+        <div style="display: flex; flex-direction: column;">
+          ${headerHtml}
+          ${ingredientsContent}
+          ${allergensContent}
+        </div>
+      `;
+
+      // 3. Nutrition Table
+      let nutritionTableHtml = '';
+      if (isPrintLabelEnabled) {
+        const rowsHtml = allDisplayItems.map((req, idx) => {
+          const val100 = getLabelValue(req as LabelRequirement, 100);
+          if (val100 === null) return '';
+
+          const unitHe = translateUnit ? translateUnit(req.unit) : req.unit;
+          let indent = '0';
+          let prefix = '';
+
+          if (req.is_child) {
+            indent = '2mm';
+            const idx_in_all = allDisplayItems.findIndex(item => item.item_he === req.item_he);
+            const prevItems = allDisplayItems.slice(0, idx_in_all).reverse();
+            const parent = prevItems.find(item => !item.is_child);
+            const isFirstChild = !prevItems[0]?.is_child;
+            
+            if (isFirstChild && parent) {
+              const parentName = String(parent.item_he);
+              prefix = parentName.includes('פחמימות') ? 'מתוכן:' : 'מתוכם:';
+            }
+          }
+
+          return `
+            <tr style="border-bottom: 0.1mm solid black; font-weight: ${req.is_child ? 'normal' : 'bold'}; font-size: 7.5pt;">
+              <td style="padding: 0.5mm 1mm; text-align: right; display: flex; flex-direction: column; padding-right: ${indent !== '0' ? '3mm' : '1mm'}">
+                ${prefix ? `<span style="font-weight: bold; font-size: 7pt; margin-bottom: 0.5mm;">${prefix}</span>` : ''}
+                <span>${req.item_he}${unitHe ? ` (${unitHe})` : ''}</span>
+              </td>
+              <td style="padding: 0.5mm 1mm; text-align: center; border-left: 0.1mm solid black;">
+                ${val100}
+              </td>
+            </tr>
+          `;
+        }).join('');
+
+        nutritionTableHtml = `
+          <div style="border: 0.3mm solid black; margin-bottom: 2mm;">
+            <div style="background-color: #f0f0f0; font-size: 7.5pt; font-weight: bold; text-align: center; padding: 0.8mm; border-bottom: 0.3mm solid black;">
+              סימון תזונתי ב-100 גרם מזון
+              ${isArabicEnabledProp ? '<br/><span style="font-size: 6.5pt; font-weight: normal;">بطاقة المعلومات الغذائية في 100 غرام</span>' : ''}
+            </div>
+            <table style="width: 100%; border-collapse: collapse; font-size: 7.5pt;">
+              <tbody>
+                ${rowsHtml}
+              </tbody>
+            </table>
+          </div>
+        `;
+      }
+
+      // 4. Warnings and Selected Declarations (framed choke hazard, storage conditions, kosher)
+      let warningsAndDeclarationsHtml = '';
+      
+      // Categorize warnings and other info
+      const warningKeywords = ['אזהרה', 'חנק', 'סכנה', 'تحذير'];
+      const kosherKeywords = ['כשר', 'חלבי', 'פרווה', 'בשרי', 'רבנות', 'בד"צ', 'חוג', 'השגחת', 'מהדרין'];
+      const shelfLifeKeywords = ['קירור', 'הקפאה', 'יבש', 'מוצל', 'פתיחה', 'תאריך', 'תוקף', 'אחסון', 'טמפרטורה', 'סגור'];
+
+      const warningsList: string[] = [];
+      const kosherList: string[] = [];
+      const configDeclarationsList: string[] = [];
+
+      selectedDeclarations.forEach(id => {
+        const decl = declarations?.find(d => d.id === id);
+        let text = decl?.text || id;
+        
+        const CHOKING_HAZARD_HE = 'אזהרה: סכנת חנק לילדים מתחת לגיל 5';
+        const CHOKING_HAZARD_AR = 'تحذير: خطر الاختناق للأطفال دون سن 5 سنوات';
+        
+        if (text === CHOKING_HAZARD_HE) {
+          text = `${text} / ${CHOKING_HAZARD_AR}`;
+        }
+
+        if (warningKeywords.some(kw => text.includes(kw))) {
+          warningsList.push(text);
+        } else if (kosherKeywords.some(kw => text.includes(kw))) {
+          kosherList.push(text);
+        } else if (!shelfLifeKeywords.some(kw => text.includes(kw))) {
+          configDeclarationsList.push(text);
+        }
+      });
+
+      // Assemble framed warnings (thick black border)
+      let chokingOrStrictWarningBox = '';
+      if (warningsList.length > 0) {
+        chokingOrStrictWarningBox = `
+          <div style="border: 0.6mm solid black; padding: 1mm; margin-bottom: 2mm; text-align: center; font-weight: 900; font-size: 8pt; background-color: white;">
+            ⚠️ אזהרה: ${warningsList.join(', ')}
+          </div>
+        `;
+      }
+
+      // Storage & Shelf life warnings
+      let shelfLifeText = '';
+      if (isPrintExpirationEnabled) {
+        const prodDate = productionDate ? new Date(productionDate) : new Date();
+        const addDays = (date: Date, days: number) => {
+          const result = new Date(date);
+          result.setDate(result.getDate() + days);
+          return result.toLocaleDateString('he-IL');
+        };
+
+        const hasUseBy = useByDays && useByDays > 0;
+        const hasBestBefore = bestBeforeDays && bestBeforeDays > 0;
+
+        let shelfLifeDeclarations = selectedDeclarations
+          .map(id => declarations?.find(d => d.id === id)?.text || id)
+          .filter(text => shelfLifeKeywords.some(kw => text.includes(kw)));
+
+        if (shelfLifeAfterOpeningDays && shelfLifeAfterOpeningDays > 0) {
+          const openingText = `מומלץ לצרוך בתוך ${shelfLifeAfterOpeningDays} ימים מהפתיחה`;
+          if (!shelfLifeDeclarations.includes(openingText)) shelfLifeDeclarations.push(openingText);
+        }
+
+        const uniqueDecs = Array.from(new Set(shelfLifeDeclarations));
+        const conditionText = uniqueDecs.length > 0 ? `<div style="margin-top: 0.5mm;"><strong>אחסון:</strong> ${uniqueDecs.join(', ')}.</div>` : '';
+
+        shelfLifeText = `
+          <div style="font-size: 7.5pt; line-height: 1.3; border-top: 0.1mm dashed black; padding-top: 1mm; margin-bottom: 2mm;">
+            <div><strong>תאריך ייצור:</strong> ${isDateOmitedWithImprintText ? 'התאריך מוטבע על גבי האריזה' : prodDate.toLocaleDateString('he-IL')}</div>
+            <div>
+              ${isDateOmitedWithImprintText ? `
+                ${hasBestBefore ? `
+                  <strong>עדיף להשתמש לפני:</strong> <span style="font-weight: bold;">התאריך מוטבע על גבי האריזה</span>
+                ` : `
+                  <strong>לשימוש עד:</strong> <span style="font-weight: bold;">התאריך מוטבע על גבי האריזה</span>
+                `}
+              ` : hasUseBy ? `
+                <strong>לשימוש עד:</strong> <span style="font-weight: 900; text-decoration: underline;">${addDays(prodDate, useByDays)}</span>
+              ` : hasBestBefore ? `
+                <strong>עדיף להשתמש לפני:</strong> <span style="font-weight: bold; text-decoration: underline;">${addDays(prodDate, bestBeforeDays)}</span>
+              ` : `
+                <strong>לשימוש עד:</strong> ____
+              `}
+            </div>
+            ${conditionText}
+          </div>
+        `;
+      }
+
+      // Kosher info rendering
+      let kosherSectionHtml = '';
+      let typeText = '';
+      if (kosherType === 'parve') typeText = 'פרווה';
+      if (kosherType === 'dairy') typeText = 'חלבי';
+      if (kosherType === 'meat') typeText = 'בשרי';
+
+      const hasCerts = kosherCertifications && kosherCertifications.length > 0;
+      const hasType = !!kosherType;
+
+      if (isPrintKosherEnabled && (hasCerts || hasType)) {
+        kosherSectionHtml = `
+          <div style="font-size: 7.5pt; border-top: 0.1mm solid black; padding-top: 1mm; margin-bottom: 1.5mm;">
+            <strong>כשרות:</strong> ${typeText ? `<span style="font-weight: 900; border: 0.1mm solid black; padding: 0.1mm 1.5mm; margin-left: 1.5mm; font-size: 7pt; display: inline-block;">כשר ${typeText}</span>` : ''}
+            ${hasCerts ? `<span style="font-style: italic;">${kosherCertifications.join(', ')}</span>` : ''}
+          </div>
+        `;
+      }
+
+      // Manufacturer Info
+      let manufacturerHtml = '';
+      if (entities && entities.length > 0 && isPrintEntitiesEnabled) {
+        manufacturerHtml = `
+          <div style="font-size: 7pt; line-height: 1.3; color: black; border-top: 0.1mm solid black; padding-top: 1mm; margin-bottom: 1mm;">
+            ${entities.map(e => {
+              let typeLabel = 'יצרן';
+              if (e.type === 'distributor') typeLabel = 'משווק';
+              if (e.type === 'distributor_for') typeLabel = 'משווק עבור';
+              if (e.type === 'importer') typeLabel = 'יבואן';
+              if (e.type === 'producer') typeLabel = 'מיוצר ע"י';
+              return `<div><strong>${typeLabel}:</strong> ${e.nameHe || 'שם פירמה'}, ${e.addressHe || 'כתובת'}</div>`;
+            }).join('')}
+          </div>
+        `;
+      }
+
+      // Other miscellaneous labels
+      let otherDeclarationsHtml = '';
+      if (configDeclarationsList.length > 0) {
+        otherDeclarationsHtml = `
+          <div style="font-size: 7pt; line-height: 1.2; margin-bottom: 1.5mm;">
+            <strong>הצהרות נוספות:</strong> ${configDeclarationsList.join(', ')}
+          </div>
+        `;
+      }
+
+      const bottomSectionHtml = `
+        <div style="display: flex; flex-direction: column;">
+          ${chokingOrStrictWarningBox}
+          ${otherDeclarationsHtml}
+          ${shelfLifeText}
+          ${kosherSectionHtml}
+          ${manufacturerHtml}
+          <div style="text-align: center; font-size: 6pt; font-style: italic; border-top: 0.1mm solid black; padding-top: 0.8mm; color: #555;">
+            מדבקה זו הופקה בפורמט מותאם אישית להדפסה ישירה על מדבקות טרמיות בגודל 100x150 מ"מ.
+          </div>
+        </div>
+      `;
+
+      // Build overall layout inside container
+      container.innerHTML = `
+        <div style="display: flex; flex-direction: column; justify-content: space-between; height: 100%; box-sizing: border-box;">
+          ${topSectionHtml}
+          ${nutritionTableHtml}
+          ${bottomSectionHtml}
+        </div>
+      `;
+
+      document.body.appendChild(container);
+
+      const canvas = await html2canvas(container, {
+        scale: 3, // High scale for pristine direct-thermal resolution
+        useCORS: true,
+        logging: false,
+        backgroundColor: '#ffffff',
+        onclone: (clonedDoc) => {
+          const elem = clonedDoc.getElementById('thermal-sticker-export-container');
+          if (elem) {
+            elem.style.left = '0';
+          }
+
+          // Comprehensive override of oklch-based Tailwind base vars so computed styles fallback safely
+          const styleOverride = clonedDoc.createElement('style');
+          styleOverride.textContent = `
+            :root, * {
+              --background: #ffffff !important;
+              --foreground: #0f172a !important;
+              --card: #ffffff !important;
+              --card-foreground: #0f172a !important;
+              --border: #e2e8f0 !important;
+              --input: #e2e8f0 !important;
+            }
+          `;
+          clonedDoc.head.appendChild(styleOverride);
+
+          // Deep clean all stylesheets
+          const styles = clonedDoc.querySelectorAll('style');
+          styles.forEach(s => {
+            if (s.textContent?.includes('oklch') || s.textContent?.includes('oklab')) {
+              s.textContent = s.textContent
+                .replace(/oklch\s*\([^)]+\)/g, '#1e293b')
+                .replace(/oklab\s*\([^)]+\)/g, '#1e293b');
+            }
+          });
+
+          // Inline styles scan & sanitize
+          const elementsWithInlineStyle = clonedDoc.querySelectorAll('[style]');
+          elementsWithInlineStyle.forEach(el => {
+            const styleAttr = el.getAttribute('style') || '';
+            if (styleAttr.includes('oklch') || styleAttr.includes('oklab')) {
+              el.setAttribute('style', styleAttr
+                .replace(/oklch\s*\([^)]+\)/g, '#1e293b')
+                .replace(/oklab\s*\([^)]+\)/g, '#1e293b'));
+            }
+          });
+
+          const links = clonedDoc.getElementsByTagName('link');
+          for (let i = links.length - 1; i >= 0; i--) {
+            const l = links[i];
+            if (l.rel === 'stylesheet') {
+              l.remove();
+            }
+          }
+        }
+      });
+
+      const imgData = canvas.toDataURL('image/jpeg', 1.0); // Maximum quality JPEG for crisp thermal output
+      
+      const pdf = new jsPDF({
+        orientation: 'p',
+        unit: 'mm',
+        format: [100, 150]
+      });
+
+      pdf.addImage(imgData, 'JPEG', 0, 0, 100, 150);
+      pdf.save(`מדבקה_טרמית_${recipeName || 'תווית'}_100x150.pdf`);
+
+      document.body.removeChild(container);
+    } catch (error) {
+      console.error('Error generating thermal sticker:', error);
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  // React SVG ref for serialization
+  const svgRef = useRef<SVGSVGElement>(null);
+
+  const handleDownloadSVG = () => {
+    if (!svgRef.current) return;
+    try {
+      const serializer = new XMLSerializer();
+      let source = serializer.serializeToString(svgRef.current);
+      
+      // Auto-inject missing xmlns and xmlns:xlink declarations to make it standalone compliant
+      if (!source.match(/^<svg[^>]+xmlns="http:\/\/www\.w3\.org\/2000\/svg"/)) {
+        source = source.replace(/^<svg/, '<svg xmlns="http://www.w3.org/2000/svg"');
+      }
+      if (!source.match(/^<svg[^>]+"http:\/\/www\.w3\.org\/1999\/xlink"/)) {
+        source = source.replace(/^<svg/, '<svg xmlns:xlink="http://www.w3.org/1999/xlink"');
+      }
+      
+      // Standalone SVG header definition
+      source = '<?xml version="1.0" encoding="utf-8" standalone="no"?>\r\n' + source;
+      
+      const blob = new Blob([source], { type: 'image/svg+xml;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `תווית_סימון_תזונתי_${recipeName || 'מדבקה'}.svg`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      console.error('Error generating SVG download:', err);
+    }
+  };
+
+  const renderInteractiveSvgLabel = () => {
+    // Holder variables for nested HTML foreignObject use
+    let sortedItemsText = '';
+    let allergenTextBody = '';
+    let kosherLinesCombinedText = '';
+    let combinedEntitiesText = '';
+    let expLinesCombined = '';
+    const warningList: string[] = [];
+    const othersList: string[] = [];
+
+    // 1. Text wrapping helper for Hebrew/Arabic texts in SVG
+    const wrapText = (text: string, maxChars: number = 65): string[] => {
+      const words = text.split(' ');
+      const lines: string[] = [];
+      let currentLine = '';
+      for (const word of words) {
+        if ((currentLine + ' ' + word).trim().length > maxChars) {
+          if (currentLine) lines.push(currentLine.trim());
+          currentLine = word;
+        } else {
+          currentLine = (currentLine + ' ' + word).trim();
+        }
+      }
+      if (currentLine) lines.push(currentLine.trim());
+      return lines;
+    };
+
+    // 2. Compute dynamic layout heights
+    let currentY = 40;
+    
+    // Header Y coordinates
+    const headerTitleY = currentY;
+    currentY += 35;
+    
+    let headerArY = 0;
+    if (isArabicEnabled && arabicName) {
+      headerArY = currentY;
+      currentY += 25;
+    }
+    
+    const headerWeightY = currentY;
+    currentY += 45; // space under weight card (adjusted to 45 for perfect clearance)
+    
+    // Ingredients List
+    let ingredientsLines: string[] = [];
+    let ingredientsY = 0;
+    const showIngredients = isPrintIngredientsEnabled && ingredients && ingredients.length > 0;
+    if (showIngredients) {
+      const labelIngredients = ingredients.filter(ing => ing.showOnLabel !== false);
+      if (labelIngredients.length > 0) {
+        const processedGroups: any[] = [];
+        const additiveGroups: Record<string, RecipeIngredient[]> = {};
+        
+        labelIngredients.forEach(ing => {
+          if (ing.isAdditive) {
+            const role = ing.technologicalRole || 'תוסף מזון';
+            if (!additiveGroups[role]) additiveGroups[role] = [];
+            additiveGroups[role].push(ing);
+          } else {
+            const isAllergen = Object.values(allergenUsage || {}).some((usage: any) => usage.contains?.has(ing.nameHe));
+            const needsQid = isIngredientInProductName ? isIngredientInProductName(ing.nameHe) : false;
+            const qidBase = netWeight && netWeight > 0 ? netWeight : totalWeight;
+            const qidPct = Math.round((ing.weight / (qidBase || 1)) * 100);
+            const qidValue = needsQid ? ` (${qidPct}%)` : '';
+            
+            let subText = '';
+            if (ing.subIngredients && ing.subIngredients.length > 0) {
+              subText = ` (${ing.subIngredients.map(s => s.nameHe).join(', ')})`;
+            }
+            
+            processedGroups.push({
+              text: `${ing.nameHe}${qidValue}${subText}`,
+              isAllergen,
+              weight: ing.weight
+            });
+          }
+        });
+        
+        Object.entries(additiveGroups).forEach(([role, group], idx) => {
+          const names = group.map(ing => {
+            const cleanName = ing.nameHe.includes(' - ') ? ing.nameHe.split(' - ')[1] : ing.nameHe;
+            const eNum = ing.eNumber ? ` ${ing.eNumber}` : '';
+            return `${cleanName}${eNum}`;
+          }).join(', ');
+          
+          const isAnyAllergen = group.some(ing => Object.values(allergenUsage || {}).some((usage: any) => usage.contains?.has(ing.nameHe)));
+          const combinedWeight = group.reduce((sum, ing) => sum + ing.weight, 0);
+          
+          processedGroups.push({
+            text: `${role} (${names})`,
+            isAllergen: isAnyAllergen,
+            weight: combinedWeight
+          });
+        });
+        
+        const sortedItems = processedGroups.sort((a, b) => b.weight - a.weight);
+        sortedItemsText = sortedItems.map(item => item.text).join(', ');
+        const ingredientsTextCombined = 'רכיבים: ' + sortedItemsText;
+        ingredientsLines = wrapText(ingredientsTextCombined, 60);
+        ingredientsY = currentY;
+        currentY += (ingredientsLines.length * 20) + 20;
+      }
+    }
+    
+    // Allergens List
+    let allergenLines: string[] = [];
+    let allergensY = 0;
+    const showAllergens = isPrintAllergensEnabled && (containsAllergens || mayContainAllergens);
+    if (showAllergens) {
+      const cleanContains = resolveLabelAllergenIds(containsAllergens, recipeName);
+      const cleanMayContain = resolveLabelAllergenIds(mayContainAllergens, recipeName);
+      if (cleanContains.length > 0 || cleanMayContain.length > 0) {
+        const getNames = (ids: string[]) => ids.map(id => getAllergenDisplayNameHe(id, allergens)).join(', ');
+        
+        let arrText: string[] = [];
+        if (cleanContains.length > 0) {
+          arrText.push(`מכיל: ${getNames(cleanContains)}`);
+        }
+        if (cleanMayContain.length > 0) {
+          arrText.push(`עלול להכיל: ${getNames(cleanMayContain)}`);
+        }
+        allergenTextBody = arrText.join(' | ');
+        const combinedAllergensText = 'מידע על אלרגנים: ' + allergenTextBody;
+        allergenLines = wrapText(combinedAllergensText, 60);
+        allergensY = currentY;
+        currentY += (allergenLines.length * 20) + 20;
+      }
+    }
+    
+    // Outer separator line before facts table
+    let separatorBeforeTableY = 0;
+    if (showIngredients || showAllergens) {
+      separatorBeforeTableY = currentY;
+      currentY += 20;
+    }
+    
+    // Nutrition facts table
+    let tableY = 0;
+    let tableHeight = 0;
+    let rowsY: number[] = [];
+    const showTable = isPrintLabelEnabled;
+    const activeDisplayRows = allDisplayItems.filter(req => getLabelValue(req as LabelRequirement, 100) !== null);
+
+    if (showTable) {
+      tableY = currentY;
+      const tHeaderHeight = 0; // Removed top redundant header block as per user request
+      const colHeaderHeight = 35; // columns
+      const rowHeight = isArabicEnabled ? 36 : 28;
+      
+      tableHeight = tHeaderHeight + colHeaderHeight + (activeDisplayRows.length * rowHeight) + 15;
+      
+      let tempY = tableY + tHeaderHeight + colHeaderHeight;
+      allDisplayItems.map((req) => {
+        const val100 = getLabelValue(req as LabelRequirement, 100);
+        if (val100 !== null) {
+          rowsY.push(tempY);
+          tempY += rowHeight;
+        } else {
+          rowsY.push(-1);
+        }
+      });
+      
+      currentY += tableHeight + 25;
+    }
+    
+    // Red Warning and Green stamps
+    let stampsY = 0;
+    const showSugar = fopSugarOverride !== null ? fopSugarOverride : sysHighSugar;
+    const showSodium = fopSodiumOverride !== null ? fopSodiumOverride : sysHighSodium;
+    const showSatFat = fopSatFatOverride !== null ? fopSatFatOverride : sysHighSatFat;
+    const showGreen = fopGreenSelected;
+    const hasStamps = showSugar || showSodium || showSatFat || showGreen;
+    if (hasStamps) {
+      stampsY = currentY;
+      currentY += 160;
+    }
+    
+    // Kosher
+    let kosherY = 0;
+    let kosherLines: string[] = [];
+    const showKosher = isPrintKosherEnabled && (kosherCertifications?.length > 0 || !!kosherType);
+    if (showKosher) {
+      kosherY = currentY;
+      let typeText = '';
+      if (kosherType === 'parve') typeText = 'כשר פרווה';
+      if (kosherType === 'dairy') typeText = 'כשר חלבי';
+      if (kosherType === 'meat') typeText = 'כשר בשרי';
+      
+      let kosherTextCombined = typeText ? `כשרות: ${typeText}` : 'כשרות:';
+      if (kosherCertifications && kosherCertifications.length > 0) {
+        kosherTextCombined += ` (${kosherCertifications.join(', ')})`;
+      }
+      kosherLinesCombinedText = kosherTextCombined;
+      kosherLines = wrapText(kosherTextCombined, 60);
+      currentY += (kosherLines.length * 20) + 20;
+    }
+    
+    // Manufacturer
+    let manufacturerY = 0;
+    let manufacturerLines: string[] = [];
+    const showEntities = isPrintEntitiesEnabled && entities && entities.length > 0;
+    if (showEntities) {
+      manufacturerY = currentY;
+      const entityTexts: string[] = [];
+      entities.forEach(e => {
+        let typeLabel = '';
+        switch (e.type) {
+          case 'manufacturer': typeLabel = 'יצרן'; break;
+          case 'marketer': typeLabel = 'משווק'; break;
+          case 'importer': typeLabel = 'יבואן'; break;
+          case 'packer': typeLabel = 'אורז'; break;
+          case 'origin': typeLabel = 'ארץ ייצור'; break;
+          default: typeLabel = 'מידע נוסף';
+        }
+        entityTexts.push(`${typeLabel}: ${e.name}${e.address ? `, ${e.address}` : ''}`);
+      });
+      combinedEntitiesText = 'פרטי עסק: ' + entityTexts.join(' | ');
+      manufacturerLines = wrapText(combinedEntitiesText, 60);
+      currentY += (manufacturerLines.length * 20) + 20;
+    }
+
+    // Expiration Details & Shelf Life
+    let expirationY = 0;
+    let expirationLines: string[] = [];
+    const showExpiration = isPrintExpirationEnabled;
+    if (showExpiration) {
+      expirationY = currentY;
+      const prodDateStr = isDateOmitedWithImprintText ? 'התאריך מוטבע על גבי האריזה' : (productionDate ? new Date(productionDate).toLocaleDateString('he-IL') : new Date().toLocaleDateString('he-IL'));
+      const prodDateObj = productionDate ? new Date(productionDate) : new Date();
+      
+      const addDays = (date: Date, days: number) => {
+        const result = new Date(date);
+        result.setDate(result.getDate() + days);
+        return result.toLocaleDateString('he-IL');
+      };
+      
+      let expText = '';
+      if (isDateOmitedWithImprintText) {
+        if (bestBeforeDays && bestBeforeDays > 0) {
+          expText = 'עדיף להשתמש לפני: התאריך מוטבע על גבי האריזה';
+        } else {
+          expText = 'לשימוש עד: התאריך מוטבע על גבי האריזה';
+        }
+      } else if (useByDays && useByDays > 0) {
+        expText = `לשימוש עד: ${addDays(prodDateObj, useByDays)}`;
+      } else if (bestBeforeDays && bestBeforeDays > 0) {
+        expText = `עדיף להשתמש לפני: ${addDays(prodDateObj, bestBeforeDays)}`;
+      } else {
+        expText = 'לשימוש עד: ____';
+      }
+      
+      expLinesCombined = `תאריך ייצור: ${prodDateStr} | ${expText}`;
+      
+      // shelf life details
+      const shelfLifeKeywordsDef = ['קירור', 'הקפאה', 'יבש', 'מוצל', 'פתיחה', 'תאריך', 'תוקף', 'אחסון', 'טמפרטורה', 'סגור'];
+      let shelfLifeDeclarations = selectedDeclarations
+        .map(id => declarations.find(d => d.id === id)?.text || id)
+        .filter(text => shelfLifeKeywordsDef.some(kw => text.includes(kw)));
+        
+      if (shelfLifeAfterOpeningDays && shelfLifeAfterOpeningDays > 0) {
+        shelfLifeDeclarations.push(`מומלץ לצרוך בתוך ${shelfLifeAfterOpeningDays} ימים מהפתיחה`);
+      }
+      if (shelfLifeAiRecommendation?.recommended_declarations) {
+        shelfLifeAiRecommendation.recommended_declarations.forEach(dec => {
+          if (!shelfLifeDeclarations.includes(dec)) shelfLifeDeclarations.push(dec);
+        });
+      }
+      
+      const uniqueDecs = Array.from(new Set(shelfLifeDeclarations));
+      if (uniqueDecs.length > 0) {
+        expLinesCombined += ` | תנאי אחסון: ${uniqueDecs.join(', ')}`;
+      }
+      
+      expirationLines = wrapText(expLinesCombined, 60);
+      currentY += (expirationLines.length * 20) + 20;
+    }
+
+    // Warnings and declarations
+    const showDeclarations = isPrintDeclarationsEnabled && selectedDeclarations && selectedDeclarations.length > 0;
+    if (showDeclarations) {
+      const warningKeywords = ['אזהרה', 'חנק', 'סכנה', 'تحذير'];
+      const kosherKeywords = ['כשר', 'חלבי', 'פרווה', 'בשרי', 'רבנות', 'בד"צ', 'חוג', 'השגחת', 'מהדרין'];
+      const shelfLifeKeywords = ['קירור', 'הקפאה', 'יבש', 'מוצל', 'פתיחה', 'תאריך', 'תוקף', 'אחסון', 'טמפרטורה', 'סגור'];
+      
+      warningList.length = 0;
+      othersList.length = 0;
+      
+      selectedDeclarations.forEach(id => {
+        const decl = declarations.find(d => d.id === id);
+        let text = decl?.text || id;
+        if (text === 'אזהרה: סכנת חנק לילדים מתחת לגיל 5') {
+          text = `${text} / تحذير: خطر الاختناق للأطفال دون سن 5 سنوات`;
+        }
+        
+        if (warningKeywords.some(kw => text.includes(kw))) {
+          warningList.push(text);
+        } else if (!kosherKeywords.some(kw => text.includes(kw)) && !shelfLifeKeywords.some(kw => text.includes(kw))) {
+          othersList.push(text);
+        }
+      });
+
+      // Account for warnings container height in svgHeight (approx 20px per item + 35px padding/margin)
+      if (warningList.length > 0) {
+        currentY += (warningList.length * 20) + 35;
+      }
+
+      // Account for additional declarations wrapping height in svgHeight (approx 20px per wrapped line + 15px margin)
+      if (othersList.length > 0) {
+        const othersTextCombined = 'הצהרות נוספות: ' + othersList.join(', ');
+        const wrappedOthers = wrapText(othersTextCombined, 55);
+        currentY += (wrappedOthers.length * 20) + 20;
+      }
+    }
+
+    const svgHeight = currentY + 110;
+
+    const markup = (
+      <div 
+        className="relative border border-stone-200 bg-white rounded-3xl p-6 sm:p-8 flex flex-col items-center shadow-lg select-none"
+        style={{
+          width: `${baseWidth}px`,
+          maxWidth: '100%',
+          boxSizing: 'border-box'
+        }}
+      >
+        {/* SVG Wrapper */}
+        <div 
+          className="w-full flex justify-center"
+          style={{
+            width: '100%',
+            height: 'auto',
+          }}
+        >
+          <svg
+            ref={svgRef}
+            width="100%"
+            viewBox={`0 0 ${baseWidth} ${svgHeight}`}
+            fill="none"
+            dir="ltr"
+            className="w-full h-auto drop-shadow-sm font-sans"
+            style={{
+              fontFamily: "'Rubik', 'Inter', system-ui, -apple-system, sans-serif",
+              backgroundColor: '#ffffff'
+            }}
+          >
+            {/* Embedded styles for standalone export and vector rendering engines */}
+            <style>
+              {`
+                @import url('https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;700;900&family=Inter:wght@400;700;900&display=swap');
+                .svg-sticker-wrapper {
+                  direction: rtl;
+                  font-family: 'Rubik', 'Inter', system-ui, -apple-system, sans-serif;
+                  background-color: #ffffff;
+                  border: 3.5px solid #000000;
+                  border-radius: 12px;
+                  padding: 24px 24px 15px 24px;
+                  box-sizing: border-box;
+                  width: 100%;
+                  height: auto;
+                  min-height: 100%;
+                  display: flex;
+                  flex-direction: column;
+                  color: #000000;
+                }
+                .svg-sticker-wrapper > * {
+                  flex-shrink: 0;
+                }
+                .svg-sticker-title {
+                  font-size: 24px;
+                  font-weight: 900;
+                  color: #000000;
+                  text-align: center;
+                  margin: 0;
+                  margin-bottom: 6px;
+                }
+                .svg-sticker-title-ar {
+                  font-size: 16px;
+                  font-weight: 700;
+                  color: #666666;
+                  text-align: center;
+                  margin: 0;
+                  margin-bottom: 8px;
+                }
+                .svg-sticker-weight {
+                  font-size: 14px;
+                  font-weight: 700;
+                  color: #333333;
+                  text-align: center;
+                  margin: 0;
+                  margin-bottom: 12px;
+                }
+                .svg-sticker-hr {
+                  border: none;
+                  border-top: 1.5px solid #000000;
+                  margin: 12px 0;
+                }
+                .svg-sticker-hr-thin {
+                  border: none;
+                  border-top: 1px solid #000000;
+                  margin: 10px 0;
+                }
+                .svg-sticker-text-block {
+                  font-size: 11px;
+                  color: #111111;
+                  line-height: 1.6;
+                  text-align: right;
+                  margin-bottom: 10px;
+                }
+                .svg-sticker-table-container {
+                  border: 2px solid #000000;
+                  border-radius: 6px;
+                  overflow: hidden;
+                  margin-bottom: 15px;
+                  width: 100%;
+                }
+                .svg-sticker-table {
+                  width: 100%;
+                  border-collapse: collapse;
+                }
+                .svg-sticker-table-header {
+                  background-color: #fbfbfb;
+                  border-bottom: 1.5px solid #000000;
+                  padding: 10px 15px;
+                  text-align: right;
+                  box-sizing: border-box;
+                }
+                .svg-sticker-table-header-flex {
+                  display: flex;
+                  justify-content: space-between;
+                  align-items: center;
+                  font-size: 14px;
+                  font-weight: 900;
+                  color: #000000;
+                }
+                .svg-sticker-table-header-ar {
+                  font-size: 11px;
+                  font-weight: 700;
+                  color: #475569;
+                }
+                .svg-sticker-col-header-tr {
+                  border-bottom: 2.5px solid #000000;
+                  background-color: #ffffff;
+                }
+                .svg-sticker-col-header-th-label {
+                  padding: 8px 12px;
+                  text-align: right;
+                  font-size: 11px;
+                  font-weight: 900;
+                  color: #000000;
+                  border-left: 1.5px solid #000000;
+                }
+                .svg-sticker-col-header-th-val {
+                  padding: 8px 12px;
+                  text-align: center;
+                  font-size: 11px;
+                  font-weight: 900;
+                  color: #000000;
+                  border-left: 0.75px solid #cccccc;
+                }
+                .svg-sticker-row-td-label {
+                  padding: 6px 12px;
+                  text-align: right;
+                  border-left: 1.5px solid #000000;
+                  vertical-align: middle;
+                }
+                .svg-sticker-row-td-val {
+                  padding: 6px 12px;
+                  text-align: center;
+                  font-size: 11px;
+                  color: #000000;
+                  border-left: 0.75px solid #cccccc;
+                  vertical-align: middle;
+                }
+                .svg-sticker-stamps-container {
+                  display: flex;
+                  justify-content: center;
+                  align-items: center;
+                  gap: 15px;
+                  margin: 15px 0;
+                  flex-wrap: wrap;
+                }
+                .svg-sticker-stamps-container svg {
+                  width: 100% !important;
+                  height: 100% !important;
+                  display: block;
+                }
+                .svg-sticker-green-text {
+                  font-size: 11px;
+                  font-weight: bold;
+                  font-style: italic;
+                  color: #047857;
+                  text-align: right;
+                  line-height: 1.5;
+                  margin-bottom: 8px;
+                }
+                .svg-sticker-gray-text {
+                  font-size: 11px;
+                  color: #475569;
+                  text-align: right;
+                  line-height: 1.5;
+                  margin-bottom: 8px;
+                }
+                .svg-sticker-dark-text {
+                  font-size: 11px;
+                  font-weight: bold;
+                  color: #222222;
+                  text-align: right;
+                  line-height: 1.5;
+                  margin-bottom: 8px;
+                }
+                .svg-sticker-warning-box {
+                  background-color: #FFF7F7;
+                  border: 1.5px solid #ef4444;
+                  border-radius: 6px;
+                  padding: 10px 15px;
+                  margin-bottom: 12px;
+                  text-align: right;
+                }
+                .svg-sticker-warning-line {
+                  font-size: 11px;
+                  font-weight: bold;
+                  color: #b91c1c;
+                  line-height: 1.5;
+                }
+                .svg-sticker-footer {
+                  font-size: 9px;
+                  font-style: italic;
+                  color: #999999;
+                  text-align: center;
+                  margin-top: auto;
+                  padding-top: 15px;
+                }
+              `}
+            </style>
+
+            <foreignObject x="0" y="0" width={baseWidth} height={svgHeight}>
+              <div xmlns="http://www.w3.org/1999/xhtml" className="svg-sticker-wrapper">
+                
+                {/* Header Title */}
+                <h1 className="svg-sticker-title">{recipeName}</h1>
+                
+                {/* Arabic Name if enabled */}
+                {isArabicEnabled && arabicName && (
+                  <h2 className="svg-sticker-title-ar">{arabicName}</h2>
+                )}
+                
+                {/* Net Weight Display */}
+                <div className="svg-sticker-weight">
+                  תכולה נטו: {netWeight || totalWeight} {isLiquid ? 'מ"ל' : 'גרם'}
+                </div>
+                
+                <hr className="svg-sticker-hr" />
+                
+                {/* Ingredients Rendering */}
+                {showIngredients && sortedItemsText && (
+                  <div className="svg-sticker-text-block">
+                    <strong>רכיבים: </strong>
+                    <span>{sortedItemsText}</span>
+                  </div>
+                )}
+                
+                {/* Allergens Rendering */}
+                {showAllergens && allergenTextBody && (
+                  <div className="svg-sticker-text-block">
+                    <strong>מידע על אלרגנים: </strong>
+                    <span>{allergenTextBody}</span>
+                  </div>
+                )}
+                
+                {/* Separator line if ingredients or allergens are printed */}
+                {(showIngredients || showAllergens) && <hr className="svg-sticker-hr-thin" />}
+                
+                {/* Dual Column/Multi column Nutrition Fact Table */}
+                {showTable && (
+                  <div className="svg-sticker-table-container">
+                    <table className="svg-sticker-table">
+                      <thead>
+                        <tr className="svg-sticker-col-header-tr">
+                          <th className="svg-sticker-col-header-th-label">סימון תזונתי</th>
+                          {displayServingSizes.map((item, colIdx) => (
+                            <th key={`col-th-${colIdx}`} className="svg-sticker-col-header-th-val">
+                              {item.label}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      
+                      <tbody>
+                        {activeDisplayRows.map((req, itemIdx) => {
+                          const nutrient = ALL_NUTRIENTS.find(n => n.labelHe === req.item_he);
+                          const labelAr = nutrient?.labelAr;
+                          const unitHe = translateUnit(req.unit);
+                          const labelHeStr = String(req.item_he).includes(`(${unitHe})`) ? String(req.item_he) : `${req.item_he}${unitHe ? ` (${unitHe})` : ''}`;
+                          const isChild = req.is_child;
+                          const isZebra = itemIdx % 2 === 0;
+                          
+                          return (
+                            <tr 
+                              key={`row-tr-${itemIdx}`}
+                              style={{
+                                borderBottom: isChild ? '0.5px solid #e2e8f0' : '1px solid #a1a1aa',
+                                backgroundColor: isZebra ? '#fafafa' : '#ffffff'
+                              }}
+                            >
+                              <td className="svg-sticker-row-td-label">
+                                <span style={{ 
+                                  fontSize: '10.5px', 
+                                  fontWeight: isChild ? 'normal' : '900',
+                                  color: isChild ? '#444444' : '#000000',
+                                  paddingRight: isChild ? '15px' : '0',
+                                  display: 'block'
+                                }}>
+                                  {isChild ? ` - ${labelHeStr}` : labelHeStr}
+                                </span>
+                                {isArabicEnabled && labelAr && (
+                                  <div style={{ 
+                                    fontSize: '8.5px', 
+                                    fontWeight: 'bold', 
+                                    color: '#666666', 
+                                    marginTop: '2px',
+                                    paddingRight: isChild ? '15px' : '0'
+                                  }}>
+                                    {isChild ? ` - ${labelAr} ${nutrient?.unitAr ? `(${nutrient.unitAr})` : ''}` : `${labelAr} ${nutrient?.unitAr ? `(${nutrient.unitAr})` : ''}`}
+                                  </div>
+                                )}
+                              </td>
+                              
+                              {displayServingSizes.map((colItem, colIdx) => {
+                                const val = getLabelValue(req as LabelRequirement, colItem.size) || '-';
+                                const isHighestWeightCol = colItem.size === 100 && colItem.isAutomatic;
+                                return (
+                                  <td 
+                                    key={`row-val-${itemIdx}-${colIdx}`} 
+                                    className="svg-sticker-row-td-val"
+                                    style={{
+                                      fontWeight: isHighestWeightCol ? '900' : '500'
+                                    }}
+                                  >
+                                    {val}
+                                  </td>
+                                );
+                              })}
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+                
+                {/* Horizontal line after table if printed */}
+                {showTable && <hr className="svg-sticker-hr-thin" />}
+                
+                {/* Health Stamps */}
+                {hasStamps && (
+                  <div className="svg-sticker-stamps-container">
+                    {(() => {
+                      const stampList: string[] = [];
+                      if (showSugar) stampList.push('sugar');
+                      if (showSatFat) stampList.push('satFat');
+                      if (showSodium) stampList.push('sodium');
+                      if (showGreen) stampList.push('green');
+                      
+                      return stampList.map((stampType, idx) => {
+                        if (stampType === 'sugar') {
+                          return (
+                            <div 
+                              key="stamp-sugar" 
+                              style={{ width: '80px', height: '80px' }}
+                              dangerouslySetInnerHTML={{ __html: sugarSvgContent }} 
+                            />
+                          );
+                        }
+                        if (stampType === 'sodium') {
+                          return (
+                            <div key="stamp-sodium" style={{ width: '80px', height: '80px' }}>
+                              <svg width="100%" height="100%" viewBox="0 0 100 100" style={{ direction: 'rtl' }}>
+                                <circle cx="50" cy="50" r="46" fill="#e1251b" />
+                                <circle cx="50" cy="50" r="28" fill="#ffffff" />
+                                <path id="sodium-path-top-svg" d="M 12 50 A 38 38 0 0 1 88 50" fill="none" />
+                                <path id="sodium-path-bottom-svg" d="M 88 50 A 38 38 0 0 1 12 50" fill="none" />
+                                <text fill="#ffffff" fontSize="13" fontWeight="900" letterSpacing="0.5">
+                                  <textPath href="#sodium-path-top-svg" startOffset="50%" textAnchor="middle">נתרן</textPath>
+                                </text>
+                                <text fill="#ffffff" fontSize="10.5" fontWeight="900" letterSpacing="0.2">
+                                  <textPath href="#sodium-path-bottom-svg" startOffset="50%" textAnchor="middle">בכמות גבוהה</textPath>
+                                </text>
+                                <path d="M 42,42 L 46,42 Q 50,38 54,42 L 58,42 L 61,64 Q 61,67 58,67 L 42,67 Q 39,67 39,64 Z" fill="none" stroke="#e1251b" strokeWidth="2.5" />
+                                <path d="M 44,42 C 44,38 56,38 56,42 Z" fill="#e1251b" />
+                                <circle cx="47" cy="40" r="1.2" fill="#ffffff" />
+                                <circle cx="50" cy="39" r="1.2" fill="#ffffff" />
+                                <circle cx="53" cy="40" r="1.2" fill="#ffffff" />
+                                <line x1="45" y1="46" x2="45" y2="63" stroke="#e1251b" strokeWidth="2" strokeLinecap="round" />
+                                <line x1="50" y1="46" x2="50" y2="63" stroke="#e1251b" strokeWidth="2" strokeLinecap="round" />
+                                <line x1="55" y1="46" x2="55" y2="63" stroke="#e1251b" strokeWidth="2" strokeLinecap="round" />
+                              </svg>
+                            </div>
+                          );
+                        }
+                        if (stampType === 'satFat') {
+                          return (
+                            <div key="stamp-satfat" style={{ width: '80px', height: '80px' }}>
+                              <svg width="100%" height="100%" viewBox="0 0 100 100" style={{ direction: 'rtl' }}>
+                                <circle cx="50" cy="50" r="46" fill="#e1251b" />
+                                <circle cx="50" cy="50" r="28" fill="#ffffff" />
+                                <path id="fat-path-top-svg" d="M 12 50 A 38 38 0 0 1 88 50" fill="none" />
+                                <path id="fat-path-bottom-svg" d="M 88 50 A 38 38 0 0 1 12 50" fill="none" />
+                                <text fill="#ffffff" fontSize="11" fontWeight="900" letterSpacing="0.2">
+                                  <textPath href="#fat-path-top-svg" startOffset="50%" textAnchor="middle">שומן רווי</textPath>
+                                </text>
+                                <text fill="#ffffff" fontSize="10.5" fontWeight="900" letterSpacing="0.2">
+                                  <textPath href="#fat-path-bottom-svg" startOffset="50%" textAnchor="middle">בכמות גבוהה</textPath>
+                                </text>
+                                <path d="M 32,65 Q 50,65 68,65" stroke="#e1251b" strokeWidth="3" strokeLinecap="round" />
+                                <rect x="36" y="50" width="28" height="11" rx="2" fill="none" stroke="#e1251b" strokeWidth="2.5" />
+                                <path d="M 40,54 L 72,40 C 74,39 76,41 76,43 C 76,45 74,47 72,48 L 46,57 Z" fill="#e1251b" stroke="#ffffff" strokeWidth="0.5" />
+                              </svg>
+                            </div>
+                          );
+                        }
+                        if (stampType === 'green') {
+                          if (greenSvgContent) {
+                            const scaledSvg = greenSvgContent
+                              .replace(/width="[0-9%pxtem]+"|width='[0-9%pxtem]+'/g, 'width="80"')
+                              .replace(/height="[0-9%pxtem]+"|height='[0-9%pxtem]+'/g, 'height="80"');
+                            return (
+                              <div 
+                                key="stamp-green" 
+                                style={{ width: '80px', height: '80px' }}
+                                dangerouslySetInnerHTML={{ __html: scaledSvg }}
+                              />
+                            );
+                          }
+                          return (
+                            <div key="stamp-green" style={{ width: '80px', height: '80px' }}>
+                              <img
+                                src="/green_stamp.svg"
+                                alt="הסימון הירוק"
+                                style={{ width: '80px', height: '80px' }}
+                              />
+                            </div>
+                          );
+                        }
+                        return null;
+                      });
+                    })()}
+                  </div>
+                )}
+                
+                {/* Kosher info if exists */}
+                {showKosher && kosherLinesCombinedText && (
+                  <div className="svg-sticker-green-text">
+                    {kosherLinesCombinedText}
+                  </div>
+                )}
+                
+                {/* Manufacturer info if exists */}
+                {showEntities && combinedEntitiesText && (
+                  <div className="svg-sticker-gray-text">
+                    {combinedEntitiesText}
+                  </div>
+                )}
+                
+                {/* Expiration info if exists */}
+                {showExpiration && expLinesCombined && (
+                  <div className="svg-sticker-dark-text">
+                    {expLinesCombined}
+                  </div>
+                )}
+                
+                {/* Separator before warning declarations */}
+                {(showKosher || showEntities || showExpiration) && <hr className="svg-sticker-hr-thin" />}
+                
+                {/* Warnings Declarations inside beautiful red box */}
+                {showDeclarations && warningList && warningList.length > 0 && (
+                  <div className="svg-sticker-warning-box">
+                    {warningList.map((text, idx) => (
+                      <div key={`warn-line-${idx}`} className="svg-sticker-warning-line">
+                        ⚠️ אזהרה: {text.startsWith('אזהרה:') || text.startsWith('אזהרה: ') ? text.replace(/^אזהרה:\s*/, '') : text}
+                      </div>
+                    ))}
+                  </div>
+                )}
+                
+                {/* Other declarations box or block */}
+                {showDeclarations && othersList && othersList.length > 0 && (
+                  <div className="svg-sticker-dark-text" style={{ fontStyle: 'italic' }}>
+                    <strong>הצהרות נוספות: </strong>
+                    {othersList.join(', ')}
+                  </div>
+                )}
+                
+                {/* Closing credit text */}
+                <div className="svg-sticker-footer">
+                  * הערכים התזונתיים המוצהרים מחושבים אוטומטית בהתאמה לתקנות בריאות הציבור.
+                </div>
+                
+              </div>
+            </foreignObject>
+          </svg>
+        </div>
+        
+        {/* Interactive Scale indicator & Specific download SVG card action */}
+        <div className="mt-6 flex flex-wrap items-center justify-center gap-4">
+          <button
+            onClick={handleDownloadSVG}
+            className="flex items-center gap-2 px-6 py-3 bg-amber-600 hover:bg-amber-500 text-white rounded-2xl font-black text-xs sm:text-sm shadow-xl transition-all active:scale-95 duration-150 transform hover:-translate-y-0.5"
+            title="הורדת קובץ SVG"
+          >
+            <Download className="w-4 h-4" />
+            <span>שמור ושמור קובץ תמונה SVG 💾</span>
+          </button>
+          
+          <div className="text-stone-400 text-[10px] font-black uppercase tracking-wider">
+            רזולוציה וקטורית חדה ניתנת להגדלה אינסופית
+          </div>
+        </div>
+      </div>
+    );
+
+    return { markup, svgHeight };
+  };
+
+  const handleExportSimulationPDF = async () => {
+    const el = document.getElementById('sticker-simulation-box');
+    if (!el) return;
+
+    setIsSaving(true);
+    try {
+      const html2canvas = (await import('html2canvas')).default;
+      const { jsPDF } = await import('jspdf');
+
+      // Use html2canvas to capture the exact simulation box with extremely crisp high resolution
+      const canvas = await html2canvas(el, {
+        scale: 4, // 400% scale for premium vector-like print density
+        useCORS: true,
+        backgroundColor: '#ffffff',
+        logging: false,
+        onclone: (clonedDoc) => {
+          // Sanitizer style injection inside html2canvas to ensure oklch fallback safely
+          const styleOverride = clonedDoc.createElement('style');
+          styleOverride.textContent = `
+            :root, * {
+              --background: #ffffff !important;
+              --foreground: #0f172a !important;
+              --card: #ffffff !important;
+              --card-foreground: #0f172a !important;
+              --border: #e2e8f0 !important;
+              --input: #e2e8f0 !important;
+            }
+          `;
+          clonedDoc.head.appendChild(styleOverride);
+
+          // Deep clean styles with oklch to prevent crashing/warnings
+          const styles = clonedDoc.querySelectorAll('style');
+          styles.forEach(s => {
+            if (s.textContent?.includes('oklch') || s.textContent?.includes('oklab')) {
+              s.textContent = s.textContent
+                .replace(/oklch\s*\([^)]+\)/g, '#1e293b')
+                .replace(/oklab\s*\([^)]+\)/g, '#1e293b');
+            }
+          });
+
+          const elementsWithInlineStyle = clonedDoc.querySelectorAll('[style]');
+          elementsWithInlineStyle.forEach(innerEl => {
+            const styleAttr = innerEl.getAttribute('style') || '';
+            if (styleAttr.includes('oklch') || styleAttr.includes('oklab')) {
+              innerEl.setAttribute('style', styleAttr
+                .replace(/oklch\s*\([^)]+\)/g, '#1e293b')
+                .replace(/oklab\s*\([^)]+\)/g, '#1e293b'));
+            }
+          });
+        }
+      });
+
+      const imgData = canvas.toDataURL('image/jpeg', 0.98);
+      const widthMm = flatDims.width || 80;
+      const heightMm = flatDims.height || 60;
+
+      // Initialize PDF document with the EXACT custom packaging dimensions specified in the simulation
+      const pdf = new jsPDF({
+        orientation: widthMm > heightMm ? 'l' : 'p',
+        unit: 'mm',
+        format: [widthMm, heightMm]
+      });
+
+      // Add image to cover the exact page
+      pdf.addImage(imgData, 'JPEG', 0, 0, widthMm, heightMm);
+      pdf.save(`סימולציית_מדבקה_1-1_${widthMm}x${heightMm}mm_${Date.now()}.pdf`);
+    } catch (error) {
+      console.error('Error generating simulation PDF:', error);
     } finally {
       setIsSaving(false);
     }
@@ -1507,9 +3080,9 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
           el.className = safeClasses.join(' ');
         }
 
-        // Clear inline styles that might have oklch
+        // Clear inline styles that might have oklch or oklab
         const inlineStyle = el.getAttribute('style');
-        if (inlineStyle && inlineStyle.includes('oklch')) {
+        if (inlineStyle && (inlineStyle.includes('oklch') || inlineStyle.includes('oklab'))) {
           el.style.color = 'black';
           el.style.backgroundColor = 'white';
         }
@@ -1529,15 +3102,41 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
           const el = clonedDoc.getElementById('pdf-export-container');
           if (el) el.style.left = '0';
 
-          // CRITICAL: Replace all oklch colors with safe Hex/RGB values 
-          // inside stylesheets so html2canvas doesn't throw "unsupported color function" exceptions.
-          const styles = clonedDoc.getElementsByTagName('style');
-          for (let i = 0; i < styles.length; i++) {
-            const s = styles[i];
-            if (s.innerHTML.includes('oklch') && !s.innerHTML.includes('.pdf-table')) {
-              s.innerHTML = s.innerHTML.replace(/oklch\([^)]+\)/g, '#1e293b');
+          // Comprehensive override of oklch-based Tailwind base vars so computed styles fallback safely
+          const styleOverride = clonedDoc.createElement('style');
+          styleOverride.textContent = `
+            :root, * {
+              --background: #ffffff !important;
+              --foreground: #0f172a !important;
+              --card: #ffffff !important;
+              --card-foreground: #0f172a !important;
+              --border: #e2e8f0 !important;
+              --input: #e2e8f0 !important;
             }
-          }
+          `;
+          clonedDoc.head.appendChild(styleOverride);
+
+          // Deep clean all stylesheets
+          const styles = clonedDoc.querySelectorAll('style');
+          styles.forEach(s => {
+            if (s.textContent?.includes('oklch') || s.textContent?.includes('oklab')) {
+              s.textContent = s.textContent
+                .replace(/oklch\s*\([^)]+\)/g, '#1e293b')
+                .replace(/oklab\s*\([^)]+\)/g, '#1e293b');
+            }
+          });
+
+          // Inline styles scan & sanitize
+          const elementsWithInlineStyle = clonedDoc.querySelectorAll('[style]');
+          elementsWithInlineStyle.forEach(innerEl => {
+            const styleAttr = innerEl.getAttribute('style') || '';
+            if (styleAttr.includes('oklch') || styleAttr.includes('oklab')) {
+              innerEl.setAttribute('style', styleAttr
+                .replace(/oklch\s*\([^)]+\)/g, '#1e293b')
+                .replace(/oklab\s*\([^)]+\)/g, '#1e293b'));
+            }
+          });
+
           const links = clonedDoc.getElementsByTagName('link');
           for (let i = links.length - 1; i >= 0; i--) {
             const l = links[i];
@@ -1617,167 +3216,480 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
             </div>
           </div>
 
-          <div className="flex flex-col gap-6 w-full lg:w-auto">
+          <div className="flex flex-col gap-6 w-full lg:w-auto font-sans">
             {/* Packaging Specification Section */}
             <div className="bg-stone-50/50 p-6 rounded-3xl border border-stone-200/50 shadow-inner">
               <div className="flex flex-col gap-4">
                 <div className="flex items-center justify-between mb-2">
                   <div className="flex items-center gap-2">
                     <Maximize2 className="w-4 h-4 text-emerald-600" />
-                    <h5 className="text-xs font-black text-stone-900 uppercase tracking-widest">הגדרת גודל וסוג אריזה</h5>
+                    <h5 className="text-xs font-black text-stone-900 uppercase tracking-widest">הגדר את גודל המדבקה באריזה</h5>
                   </div>
-                  <button
-                    onClick={handleAiRecommend}
-                    disabled={isAiRecommending || !recipeName}
-                    className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 text-white rounded-xl text-[10px] font-black uppercase tracking-widest hover:scale-105 active:scale-95 transition-all shadow-lg shadow-emerald-100 disabled:opacity-50 disabled:scale-100"
-                    title={!recipeName ? "נדרש שם מוצר להמלצת AI" : "המלצת AI לסוג ומידות אריזה"}
-                  >
-                    {isAiRecommending ? <Loader2 className="w-3 h-3 animate-spin" /> : <Sparkles className="w-3 h-3" />}
-                    המלצת AI
-                  </button>
-                </div>
-                
-                {aiExplanation && (
-                  <motion.div 
-                    initial={{ opacity: 0, y: -10 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    className="bg-emerald-50/50 border border-emerald-100 p-4 rounded-2xl mb-2"
-                  >
-                    <div className="flex items-start gap-3">
-                      <div className="w-8 h-8 rounded-full bg-emerald-100 flex items-center justify-center shrink-0 mt-1">
-                        <Sparkles className="w-4 h-4 text-emerald-600" />
-                      </div>
-                      <div>
-                        <p className="text-xs font-black text-emerald-900 mb-1">המלצת AI:</p>
-                        <p className="text-[11px] text-emerald-800 leading-relaxed font-medium">{aiExplanation}</p>
-                      </div>
-                    </div>
-                  </motion.div>
-                )}
-                
-                <div className="flex flex-col sm:flex-row gap-4">
-                  <div className="flex-1 space-y-2">
-                    <label className="text-[10px] font-black text-stone-400 uppercase tracking-widest block">סוג אריזה</label>
-                    <select 
-                      value={packagingType}
-                      onChange={(e) => setPackagingType(e.target.value as any)}
-                      className="w-full px-4 py-3 bg-white border border-stone-200 rounded-xl text-sm font-bold text-stone-700 focus:ring-2 focus:ring-emerald-500 outline-none transition-all appearance-none cursor-pointer"
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleAiRecommend}
+                      disabled={isAiRecommending || !recipeName}
+                      className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 text-white rounded-xl text-[10px] font-black uppercase tracking-widest hover:scale-105 active:scale-95 transition-all shadow-lg shadow-emerald-100 disabled:opacity-50 disabled:scale-100"
+                      title={!recipeName ? "נדרש שם מוצר להמלצת AI" : "המלצת AI לגודל מדבקה באריזה"}
                     >
-                      <option value="box">תיבה / קופסה (Box)</option>
-                      <option value="cylinder">גליל / בקבוק (Cylinder)</option>
-                      <option value="flat">אריזה שטוחה / שקית (Flat/Pouch)</option>
-                    </select>
+                      {isAiRecommending ? <Loader2 className="w-3 h-3 animate-spin" /> : <Sparkles className="w-3 h-3" />}
+                      המלצת AI
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowPackagingRules(!showPackagingRules)}
+                      className={`p-2 rounded-xl border transition-all ${
+                        showPackagingRules 
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200' 
+                          : 'text-stone-400 hover:text-stone-600 border-stone-200 bg-white hover:bg-stone-50'
+                      }`}
+                      title="הסבר על כללי המלצת ה-AI לגודל המדבקה באריזה"
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                    </button>
                   </div>
+                </div>
 
-                  <div className="flex-[2] grid grid-cols-2 sm:grid-cols-3 gap-3">
-                    {packagingType === 'box' && (
-                      <>
-                        <div className="space-y-1">
-                          <label className="text-[9px] font-black text-stone-400 uppercase">אורך חזית (ס"מ)</label>
-                          <input 
-                            type="number" 
-                            value={boxDims.length || ''} 
-                            onChange={(e) => setBoxDims({ ...boxDims, length: parseFloat(e.target.value) || 0 })}
-                            className="w-full px-3 py-2 bg-white border border-stone-200 rounded-xl text-xs font-bold text-stone-900 focus:ring-2 focus:ring-emerald-500"
-                            placeholder="0.0"
-                          />
-                        </div>
-                        <div className="space-y-1">
-                          <label className="text-[9px] font-black text-stone-400 uppercase">גובה חזית (ס"מ)</label>
-                          <input 
-                            type="number" 
-                            value={boxDims.height || ''} 
-                            onChange={(e) => setBoxDims({ ...boxDims, height: parseFloat(e.target.value) || 0 })}
-                            className="w-full px-3 py-2 bg-white border border-stone-200 rounded-xl text-xs font-bold text-stone-900 focus:ring-2 focus:ring-emerald-500"
-                            placeholder="0.0"
-                          />
-                        </div>
-                        <div className="space-y-1">
-                          <label className="text-[9px] font-black text-stone-400 uppercase">עומק (ס"מ)</label>
-                          <input 
-                            type="number" 
-                            value={boxDims.depth || ''} 
-                            onChange={(e) => setBoxDims({ ...boxDims, depth: parseFloat(e.target.value) || 0 })}
-                            className="w-full px-3 py-2 bg-white border border-stone-200 rounded-xl text-xs font-bold text-stone-900 focus:ring-2 focus:ring-emerald-500"
-                            placeholder="0.0"
-                          />
-                        </div>
-                      </>
-                    )}
-                    {packagingType === 'cylinder' && (
-                      <>
-                        <div className="space-y-1">
-                          <label className="text-[9px] font-black text-stone-400 uppercase">קוטר (ס"מ)</label>
-                          <input 
-                            type="number" 
-                            value={cylinderDims.diameter || ''} 
-                            onChange={(e) => setCylinderDims({ ...cylinderDims, diameter: parseFloat(e.target.value) || 0 })}
-                            className="w-full px-3 py-2 bg-white border border-stone-200 rounded-xl text-xs font-bold text-stone-900 focus:ring-2 focus:ring-emerald-500"
-                            placeholder="0.0"
-                          />
-                        </div>
-                        <div className="space-y-1">
-                          <label className="text-[9px] font-black text-stone-400 uppercase">גובה המעטפת (ס"מ)</label>
-                          <input 
-                            type="number" 
-                            value={cylinderDims.height || ''} 
-                            onChange={(e) => setCylinderDims({ ...cylinderDims, height: parseFloat(e.target.value) || 0 })}
-                            className="w-full px-3 py-2 bg-white border border-stone-200 rounded-xl text-xs font-bold text-stone-900 focus:ring-2 focus:ring-emerald-500"
-                            placeholder="0.0"
-                          />
-                        </div>
-                      </>
-                    )}
-                    {packagingType === 'flat' && (
-                      <>
-                        <div className="space-y-1">
-                          <label className="text-[9px] font-black text-stone-400 uppercase">רוחב (ס"מ)</label>
-                          <input 
-                            type="number" 
-                            value={flatDims.width || ''} 
-                            onChange={(e) => setFlatDims({ ...flatDims, width: parseFloat(e.target.value) || 0 })}
-                            className="w-full px-3 py-2 bg-white border border-stone-200 rounded-xl text-xs font-bold text-stone-900 focus:ring-2 focus:ring-emerald-500"
-                            placeholder="0.0"
-                          />
-                        </div>
-                        <div className="space-y-1">
-                          <label className="text-[9px] font-black text-stone-400 uppercase">גובה (ס"מ)</label>
-                          <input 
-                            type="number" 
-                            value={flatDims.height || ''} 
-                            onChange={(e) => setFlatDims({ ...flatDims, height: parseFloat(e.target.value) || 0 })}
-                            className="w-full px-3 py-2 bg-white border border-stone-200 rounded-xl text-xs font-bold text-stone-900 focus:ring-2 focus:ring-emerald-500"
-                            placeholder="0.0"
-                          />
-                        </div>
-                      </>
-                    )}
+                <AnimatePresence>
+                  {showPackagingRules && (
+                    <motion.div
+                      initial={{ opacity: 0, height: 0 }}
+                      animate={{ opacity: 1, height: 'auto' }}
+                      exit={{ opacity: 0, height: 0 }}
+                      className="overflow-hidden"
+                    >
+                      <div className="bg-emerald-50/40 border border-emerald-100/60 p-4 rounded-2xl text-right">
+                        <h6 className="text-[11px] font-black text-emerald-800 mb-1.5 flex items-center gap-1.5">
+                          <Eye className="w-3.5 h-3.5" />
+                          כללי המלצת AI להגדרת גודל המדבקה באריזה:
+                        </h6>
+                        <ul className="text-[10px] text-emerald-700/90 leading-relaxed font-semibold list-disc list-inside space-y-1">
+                          <li><strong className="text-emerald-900">גזירת גודל מדבקה ותקן סימון:</strong> ה-AI מנתח את מוצר המזון ואומד את שמידות המדבקה ושטח הפנים הנדרש עבור הצגת המידע לפי תקן 1145 לגבי גובה האותיות בעברית של שם המוצר.</li>
+                          <li><strong className="text-emerald-950">גובה אות מינימלי חוקי (font-size):</strong> מעבר לרמת שטח תווית מסוים, נדרש גובה אותיות של לפחות 1.5-4 מ"מ על מנת לשמור על קריאות מלאה ותאימות מלאה לדרישות התקן.</li>
+                        </ul>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="flex flex-col gap-1.5">
+                    <label className="text-[10px] font-black text-stone-400 uppercase tracking-widest block font-sans">רוחב המדבקה (מ"מ)</label>
+                    <input 
+                      type="number" 
+                      value={flatDims.width || ''} 
+                      onChange={(e) => setFlatDims({ ...flatDims, width: parseFloat(e.target.value) || 0 })}
+                      className="w-full px-4 py-3 bg-white border border-stone-200 rounded-xl text-sm font-bold text-stone-700 focus:ring-2 focus:ring-emerald-500 outline-none transition-all font-sans"
+                      placeholder="0"
+                    />
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    <label className="text-[10px] font-black text-stone-400 uppercase tracking-widest block font-sans">גובה המדבקה (מ"מ)</label>
+                    <input 
+                      type="number" 
+                      value={flatDims.height || ''} 
+                      onChange={(e) => setFlatDims({ ...flatDims, height: parseFloat(e.target.value) || 0 })}
+                      className="w-full px-4 py-3 bg-white border border-stone-200 rounded-xl text-sm font-bold text-stone-700 focus:ring-2 focus:ring-emerald-500 outline-none transition-all"
+                      placeholder="0"
+                    />
                   </div>
                 </div>
 
                 {/* Surface Area Display */}
-                <div className="flex items-center justify-end gap-3 pt-2 border-t border-stone-200/50 mt-2">
+                <div className="flex items-center justify-between gap-3 pt-2 border-t border-stone-200/50 mt-2">
                   <div className="flex items-center gap-2 italic">
-                    <span className="text-[10px] font-bold text-stone-400 uppercase">שטח פנים מחושב:</span>
+                    <span className="text-[10px] font-bold text-stone-400 uppercase">שטח המדבקה המחושב:</span>
                     <span className="text-sm font-black text-emerald-600 tabular-nums">
                       {(() => {
-                        let frontArea = 0;
-                        let totalArea = 0;
-                        if (packagingType === 'box') {
-                          frontArea = boxDims.length * boxDims.height;
-                          totalArea = 2 * (boxDims.length * boxDims.height + boxDims.length * boxDims.depth + boxDims.height * boxDims.depth);
-                        } else if (packagingType === 'cylinder') {
-                          frontArea = cylinderDims.diameter * cylinderDims.height;
-                          const r = cylinderDims.diameter / 2;
-                          totalArea = 2 * (Math.PI * r * r) + (2 * Math.PI * r * cylinderDims.height);
-                        } else if (packagingType === 'flat') {
-                          frontArea = flatDims.width * flatDims.height;
-                          totalArea = frontArea * 2;
-                        }
-                        return `${frontArea.toFixed(1)} סמ"ר חזית / ${totalArea.toFixed(1)} סמ"ר כולל`;
+                        const areaMm2 = flatDims.width * flatDims.height;
+                        const areaCm2 = areaMm2 / 100;
+                        return `${areaCm2.toFixed(1)} סמ"ר`;
                       })()}
                     </span>
                   </div>
+                </div>
+
+                {/* export actions */}
+                <div className="grid grid-cols-2 gap-3 mt-4 pt-4 border-t border-stone-200/50">
+                  <button
+                    type="button"
+                    onClick={handleExportSimulationPDF}
+                    disabled={isSaving}
+                    className="flex items-center justify-center gap-2 px-3 py-2.5 bg-stone-900 hover:bg-stone-850 text-white rounded-xl font-black text-[10px] md:text-xs shadow-md shadow-stone-200/50 transition-all hover:scale-[1.02] active:scale-95 disabled:opacity-50 transform"
+                    title="שמור את המדבקה בגודל וקנה המידה המדוייק כפי שמוגדר בסימולציה הנוכחית בפורמט PDF"
+                  >
+                    {isSaving ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <span>מייצא...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Download className="w-3.5 h-3.5 animate-bounce text-emerald-400" />
+                        <span>הורד מדבקה (PDF) 📥</span>
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleDownloadSVG}
+                    className="flex flex-row items-center justify-center gap-2 px-3 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl font-black text-[10px] md:text-xs shadow-md shadow-emerald-100 transition-all hover:scale-[1.02] active:scale-95 transform"
+                    title="שמור והורד את המדבקה כקובץ וקטורי SVG איכותי קריספ"
+                  >
+                    <Download className="w-3.5 h-3.5 animate-bounce text-emerald-200" />
+                    <span>הורד מדבקה (SVG) 📥</span>
+                  </button>
+                </div>
+
+                {/* 1:1 Sticker Preview Desk with Rulers & Drag-to-Resize */}
+                <div className="mt-4 space-y-3" dir="rtl">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-black text-stone-500 uppercase">תצוגת סימולציית מדבקה (Rulers & Scale)</span>
+                    <div className="flex items-center gap-1 bg-white border border-stone-200 rounded-xl p-1 shadow-sm">
+                      <button
+                        type="button"
+                        onClick={() => setPxPerMm(1.0)}
+                        className={`px-2 py-1 text-[9px] font-black rounded-lg transition-all ${
+                          pxPerMm === 1.0 ? 'bg-stone-900 text-white' : 'text-stone-500 hover:bg-stone-50'
+                        }`}
+                        title="DPI נמוך / חצי גודל"
+                      >
+                        1.0x
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPxPerMm(2.0)}
+                        className={`px-2 py-1 text-[9px] font-black rounded-lg transition-all ${
+                          pxPerMm === 2.0 ? 'bg-stone-900 text-white' : 'text-stone-500 hover:bg-stone-50'
+                        }`}
+                        title="ברירת מחדל"
+                      >
+                        2.0x
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPxPerMm(3.0)}
+                        className={`px-2 py-1 text-[9px] font-black rounded-lg transition-all ${
+                          pxPerMm === 3.0 ? 'bg-stone-900 text-white' : 'text-stone-500 hover:bg-stone-50'
+                        }`}
+                        title="תצוגה מוגדלת"
+                      >
+                        3.0x
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPxPerMm(3.78)}
+                        className={`px-2 py-1 text-[9px] font-black rounded-lg transition-all ${
+                          pxPerMm === 3.78 ? 'bg-[#008a45] text-white shadow-sm' : 'text-stone-500 hover:bg-stone-50'
+                        }`}
+                        title="קנה מידה 1:1 פיזי מקורב"
+                      >
+                        גודל אמיתי 1:1
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* The Cutting Mat / Blueprint Area */}
+                  <div 
+                    className="relative w-full overflow-auto bg-[#1b251d] border-2 border-[#161c18] rounded-2xl shadow-inner select-none p-2 shrink-0 flex items-start justify-start animate-fade-in"
+                    style={{ 
+                      minHeight: '340px',
+                      backgroundImage: 'radial-gradient(#293a2c 1.5px, transparent 1.5px)',
+                      backgroundSize: '15px 15px',
+                    }}
+                  >
+                    {/* Horizontal Ruler on Mat top */}
+                    <div className="sticky top-0 left-0 right-0 h-9 border-b-2 border-stone-800 bg-stone-950 flex items-center z-30 select-none overflow-hidden text-white">
+                      <div className="w-10 shrink-0 text-[10px] font-mono font-black text-amber-400 border-r-2 border-stone-800 h-full flex items-center justify-center bg-stone-900 font-sans">mm</div>
+                      <div className="relative flex-1 h-full">
+                        {Array.from({ length: 61 }).map((_, idx) => {
+                          const mmVal = idx * 5;
+                          const leftPos = mmVal * pxPerMm;
+                          const isMajor = mmVal % 50 === 0;
+                          const isMedium = mmVal % 10 === 0 && !isMajor;
+                          return (
+                            <div 
+                              key={`ruler-h-${idx}`} 
+                              className="absolute bottom-0 flex flex-col items-center"
+                              style={{ left: `${leftPos}px` }}
+                            >
+                              <div 
+                                className={`${isMajor ? 'bg-amber-400 w-[2px]' : isMedium ? 'bg-stone-300 w-[1px]' : 'bg-stone-600 w-[1px]'}`} 
+                                style={{ height: isMajor ? '12px' : isMedium ? '8px' : '5px' }} 
+                              />
+                              {(isMedium || isMajor) && (
+                                <span className={`text-[9px] font-mono font-bold leading-none absolute bottom-4.5 ${isMajor ? 'text-amber-400 font-black' : 'text-stone-300'}`}>
+                                  {mmVal}
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Vertical Ruler on Mat left */}
+                    <div className="sticky left-0 top-0 bottom-0 w-10 border-r-2 border-stone-800 bg-stone-950 flex flex-col items-center z-30 select-none overflow-hidden text-white">
+                      <div className="h-9 shrink-0 w-full border-b-2 border-stone-800 flex items-center justify-center text-[10px] font-mono font-black text-amber-400 bg-stone-900 font-sans">mm</div>
+                      <div className="relative flex-1 w-full text-right" style={{ minHeight: '300px' }}>
+                        {Array.from({ length: 61 }).map((_, idx) => {
+                          const mmVal = idx * 5;
+                          const topPos = mmVal * pxPerMm;
+                          const isMajor = mmVal % 50 === 0;
+                          const isMedium = mmVal % 10 === 0 && !isMajor;
+                          return (
+                            <div 
+                              key={`ruler-v-${idx}`} 
+                              className="absolute left-0 right-0 flex items-center justify-end"
+                              style={{ top: `${topPos}px` }}
+                            >
+                              {(isMedium || isMajor) && (
+                                <span className={`text-[9px] font-mono font-bold leading-none absolute right-4.5 ${isMajor ? 'text-amber-400 font-black' : 'text-stone-300'}`}>
+                                  {mmVal}
+                                </span>
+                              )}
+                              <div 
+                                className={`${isMajor ? 'bg-amber-400 h-[2px]' : isMedium ? 'bg-stone-300 h-[1px]' : 'bg-stone-600 h-[1px]'}`} 
+                                style={{ width: isMajor ? '12px' : isMedium ? '8px' : '5px' }} 
+                              />
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Content Desk Area */}
+                    <div className="relative flex-1 p-6" style={{ minWidth: `${(flatDims.width || 120) * pxPerMm + 40}px`, minHeight: `${(flatDims.height || 120) * pxPerMm + 40}px` }}>
+                      {/* The Sticker Label Representation */}
+                      <div 
+                        id="sticker-simulation-box"
+                        className={`relative bg-white text-stone-900 border border-stone-300 rounded-sm shadow-2xl transition-shadow flex flex-col justify-between overflow-hidden cursor-default ${isResizing ? 'ring-2 ring-emerald-500/50 shadow-emerald-950/10' : ''}`}
+                        style={{ 
+                          width: `${(flatDims.width || 80) * pxPerMm}px`, 
+                          height: `${(flatDims.height || 60) * pxPerMm}px`,
+                        }}
+                      >
+                        {/* Interactive rulers inside the sticker to clearly outline current size */}
+                        <div className="absolute top-1 left-2 right-2 flex items-center justify-between text-[8px] font-bold text-stone-400 select-none pointer-events-none border-b border-stone-100 pb-0.5 animate-pulse z-30" dir="ltr">
+                          <span>W: {flatDims.width} mm</span>
+                          <span>H: {flatDims.height} mm</span>
+                        </div>
+
+                        {/* Actual preview label content scaled to physical millimeters bounds */}
+                        {(() => {
+                          const stickerScaleFactor = Math.max(0.15, pxPerMm / 3.8);
+                          return (
+                            <div 
+                              className="text-right font-sans select-text pointer-events-auto overflow-y-auto overflow-x-hidden p-3 pt-6 w-full h-full flex flex-col justify-start pb-8 custom-sticker-scrollbar"
+                              style={{ 
+                                fontSize: `${12 * stickerScaleFactor}px`,
+                                lineHeight: '1.4',
+                                direction: 'rtl',
+                              }}
+                            >
+                              {/* Product name & metadata header */}
+                              <div 
+                                className="text-center pb-2 border-b-2 border-black" 
+                                style={{ 
+                                  borderBottomWidth: `${2 * stickerScaleFactor}px`, 
+                                  marginBottom: `${10 * stickerScaleFactor}px` 
+                                }}
+                              >
+                                <h3 className="font-black text-stone-950 leading-normal" style={{ fontSize: `${20 * stickerScaleFactor}px` }}>
+                                  {recipeName || "שם מוצר"}
+                                </h3>
+                                {isArabicEnabled && arabicName && (
+                                  <h4 className="text-stone-500 font-bold" style={{ fontSize: `${12 * stickerScaleFactor}px`, marginTop: `${1 * stickerScaleFactor}px` }} dir="rtl">
+                                    {arabicName}
+                                  </h4>
+                                )}
+                                <div className="font-bold text-stone-600 tracking-tight" style={{ fontSize: `${11 * stickerScaleFactor}px`, marginTop: `${3 * stickerScaleFactor}px` }}>
+                                  תכולה נטו: {netWeight || totalWeight} {isLiquid ? 'מ"ל' : 'גרם'}
+                                </div>
+                              </div>
+
+                              {/* Ingredients list & Allergens list */}
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: `${8 * stickerScaleFactor}px`, marginBottom: `${8 * stickerScaleFactor}px` }}>
+                                {renderIngredientsList(false, stickerScaleFactor)}
+                                {renderAllergensList(false, stickerScaleFactor)}
+                              </div>
+
+                              {/* Nutrition facts table */}
+                              {isPrintLabelEnabled && (
+                                <div 
+                                  className="bg-white overflow-hidden border border-black"
+                                  style={{ 
+                                    borderRadius: `${6 * stickerScaleFactor}px`,
+                                    borderWidth: `${1 * stickerScaleFactor}px`,
+                                    marginBottom: `${12 * stickerScaleFactor}px`,
+                                    marginTop: `${8 * stickerScaleFactor}px`
+                                  }}
+                                >
+                                  <table 
+                                    className="w-full border-collapse" 
+                                    dir="rtl"
+                                    style={{ fontSize: `${10 * stickerScaleFactor}px` }}
+                                  >
+                                    <thead>
+                                      <tr style={{ borderBottom: `${2 * stickerScaleFactor}px solid black` }}>
+                                        <th 
+                                          key="sticker-table-hdr-main" 
+                                          className="text-right font-black bg-stone-50/50"
+                                          style={{ padding: `${5 * stickerScaleFactor}px ${6 * stickerScaleFactor}px` }}
+                                        >
+                                          <div className="flex flex-col">
+                                            <span>סימון תזונתי</span>
+                                            {isArabicEnabled && <span style={{ fontSize: `${7 * stickerScaleFactor}px`, color: '#666', fontWeight: 'normal' }}>بطاقة المعلومات الغذائية</span>}
+                                          </div>
+                                        </th>
+                                        {displayServingSizes.map((item, sIdx) => {
+                                          return (
+                                            <th 
+                                              key={`sticker-serving-head-${item.id || sIdx}-${sIdx}`} 
+                                              className="text-center font-black"
+                                              style={{ 
+                                                padding: `${5 * stickerScaleFactor}px ${6 * stickerScaleFactor}px`,
+                                                borderLeft: `${1 * stickerScaleFactor}px solid rgba(0,0,0,0.1)`,
+                                                fontSize: `${8.5 * stickerScaleFactor}px`
+                                              }}
+                                            >
+                                              <span className="whitespace-pre-line">{item.label}</span>
+                                            </th>
+                                          );
+                                        })}
+                                      </tr>
+                                    </thead>
+                                    <tbody>
+                                      {allDisplayItems.map((req, rIdx) => {
+                                        const unitHe = translateUnit(req.unit);
+                                        const val100 = getLabelValue(req as LabelRequirement, 100);
+                                        
+                                        if (val100 === null) return null;
+
+                                        const nutrient = ALL_NUTRIENTS.find(n => n.labelHe === req.item_he);
+                                        const labelAr = nutrient?.labelAr;
+
+                                        return (
+                                          <tr 
+                                            key={`sticker-row-${req.item_he}-${req.unit}-${rIdx}`} 
+                                            style={{ 
+                                              borderBottom: `${1 * stickerScaleFactor}px solid rgba(0,0,0,0.1)`,
+                                              fontWeight: req.is_child ? 'normal' : 'bold',
+                                            }}
+                                          >
+                                            <td 
+                                              style={{ 
+                                                padding: `${4 * stickerScaleFactor}px ${6 * stickerScaleFactor}px`,
+                                                paddingRight: req.is_child ? `${16 * stickerScaleFactor}px` : `${6 * stickerScaleFactor}px`,
+                                              }}
+                                            >
+                                              <div className="flex items-center justify-between gap-1">
+                                                <div className="flex flex-col">
+                                                  {(() => {
+                                                    if (req.is_child) {
+                                                      const idx_in_all = allDisplayItems.findIndex(item => item.item_he === req.item_he);
+                                                      const prevItems = allDisplayItems.slice(0, idx_in_all).reverse();
+                                                      const parent = prevItems.find(item => !item.is_child);
+                                                      const isFirstChild = !prevItems[0]?.is_child;
+                                                      
+                                                      if (isFirstChild && parent) {
+                                                        const parentName = String(parent.item_he);
+                                                        const prefix = parentName.includes('פחמימות') ? 'מתוכן:' : 'מתוכם:';
+                                                        const prefixAr = 'منها:';
+                                                        return (
+                                                          <div className="flex items-center gap-1 mb-0.5">
+                                                            <span className="font-black text-stone-950" style={{ fontSize: `${9 * stickerScaleFactor}px` }}>{prefix}</span>
+                                                            {isArabicEnabled && <span className="font-bold text-stone-500" style={{ fontSize: `${9 * stickerScaleFactor}px` }}>{prefixAr}</span>}
+                                                          </div>
+                                                        );
+                                                      }
+                                                    }
+                                                    return null;
+                                                  })()}
+                                                  <span>
+                                                    {String(req.item_he).includes(`(${unitHe})`) ? String(req.item_he) : `${req.item_he}${unitHe ? ` (${unitHe})` : ''}`}
+                                                  </span>
+                                                </div>
+                                                {isArabicEnabled && labelAr && (
+                                                  <span className="text-stone-400 font-bold whitespace-nowrap" dir="rtl" style={{ fontSize: `${7.5 * stickerScaleFactor}px` }}>
+                                                    {labelAr} {nutrient?.unitAr ? `(${nutrient.unitAr})` : ''}
+                                                  </span>
+                                                )}
+                                              </div>
+                                            </td>
+                                            {displayServingSizes.map((item, sIdx) => {
+                                              return (
+                                                <td 
+                                                  key={`sticker-val-${item.id || sIdx}-${sIdx}`} 
+                                                  className="text-center whitespace-nowrap"
+                                                  style={{ 
+                                                    padding: `${4 * stickerScaleFactor}px ${6 * stickerScaleFactor}px`,
+                                                    borderLeft: `${1 * stickerScaleFactor}px solid rgba(0,0,0,0.05)`,
+                                                  }} 
+                                                  dir="ltr"
+                                                >
+                                                  <span>{getLabelValue(req as LabelRequirement, item.size) || '-'}</span>
+                                                </td>
+                                              );
+                                            })}
+                                          </tr>
+                                        );
+                                      })}
+                                    </tbody>
+                                  </table>
+                                  {renderFopStamps(true, stickerScaleFactor)}
+                                </div>
+                              )}
+
+                              {/* Regulation stamps & certifications */}
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: `${8 * stickerScaleFactor}px`, marginTop: `${8 * stickerScaleFactor}px` }}>
+                                {renderKosherInfo(false, stickerScaleFactor)}
+                                {renderManufacturerInfo(false, stickerScaleFactor)}
+                                {renderShelfLifeLabelBlock(false, stickerScaleFactor)}
+                                {renderCategorizedDeclarations(false, stickerScaleFactor)}
+                              </div>
+
+                              {/* Disclaimer/Footer */}
+                              <div 
+                                className="border-t border-black text-center mt-3 pt-2 text-stone-500 italic"
+                                style={{ 
+                                  borderTopWidth: `${1 * stickerScaleFactor}px`,
+                                  marginTop: `${12 * stickerScaleFactor}px`,
+                                  paddingTop: `${6 * stickerScaleFactor}px`,
+                                  fontSize: `${7.5 * stickerScaleFactor}px`
+                                }}
+                              >
+                                * הערכים המחושבים עשויים להשתנות בהתאם לתהליך הייצור ויחסי הנוזלים במוצר המוגמר.
+                              </div>
+                            </div>
+                          );
+                        })()}
+
+                        {/* Drag and drop Resize handles */}
+                        <div 
+                          className="absolute bottom-0 right-0 w-6 h-6 cursor-se-resize flex items-end justify-end p-1 select-none group/handle z-30"
+                          onMouseDown={startResize}
+                          onTouchStart={startResize}
+                          title="גרור כדי להגדיל או להקטין את המדבקה"
+                        >
+                          <div className="w-3.5 h-3.5 text-stone-400 group-hover/handle:text-emerald-600 transition-colors flex items-center justify-center">
+                            <Maximize2 className="w-3 h-3 rotate-45 transform" />
+                          </div>
+                        </div>
+
+                        {/* Dimensions tag */}
+                        <div className="absolute bottom-1 left-2 pointer-events-none font-bold text-stone-600 text-[9px] bg-stone-50 px-1.5 py-0.5 rounded border border-stone-100 shadow-inner select-none flex items-center gap-1 z-30">
+                          <span className="tabular-nums">{flatDims.width || 80}x{flatDims.height || 60} מ"מ</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <p className="text-[10px] text-stone-400 italic leading-relaxed text-right">
+                    💡 <strong>הוראות שימוש:</strong> ניתן לשנות את גודל המדבקה על ידי הזנת ערכים בשדות הרוחב והגובה למעלה, או על ידי <strong>גרירת הפינה הימנית-תחתונה</strong> של המדבקה ישירות בסימולטור. כפתורי הזום מאפשרים להציג את המדבקה בגודלה האמיתי (1:1 מקורב) או להקטינה לצורך התאמה למסך.
+                  </p>
                 </div>
               </div>
             </div>
@@ -2103,68 +4015,134 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               {/* Sugar Sticker Card */}
-              <div className="bg-stone-50/50 p-4 rounded-3xl border border-stone-200 shadow-sm flex flex-col items-center justify-between gap-4">
-                <div className="flex flex-col items-center gap-2">
-                  <div className={`transition-all ${showSugar ? 'opacity-100 filter-none' : 'opacity-30 grayscale'}`}>
-                    {renderSugarStamp(1)}
-                  </div>
-                  <span className="text-[11px] font-black text-stone-800 mt-1">סוכר בכמות גבוהה</span>
-                  <span className={`text-[9px] px-2 py-0.5 rounded-full font-bold ${sysHighSugar ? 'bg-red-50 text-red-600' : 'bg-slate-100 text-slate-500'}`}>
-                    {sysHighSugar ? 'זיהוי מערכת: חריגה' : 'זיהוי מערכת: תקין'} ({(sugarVal).toFixed(1)}g)
-                  </span>
-                  {showSugar && (
-                    <a 
-                      href={sugarDownloadUrl} 
-                      download="sugar_high.svg" 
-                      target="_blank" 
-                      rel="noreferrer"
-                      className="mt-1 text-[10px] font-black text-rose-600 hover:text-rose-700 hover:underline flex items-center gap-1 bg-rose-50 px-2 py-1 rounded-lg border border-rose-100 transition-all shadow-sm"
-                    >
-                      📥 הורד מדבקה (SVG)
-                    </a>
-                  )}
-                </div>
-                <div className="flex flex-col w-full gap-1.5 pt-3 border-t border-stone-200/60 text-center">
-                  <span className="text-[9px] font-black text-stone-400">הגדרה להדפסה:</span>
-                  <div className="grid grid-cols-2 gap-1 bg-stone-100 p-0.5 rounded-xl text-[10px] font-black text-stone-600 font-sans" dir="rtl">
-                    <button
-                      type="button"
-                      onClick={() => setFopSugarOverride(sysHighSugar ? null : true)}
-                      className={`py-1.5 rounded-lg transition-all ${showSugar ? 'bg-[#e1251b] text-white shadow-sm font-black' : 'hover:bg-white/50 text-stone-500'}`}
-                    >
-                      כן {fopSugarOverride === null && sysHighSugar && <span className="text-[8px] font-normal opacity-90">(אוטומטי)</span>}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setFopSugarOverride(sysHighSugar ? false : null)}
-                      className={`py-1.5 rounded-lg transition-all ${!showSugar ? 'bg-stone-500 text-white shadow-sm font-black' : 'hover:bg-white/50 text-stone-500'}`}
-                    >
-                      לא {fopSugarOverride === null && !sysHighSugar && <span className="text-[8px] font-normal opacity-90">(אוטומטי)</span>}
-                    </button>
-                  </div>
-                </div>
-              </div>
+               <div className="bg-stone-50/50 p-4 rounded-3xl border border-stone-200 shadow-sm flex flex-col items-center justify-between gap-4">
+                 <div className="flex flex-col items-center gap-2 w-full">
+                   <div className={`transition-all ${showSugar ? 'opacity-100 filter-none' : 'opacity-30 grayscale'}`}>
+                     {renderSugarStamp(fopSugarScale)}
+                   </div>
+                   <span className="text-[11px] font-black text-stone-800 mt-1">סוכר בכמות גבוהה</span>
+                   <span className={`text-[9px] px-2 py-0.5 rounded-full font-bold ${sysHighSugar ? 'bg-red-50 text-red-600' : 'bg-slate-100 text-slate-500'}`}>
+                     {sysHighSugar ? 'זיהוי מערכת: חריגה' : 'זיהוי מערכת: תקין'} ({(sugarVal).toFixed(1)}g)
+                   </span>
+                   {showSugar && (
+                     <>
+                       <div className="flex flex-col items-center gap-1 mt-2 w-full border-t border-stone-200/50 pt-2">
+                         <span className="text-[10px] font-bold text-stone-500">גודל סימון:</span>
+                         <div className="flex items-center gap-2">
+                           <button
+                             type="button"
+                             onClick={() => setFopSugarScale(prev => Math.max(0.4, Number((prev - 0.1).toFixed(1))))}
+                             className="p-1 hover:bg-stone-200 bg-stone-100 rounded text-stone-700 font-black text-xs w-6 h-6 flex items-center justify-center transition-all shadow-sm"
+                             title="הקטן"
+                           >
+                             -
+                           </button>
+                           <span className="text-[10px] font-mono font-bold bg-white border border-stone-200 px-2 py-0.5 rounded text-stone-800">
+                             {Math.round(fopSugarScale * 100)}%
+                           </span>
+                           <button
+                             type="button"
+                             onClick={() => setFopSugarScale(prev => Math.min(2.5, Number((prev + 0.1).toFixed(1))))}
+                             className="p-1 hover:bg-stone-200 bg-stone-100 rounded text-stone-700 font-black text-xs w-6 h-6 flex items-center justify-center transition-all shadow-sm"
+                             title="הגדל"
+                           >
+                             +
+                           </button>
+                         </div>
+                         <input 
+                           type="range" 
+                           min="0.4" 
+                           max="2.5" 
+                           step="0.1" 
+                           value={fopSugarScale} 
+                           onChange={(e) => setFopSugarScale(parseFloat(e.target.value))}
+                           className="w-full accent-rose-600 h-1 bg-stone-200 rounded-lg cursor-pointer"
+                         />
+                       </div>
+                       <button 
+                         type="button"
+                         onClick={() => downloadSvgFile(getSugarSvgWithScale(fopSugarScale), `sugar_high_${Math.round(150 * fopSugarScale)}px.svg`)}
+                         className="mt-1 text-[10px] font-black text-rose-600 hover:text-rose-700 hover:underline flex items-center justify-center gap-1 bg-rose-50 px-3 py-1.5 rounded-xl border border-rose-100 transition-all shadow-sm w-full"
+                       >
+                         📥 הורד מדבקה (SVG)
+                       </button>
+                     </>
+                   )}
+                 </div>
+                 <div className="flex flex-col w-full gap-1.5 pt-3 border-t border-stone-200/60 text-center">
+                   <span className="text-[9px] font-black text-stone-400">הגדרה להדפסה:</span>
+                   <div className="grid grid-cols-2 gap-1 bg-stone-100 p-0.5 rounded-xl text-[10px] font-black text-stone-600 font-sans" dir="rtl">
+                     <button
+                       type="button"
+                       onClick={() => setFopSugarOverride(sysHighSugar ? null : true)}
+                       className={`py-1.5 rounded-lg transition-all ${showSugar ? 'bg-[#e1251b] text-white shadow-sm font-black' : 'hover:bg-white/50 text-stone-500'}`}
+                     >
+                       כן {fopSugarOverride === null && sysHighSugar && <span className="text-[8px] font-normal opacity-90">(אוטומטי)</span>}
+                     </button>
+                     <button
+                       type="button"
+                       onClick={() => setFopSugarOverride(sysHighSugar ? false : null)}
+                       className={`py-1.5 rounded-lg transition-all ${!showSugar ? 'bg-stone-500 text-white shadow-sm font-black' : 'hover:bg-white/50 text-stone-500'}`}
+                     >
+                       לא {fopSugarOverride === null && !sysHighSugar && <span className="text-[8px] font-normal opacity-90">(אוטומטי)</span>}
+                     </button>
+                   </div>
+                 </div>
+               </div>
 
               {/* Saturated Fat Sticker Card */}
               <div className="bg-stone-50/50 p-4 rounded-3xl border border-stone-200 shadow-sm flex flex-col items-center justify-between gap-4">
-                <div className="flex flex-col items-center gap-2">
+                <div className="flex flex-col items-center gap-2 w-full">
                   <div className={`transition-all ${showSatFat ? 'opacity-100 filter-none' : 'opacity-30 grayscale'}`}>
-                    {renderSatFatStamp(1)}
+                    {renderSatFatStamp(fopSatFatScale)}
                   </div>
                   <span className="text-[11px] font-black text-stone-800 mt-1">שומן רווי בכמות גבוהה</span>
                   <span className={`text-[9px] px-2 py-0.5 rounded-full font-bold ${sysHighSatFat ? 'bg-red-50 text-red-600' : 'bg-slate-100 text-slate-500'}`}>
                     {sysHighSatFat ? 'זיהוי מערכת: חריגה' : 'זיהוי מערכת: תקין'} ({(satFatVal).toFixed(1)}g)
                   </span>
                   {showSatFat && (
-                    <a 
-                      href="/sat_fat_high.svg" 
-                      download="sat_fat_high.svg" 
-                      target="_blank" 
-                      rel="noreferrer"
-                      className="mt-1 text-[10px] font-black text-rose-600 hover:text-rose-700 hover:underline flex items-center gap-1 bg-rose-50 px-2 py-1 rounded-lg border border-rose-100 transition-all shadow-sm"
-                    >
-                      📥 הורד מדבקה (SVG)
-                    </a>
+                    <>
+                      <div className="flex flex-col items-center gap-1 mt-2 w-full border-t border-stone-200/50 pt-2">
+                        <span className="text-[10px] font-bold text-stone-500">גודל סימון:</span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setFopSatFatScale(prev => Math.max(0.4, Number((prev - 0.1).toFixed(1))))}
+                            className="p-1 hover:bg-stone-200 bg-stone-100 rounded text-stone-700 font-black text-xs w-6 h-6 flex items-center justify-center transition-all shadow-sm"
+                            title="הקטן"
+                          >
+                            -
+                          </button>
+                          <span className="text-[10px] font-mono font-bold bg-white border border-stone-200 px-2 py-0.5 rounded text-stone-800">
+                            {Math.round(fopSatFatScale * 100)}%
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setFopSatFatScale(prev => Math.min(2.5, Number((prev + 0.1).toFixed(1))))}
+                            className="p-1 hover:bg-stone-200 bg-stone-100 rounded text-stone-700 font-black text-xs w-6 h-6 flex items-center justify-center transition-all shadow-sm"
+                            title="הגדל"
+                          >
+                            +
+                          </button>
+                        </div>
+                        <input 
+                          type="range" 
+                          min="0.4" 
+                          max="2.5" 
+                          step="0.1" 
+                          value={fopSatFatScale} 
+                          onChange={(e) => setFopSatFatScale(parseFloat(e.target.value))}
+                          className="w-full accent-rose-600 h-1 bg-stone-200 rounded-lg cursor-pointer"
+                        />
+                      </div>
+                      <button 
+                        type="button"
+                        onClick={() => downloadSvgFile(getSatFatSvgWithScale(fopSatFatScale), `sat_fat_high_${Math.round(150 * fopSatFatScale)}px.svg`)}
+                        className="mt-1 text-[10px] font-black text-rose-600 hover:text-rose-700 hover:underline flex items-center justify-center gap-1 bg-rose-50 px-3 py-1.5 rounded-xl border border-rose-100 transition-all shadow-sm w-full"
+                      >
+                        📥 הורד מדבקה (SVG)
+                      </button>
+                    </>
                   )}
                 </div>
                 <div className="flex flex-col w-full gap-1.5 pt-3 border-t border-stone-200/60 text-center">
@@ -2190,24 +4168,57 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
 
               {/* Sodium Sticker Card */}
               <div className="bg-stone-50/50 p-4 rounded-3xl border border-stone-200 shadow-sm flex flex-col items-center justify-between gap-4">
-                <div className="flex flex-col items-center gap-2">
+                <div className="flex flex-col items-center gap-2 w-full">
                   <div className={`transition-all ${showSodium ? 'opacity-100 filter-none' : 'opacity-30 grayscale'}`}>
-                    {renderSodiumStamp(1)}
+                    {renderSodiumStamp(fopSodiumScale)}
                   </div>
                   <span className="text-[11px] font-black text-stone-800 mt-1">נתרן בכמות גבוהה</span>
                   <span className={`text-[9px] px-2 py-0.5 rounded-full font-bold ${sysHighSodium ? 'bg-red-50 text-red-600' : 'bg-slate-100 text-slate-500'}`}>
                     {sysHighSodium ? 'זיהוי מערכת: חריגה' : 'זיהוי מערכת: תקין'} ({(sodiumVal).toFixed(1)}mg)
                   </span>
                   {showSodium && (
-                    <a 
-                      href="/sodium_high.svg" 
-                      download="sodium_high.svg" 
-                      target="_blank" 
-                      rel="noreferrer"
-                      className="mt-1 text-[10px] font-black text-rose-600 hover:text-rose-700 hover:underline flex items-center gap-1 bg-rose-50 px-2 py-1 rounded-lg border border-rose-100 transition-all shadow-sm"
-                    >
-                      📥 הורד מדבקה (SVG)
-                    </a>
+                    <>
+                      <div className="flex flex-col items-center gap-1 mt-2 w-full border-t border-stone-200/50 pt-2">
+                        <span className="text-[10px] font-bold text-stone-500">גודל סימון:</span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setFopSodiumScale(prev => Math.max(0.4, Number((prev - 0.1).toFixed(1))))}
+                            className="p-1 hover:bg-stone-200 bg-stone-100 rounded text-stone-700 font-black text-xs w-6 h-6 flex items-center justify-center transition-all shadow-sm"
+                            title="הקטן"
+                          >
+                            -
+                          </button>
+                          <span className="text-[10px] font-mono font-bold bg-white border border-stone-200 px-2 py-0.5 rounded text-stone-800">
+                            {Math.round(fopSodiumScale * 100)}%
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setFopSodiumScale(prev => Math.min(2.5, Number((prev + 0.1).toFixed(1))))}
+                            className="p-1 hover:bg-stone-200 bg-stone-100 rounded text-stone-700 font-black text-xs w-6 h-6 flex items-center justify-center transition-all shadow-sm"
+                            title="הגדל"
+                          >
+                            +
+                          </button>
+                        </div>
+                        <input 
+                          type="range" 
+                          min="0.4" 
+                          max="2.5" 
+                          step="0.1" 
+                          value={fopSodiumScale} 
+                          onChange={(e) => setFopSodiumScale(parseFloat(e.target.value))}
+                          className="w-full accent-rose-600 h-1 bg-stone-200 rounded-lg cursor-pointer"
+                        />
+                      </div>
+                      <button 
+                        type="button"
+                        onClick={() => downloadSvgFile(getSodiumSvgWithScale(fopSodiumScale), `sodium_high_${Math.round(150 * fopSodiumScale)}px.svg`)}
+                        className="mt-1 text-[10px] font-black text-rose-600 hover:text-rose-700 hover:underline flex items-center justify-center gap-1 bg-rose-50 px-3 py-1.5 rounded-xl border border-rose-100 transition-all shadow-sm w-full"
+                      >
+                        📥 הורד מדבקה (SVG)
+                      </button>
+                    </>
                   )}
                 </div>
                 <div className="flex flex-col w-full gap-1.5 pt-3 border-t border-stone-200/60 text-center">
@@ -2233,24 +4244,57 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
 
               {/* Green Choice Sticker Card (User-Only Input Mode) */}
               <div className="bg-stone-50/50 p-4 rounded-3xl border border-stone-200 shadow-sm flex flex-col items-center justify-between gap-4">
-                <div className="flex flex-col items-center gap-2">
+                <div className="flex flex-col items-center gap-2 w-full">
                   <div className={`transition-all ${fopGreenSelected ? 'opacity-100 filter-none' : 'opacity-30 grayscale'}`}>
-                    {renderGreenStamp(1)}
+                    {renderGreenStamp(fopGreenScale)}
                   </div>
                   <span className="text-[11px] font-black text-stone-800 mt-1">הסימון הירוק</span>
                   <span className="text-[9px] px-2 py-0.5 rounded-full font-bold bg-emerald-50 text-emerald-600">
                     נקבע ידנית בלבד
                   </span>
                   {fopGreenSelected && (
-                    <a 
-                      href="/green_stamp.svg" 
-                      download="green_stamp.svg" 
-                      target="_blank" 
-                      rel="noreferrer"
-                      className="mt-1 text-[10px] font-black text-emerald-600 hover:text-emerald-700 hover:underline flex items-center gap-1 bg-emerald-50 px-2 py-1 rounded-lg border border-emerald-100 transition-all shadow-sm"
-                    >
-                      📥 הורד מדבקה (SVG)
-                    </a>
+                    <>
+                      <div className="flex flex-col items-center gap-1 mt-2 w-full border-t border-stone-200/50 pt-2">
+                        <span className="text-[10px] font-bold text-stone-500">גודל סימון:</span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setFopGreenScale(prev => Math.max(0.4, Number((prev - 0.1).toFixed(1))))}
+                            className="p-1 hover:bg-stone-200 bg-stone-100 rounded text-stone-700 font-black text-xs w-6 h-6 flex items-center justify-center transition-all shadow-sm"
+                            title="הקטן"
+                          >
+                            -
+                          </button>
+                          <span className="text-[10px] font-mono font-bold bg-white border border-stone-200 px-2 py-0.5 rounded text-stone-800">
+                            {Math.round(fopGreenScale * 100)}%
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setFopGreenScale(prev => Math.min(2.5, Number((prev + 0.1).toFixed(1))))}
+                            className="p-1 hover:bg-stone-200 bg-stone-100 rounded text-stone-700 font-black text-xs w-6 h-6 flex items-center justify-center transition-all shadow-sm"
+                            title="הגדל"
+                          >
+                            +
+                          </button>
+                        </div>
+                        <input 
+                          type="range" 
+                          min="0.4" 
+                          max="2.5" 
+                          step="0.1" 
+                          value={fopGreenScale} 
+                          onChange={(e) => setFopGreenScale(parseFloat(e.target.value))}
+                          className="w-full accent-emerald-600 h-1 bg-stone-200 rounded-lg cursor-pointer"
+                        />
+                      </div>
+                      <button 
+                        type="button"
+                        onClick={() => downloadSvgFile(getGreenSvgWithScale(fopGreenScale), `green_stamp_${Math.round(150 * fopGreenScale)}px.svg`)}
+                        className="mt-1 text-[10px] font-black text-emerald-600 hover:text-emerald-700 hover:underline flex items-center justify-center gap-1 bg-emerald-50 px-3 py-1.5 rounded-xl border border-emerald-100 transition-all shadow-sm w-full"
+                      >
+                        📥 הורד מדבקה (SVG)
+                      </button>
+                    </>
                   )}
                 </div>
                 <div className="flex flex-col w-full gap-1.5 pt-3 border-t border-stone-200/60 text-center">
@@ -2283,18 +4327,34 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
                 <Calendar className="w-4 h-4 text-emerald-600" />
                 <h5 className="text-[11px] font-black text-stone-600 uppercase tracking-widest">תוצאת תאריכי תפוגה</h5>
               </div>
-              <label className="flex items-center gap-2 cursor-pointer group">
-                <div className="relative">
-                  <input 
-                    type="checkbox" 
-                    checked={isPrintExpirationEnabled} 
-                    onChange={(e) => setIsPrintExpirationEnabled?.(e.target.checked)}
-                    className="sr-only peer"
-                  />
-                  <div className="w-8 h-4.5 bg-stone-100 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-0.5 after:left-[2px] after:bg-white after:rounded-full after:h-3.5 after:w-3.5 after:transition-all peer-checked:bg-emerald-600 shadow-inner"></div>
-                </div>
-                <span className="text-[10px] font-black text-stone-400 uppercase tracking-tighter">הדפס על התווית</span>
-              </label>
+              <div className="flex items-center gap-4">
+                {setIsDateOmitedWithImprintText && (
+                  <label className="flex items-center gap-2 cursor-pointer group">
+                    <div className="relative">
+                      <input 
+                        type="checkbox" 
+                        checked={isDateOmitedWithImprintText} 
+                        onChange={(e) => setIsDateOmitedWithImprintText(e.target.checked)}
+                        className="sr-only peer"
+                      />
+                      <div className="w-8 h-4.5 bg-stone-100 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-0.5 after:left-[2px] after:bg-white after:rounded-full after:h-3.5 after:w-3.5 after:transition-all peer-checked:bg-emerald-600 shadow-inner"></div>
+                    </div>
+                    <span className="text-[10px] font-black text-stone-400 uppercase tracking-tighter">התאריך מוטבע על גבי האריזה</span>
+                  </label>
+                )}
+                <label className="flex items-center gap-2 cursor-pointer group">
+                  <div className="relative">
+                    <input 
+                      type="checkbox" 
+                      checked={isPrintExpirationEnabled} 
+                      onChange={(e) => setIsPrintExpirationEnabled?.(e.target.checked)}
+                      className="sr-only peer"
+                    />
+                    <div className="w-8 h-4.5 bg-stone-100 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-0.5 after:left-[2px] after:bg-white after:rounded-full after:h-3.5 after:w-3.5 after:transition-all peer-checked:bg-emerald-600 shadow-inner"></div>
+                  </div>
+                  <span className="text-[10px] font-black text-stone-400 uppercase tracking-tighter">הדפס על התווית</span>
+                </label>
+              </div>
             </div>
             
             <div className={`bg-stone-50/50 p-6 rounded-[2rem] border border-stone-100 shadow-sm transition-all ${!isPrintExpirationEnabled ? 'opacity-40 grayscale' : ''}`}>
@@ -2347,11 +4407,27 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
                         <div className="space-y-1">
                           <label className="text-[9px] font-black text-stone-400 uppercase tracking-widest block px-1">תאריך ייצור</label>
                           <div className="text-xs font-bold text-stone-800">
-                            {prodDate.toLocaleDateString('he-IL')}
+                            {isDateOmitedWithImprintText ? 'התאריך מוטבע על גבי האריזה' : prodDate.toLocaleDateString('he-IL')}
                           </div>
                         </div>
 
-                        {hasUseBy && !isShelfLifeFromAi ? (
+                        {isDateOmitedWithImprintText ? (
+                          hasBestBefore && !isShelfLifeFromAi ? (
+                            <div className="space-y-1">
+                              <label className="text-[9px] font-black text-stone-400 uppercase tracking-widest block px-1">עדיף להשתמש לפני</label>
+                              <div className="text-xs font-bold text-emerald-600">
+                                התאריך מוטבע על גבי האריזה
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="space-y-1">
+                              <label className="text-[9px] font-black text-stone-400 uppercase tracking-widest block px-1">לשימוש עד</label>
+                              <div className="text-xs font-bold text-amber-600">
+                                התאריך מוטבע על גבי האריזה
+                              </div>
+                            </div>
+                          )
+                        ) : hasUseBy && !isShelfLifeFromAi ? (
                           <div className="space-y-1">
                             <label className="text-[9px] font-black text-stone-400 uppercase tracking-widest block px-1">לשימוש עד</label>
                             <div className="text-xs font-bold text-amber-600">
@@ -2415,50 +4491,54 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
                     <motion.div 
                       initial={{ opacity: 0, scale: 0.95 }}
                       animate={{ opacity: 1, scale: 1 }}
-                      className="relative w-full"
                     >
-                      {/* Zoom and Navigation controls */}
-                      <div className="fixed top-4 left-4 z-[10002] flex flex-col gap-3 no-print sm:top-8 sm:left-8">
-                        <button 
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setIsZoomed(false);
-                          }}
-                          className="bg-stone-900 text-white p-3 rounded-full shadow-2xl hover:scale-110 active:scale-95 transition-all flex items-center justify-center border-2 border-white/20"
-                          title="סגור"
+                      {/* View Mode Tabs */}
+                      <div className="flex justify-center mb-8 gap-3 sm:gap-4 no-print flex-wrap">
+                        <button
+                          type="button"
+                          onClick={() => setViewMode('html')}
+                          className={`flex items-center gap-2 px-5 py-3 rounded-2xl font-black text-sm transition-all active:scale-95 shadow-lg border ${
+                            viewMode === 'html'
+                              ? 'bg-stone-900 border-stone-900 text-white'
+                              : 'bg-white border-stone-200 text-stone-600 hover:bg-stone-50'
+                          }`}
                         >
-                          <X className="w-6 h-6" />
+                          <Eye className="w-4.5 h-4.5" />
+                          <span>תצוגת תווית HTML תקנית</span>
                         </button>
 
-                        <button 
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleDownloadPDF();
-                          }}
-                          disabled={isSaving}
-                          className="bg-emerald-600 text-white p-3 rounded-full shadow-2xl hover:scale-110 active:scale-95 transition-all flex items-center justify-center border-2 border-white/20 disabled:opacity-50"
-                          title="הדפס סימון תזונתי (PDF)"
+                        <button
+                          type="button"
+                          onClick={() => setViewMode('svg')}
+                          className={`flex items-center gap-2 px-5 py-3 rounded-2xl font-black text-sm transition-all active:scale-95 shadow-lg border ${
+                            viewMode === 'svg'
+                              ? 'bg-purple-600 border-purple-600 text-white'
+                              : 'bg-white border-stone-200 text-stone-600 hover:bg-stone-50'
+                          }`}
                         >
-                          {isSaving ? <Loader2 className="w-6 h-6 animate-spin" /> : <Printer className="w-6 h-6" />}
+                          <FileCode className="w-4.5 h-4.5" />
+                          <span>תצוגת SVG וקטורית להורדה</span>
                         </button>
                       </div>
-                        
-                        {/* Sizing Controls - Only 'Decrease label' and 'Increase label' as requested */}
-                        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[10002] no-print bg-[#002f5c] backdrop-blur-md rounded-[1.25rem] px-4 py-2.5 border border-white/10 shadow-2xl flex items-center justify-center gap-3 w-auto max-w-[95vw]">
+
+                      {/* Sizing controls bar for dynamic zoom */}
+                      <div className="flex justify-center mb-6 no-print">
+                        <div className="bg-stone-50 border border-stone-250 rounded-2xl px-5 py-3 shadow-md flex items-center justify-center gap-4 w-auto max-w-full">
+                          <span className="text-stone-700 text-xs font-black">גודל תצוגת תווית:</span>
+                          
                           <button 
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
                               setZoomLevel(prev => Math.min(prev + 0.1, 1.8));
                             }}
-                            className="flex items-center gap-1.5 px-3 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl transition-all active:scale-95 text-xs font-semibold font-rubik shadow-md"
-                            title="הגדלת תווית"
+                            className="flex items-center justify-center p-2 bg-purple-600 hover:bg-purple-500 text-white rounded-xl transition-all active:scale-95 shadow-sm"
+                            title="הגדל תווית"
                           >
                             <Plus className="w-4 h-4" />
-                            <span>הגדלת תווית</span>
                           </button>
                           
-                          <span className="text-[12px] font-mono font-bold text-white/95 px-1 min-w-[3rem] text-center select-none">
+                          <span className="text-stone-900 font-mono font-black text-sm min-w-[3rem] text-center select-none">
                             {Math.round(zoomLevel * 100)}%
                           </span>
 
@@ -2466,194 +4546,236 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              setZoomLevel(prev => Math.max(prev - 0.1, 0.6));
+                              setZoomLevel(prev => Math.max(prev - 0.1, 0.4));
                             }}
-                            className="flex items-center gap-1.5 px-3 py-2 bg-stone-800 hover:bg-stone-700 text-stone-200 rounded-xl transition-all active:scale-95 text-xs font-semibold font-rubik shadow-md"
-                            title="הקטנת תווית"
+                            className="flex items-center justify-center p-2 bg-stone-800 hover:bg-stone-700 text-stone-200 rounded-xl transition-all active:scale-95 shadow-sm"
+                            title="הקטן תווית"
                           >
                             <Minus className="w-4 h-4" />
-                            <span>הקטנת תווית</span>
+                          </button>
+                          
+                          <button
+                            type="button"
+                            onClick={() => setZoomLevel(1)}
+                            className="px-3 py-1.5 bg-white border border-stone-200 hover:bg-stone-100 text-stone-700 rounded-xl transition-all text-xs font-bold active:scale-95 shadow-sm"
+                          >
+                            איפוס (100%)
                           </button>
                         </div>
-                      
-                      <div 
-                        className="w-full mx-auto py-6 transition-all duration-300 flex justify-center items-start shrink-0"
-                        style={{ 
-                          maxWidth: `${750 * zoomLevel}px`,
-                          width: '100%'
-                        }}
-                      >
-                        <div className="w-full">
-                          <div className="w-full">
-                            <div className="text-center mb-10" style={{ marginBottom: `${30 * zoomLevel}px` }}>
-                              <h2 className="font-black text-stone-900 leading-normal" style={{ fontSize: `${36 * zoomLevel}px` }}>
-                                {recipeName}
-                                {isArabicEnabled && arabicName && (
-                                  <span className="block text-stone-400 mt-2" dir="rtl" style={{ fontSize: `${20 * zoomLevel}px` }}>{arabicName}</span>
-                                )}
-                              </h2>
-                              <div className="font-black text-stone-600 tracking-tight mt-2" style={{ fontSize: `${18 * zoomLevel}px` }}>
-                                תכולה נטו: {netWeight || totalWeight} {isLiquid ? 'מ"ל' : 'גרם'}
-                              </div>
-                              {!isPrintLabelEnabled && <p className="text-amber-500 font-bold" style={{ fontSize: `${12 * zoomLevel}px` }}>הדפסת הטבלה כבויה - יוצג בתוצאה בלבד</p>}
-                            </div>
+                      </div>
 
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: `${16 * zoomLevel}px`, marginBottom: `${16 * zoomLevel}px` }}>
-                               {renderIngredientsList(false, zoomLevel)}
-                               {renderAllergensList(false, zoomLevel)}
-                            </div>
-                               
-                            <div 
-                              className="bg-white overflow-hidden border border-stone-200 shadow-sm"
-                              style={{ 
-                                borderRadius: `${24 * zoomLevel}px`,
-                                borderWidth: `${1 * zoomLevel}px`,
-                                marginBottom: `${24 * zoomLevel}px`
-                              }}
-                            >
-                              <table 
-                                className={`w-full border-collapse ${!isPrintLabelEnabled ? 'opacity-30 grayscale' : ''}`} 
-                                dir="rtl"
-                                style={{ fontSize: `${14 * zoomLevel}px` }}
-                              >
-                                <thead>
-                                  <tr style={{ borderBottom: `${4 * zoomLevel}px solid black` }}>
-                                    <th 
-                                      key="head-label" 
-                                      className="text-right font-black bg-stone-50/50"
-                                      style={{ padding: `${12 * zoomLevel}px ${16 * zoomLevel}px` }}
-                                    >
-                                      <div className="flex flex-col">
-                                        <span>סימון תזונתי</span>
-                                        {isArabicEnabled && <span style={{ fontSize: `${10 * zoomLevel}px`, color: '#666' }}>بطاقة المعلومات الغذائية</span>}
+                      {(() => {
+                        const svgData = renderInteractiveSvgLabel();
+                        const svgHeight = svgData.svgHeight;
+                        const markup = svgData.markup;
+                        
+                        return (
+                          <div 
+                            className="w-full mx-auto py-6 transition-all duration-300 flex justify-center items-start shrink-0"
+                            style={{ 
+                              maxWidth: viewMode === 'svg' ? `${baseWidth * zoomLevel + 100}px` : `${750 * zoomLevel}px`,
+                              width: '100%'
+                            }}
+                          >
+                            <div className="w-full">
+                              <div className="w-full">
+                                {viewMode === 'svg' ? (
+                                  <div className="flex flex-col items-center justify-center w-full no-print">
+                                    <div className="bg-stone-50 shadow-inner rounded-3xl p-6 border border-stone-200/60 flex items-center justify-center w-full overflow-auto max-w-full min-h-[500px]">
+                                      <div 
+                                        style={{ 
+                                          transform: `scale(${zoomLevel})`, 
+                                          transformOrigin: 'top center', 
+                                          transition: 'transform 0.15s ease',
+                                          width: `${baseWidth * zoomLevel}px`,
+                                          height: `${svgHeight * zoomLevel}px`,
+                                          maxHeight: `${svgHeight * zoomLevel}px`,
+                                        }}
+                                        className="flex justify-center items-start overflow-hidden shrink-0"
+                                      >
+                                        {markup}
                                       </div>
-                                    </th>
-                                    {displayServingSizes.map((item, idx) => {
-                                      const is100 = item.size === 100 && item.isAutomatic;
+                                    </div>
+                                    <div className="mt-4 flex flex-col items-center gap-1.5 p-4 bg-purple-50 text-purple-900 border border-purple-100 rounded-2xl text-xs font-semibold w-full text-center max-w-md">
+                                      <span className="flex items-center gap-1.5 justify-center"><Sparkles className="w-4 h-4 text-purple-600" /> תצוגת ה-SVG ניתנת להגדלה והקטנה (וקטורית לחלוטין)</span>
+                                      <span className="text-stone-500 font-normal">לחצו על כפתור הייצוא הסגול בפינה כדי להוריד כקובץ SVG קריספ ישירות למחשב.</span>
+                                    </div>
+                                  </div>
+                                ) : (
+                              <>
+                                <div className="text-center mb-10" style={{ marginBottom: `${30 * zoomLevel}px` }}>
+                                  <h2 className="font-black text-stone-900 leading-normal" style={{ fontSize: `${36 * zoomLevel}px` }}>
+                                    {recipeName}
+                                    {isArabicEnabled && arabicName && (
+                                      <span className="block text-stone-400 mt-2" dir="rtl" style={{ fontSize: `${20 * zoomLevel}px` }}>{arabicName}</span>
+                                    )}
+                                  </h2>
+                                  <div className="font-black text-stone-600 tracking-tight mt-2" style={{ fontSize: `${18 * zoomLevel}px` }}>
+                                    תכולה נטו: {netWeight || totalWeight} {isLiquid ? 'מ"ל' : 'גרם'}
+                                  </div>
+                                  {!isPrintLabelEnabled && <p className="text-amber-500 font-bold" style={{ fontSize: `${12 * zoomLevel}px` }}>הדפסת הטבלה כבויה - יוצג בתוצאה בלבד</p>}
+                                </div>
 
-                                      return (
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: `${16 * zoomLevel}px`, marginBottom: `${16 * zoomLevel}px` }}>
+                                   {renderIngredientsList(false, zoomLevel)}
+                                   {renderAllergensList(false, zoomLevel)}
+                                </div>
+                                   
+                                <div 
+                                  className="bg-white overflow-hidden border border-stone-200 shadow-sm"
+                                  style={{ 
+                                    borderRadius: `${24 * zoomLevel}px`,
+                                    borderWidth: `${1 * zoomLevel}px`,
+                                    marginBottom: `${24 * zoomLevel}px`
+                                  }}
+                                >
+                                  <table 
+                                    className={`w-full border-collapse ${!isPrintLabelEnabled ? 'opacity-30 grayscale' : ''}`} 
+                                    dir="rtl"
+                                    style={{ fontSize: `${14 * zoomLevel}px` }}
+                                  >
+                                    <thead>
+                                      <tr style={{ borderBottom: `${4 * zoomLevel}px solid black` }}>
                                         <th 
-                                          key={`serving-head-${item.id || idx}-${idx}`} 
-                                          className={`text-center font-black group relative ${is100 ? 'bg-emerald-50/50' : ''}`}
-                                          style={{ 
-                                            padding: `${12 * zoomLevel}px ${16 * zoomLevel}px`,
-                                            borderLeft: `${1 * zoomLevel}px solid rgba(0,0,0,0.1)`,
-                                            minWidth: `${100 * zoomLevel}px`
-                                          }}
+                                          key="head-label" 
+                                          className="text-right font-black bg-stone-50/50"
+                                          style={{ padding: `${12 * zoomLevel}px ${16 * zoomLevel}px` }}
                                         >
-                                          <div className="flex flex-col items-center gap-1">
-                                            <span className="whitespace-pre-line">{item.label}</span>
-                                            {!item.isAutomatic && (
-                                              <button 
-                                                onClick={() => onRemoveServing(item.id)}
-                                                className="opacity-0 group-hover:opacity-100 absolute -top-1 -left-1 bg-red-100 text-red-600 rounded-full p-1 hover:bg-red-200 transition-all no-print"
-                                                title="הסר עמודה"
-                                              >
-                                                <X className="w-3 h-3" />
-                                              </button>
-                                            )}
+                                          <div className="flex flex-col">
+                                            <span>סימון תזונתי</span>
+                                            {isArabicEnabled && <span style={{ fontSize: `${10 * zoomLevel}px`, color: '#666' }}>بطاقة المعلومات الغذائية</span>}
                                           </div>
                                         </th>
-                                      );
-                                    })}
-                                  </tr>
-                                </thead>
-                                <tbody>
-                                  {allDisplayItems.map((req, idx) => {
-                                    const unitHe = translateUnit(req.unit);
-                                    const val100 = getLabelValue(req as LabelRequirement, 100);
-                                    
-                                    if (val100 === null) return null;
+                                        {displayServingSizes.map((item, idx) => {
+                                          const is100 = item.size === 100 && item.isAutomatic;
 
-                                    const nutrient = ALL_NUTRIENTS.find(n => n.labelHe === req.item_he);
-                                    const labelAr = nutrient?.labelAr;
-
-                                    return (
-                                      <tr 
-                                        key={`full-nutr-${req.item_he}-${req.unit}-${idx}`} 
-                                        className={`transition-colors`}
-                                        style={{ 
-                                          borderBottom: `${1 * zoomLevel}px solid rgba(0,0,0,0.1)`,
-                                          fontWeight: req.is_child ? 'normal' : 'bold',
-                                          backgroundColor: req.is_child ? 'rgba(0,0,0,0.01)' : 'transparent'
-                                        }}
-                                      >
-                                        <td 
-                                          key="cell-label" 
-                                          style={{ 
-                                            padding: `${10 * zoomLevel}px ${16 * zoomLevel}px`,
-                                            paddingRight: req.is_child ? `${32 * zoomLevel}px` : `${16 * zoomLevel}px`,
-                                            color: !req.is_child ? '#1c1917' : '#57534e'
-                                          }}
-                                        >
-                                          <div className="nutrient-row flex items-center justify-between gap-4">
-                                            <div className="flex flex-col">
-                                              {(() => {
-                                                if (req.is_child) {
-                                                  const idx_in_all = allDisplayItems.findIndex(item => item.item_he === req.item_he);
-                                                  const prevItems = allDisplayItems.slice(0, idx_in_all).reverse();
-                                                  const parent = prevItems.find(item => !item.is_child);
-                                                  const isFirstChild = !prevItems[0]?.is_child;
-                                                  
-                                                  if (isFirstChild && parent) {
-                                                    const parentName = String(parent.item_he);
-                                                    const prefix = parentName.includes('פחמימות') ? 'מתוכן:' : 'מתוכם:';
-                                                    const prefixAr = 'منها:';
-                                                    return (
-                                                      <div className="flex items-center gap-3 mb-1">
-                                                        <span className="font-black text-stone-900" style={{ fontSize: `${13 * zoomLevel}px` }}>{prefix}</span>
-                                                        {isArabicEnabled && <span className="font-bold text-stone-500" style={{ fontSize: `${13 * zoomLevel}px` }}>{prefixAr}</span>}
-                                                      </div>
-                                                    );
-                                                  }
-                                                }
-                                                return null;
-                                              })()}
-                                              <span className="label-he flex-1">
-                                                {String(req.item_he).includes(`(${unitHe})`) ? String(req.item_he) : `${req.item_he}${unitHe ? ` (${unitHe})` : ''}`}
-                                              </span>
-                                            </div>
-                                            {isArabicEnabled && labelAr && (
-                                              <span className="label-ar text-stone-400 font-bold whitespace-nowrap" dir="rtl" style={{ fontSize: `${12 * zoomLevel}px` }}>
-                                                {labelAr} {nutrient?.unitAr ? `(${nutrient.unitAr})` : ''}
-                                              </span>
-                                            )}
-                                          </div>
-                                        </td>
-                                        {displayServingSizes.map((item, sIdx) => {
                                           return (
-                                            <td 
-                                              key={`serving-val-${item.id || sIdx}-${sIdx}`} 
-                                              className="text-center whitespace-nowrap"
+                                            <th 
+                                              key={`serving-head-${item.id || idx}-${idx}`} 
+                                              className={`text-center font-black group relative ${is100 ? 'bg-emerald-50/50' : ''}`}
                                               style={{ 
-                                                padding: `${10 * zoomLevel}px ${16 * zoomLevel}px`,
-                                                borderLeft: `${1 * zoomLevel}px solid rgba(0,0,0,0.05)`,
-                                                fontWeight: item.size === 100 && item.isAutomatic ? '900' : 'normal'
-                                              }} 
-                                              dir="ltr"
+                                                padding: `${12 * zoomLevel}px ${16 * zoomLevel}px`,
+                                                borderLeft: `${1 * zoomLevel}px solid rgba(0,0,0,0.1)`,
+                                                minWidth: `${100 * zoomLevel}px`
+                                              }}
                                             >
-                                              <div className="flex flex-col items-center">
-                                                <span>{getLabelValue(req as LabelRequirement, item.size) || '-'}</span>
+                                              <div className="flex flex-col items-center gap-1">
+                                                <span className="whitespace-pre-line">{item.label}</span>
+                                                {!item.isAutomatic && (
+                                                  <button 
+                                                    onClick={() => onRemoveServing(item.id)}
+                                                    className="opacity-0 group-hover:opacity-100 absolute -top-1 -left-1 bg-red-100 text-red-600 rounded-full p-1 hover:bg-red-200 transition-all no-print"
+                                                    title="הסר עמודה"
+                                                  >
+                                                    <X className="w-3 h-3" />
+                                                  </button>
+                                                )}
                                               </div>
-                                            </td>
+                                            </th>
                                           );
                                         })}
                                       </tr>
-                                    );
-                                  })}
-                                </tbody>
-                              </table>
-                              {renderFopStamps(false, zoomLevel)}
-                            </div>
+                                    </thead>
+                                    <tbody>
+                                      {allDisplayItems.map((req, idx) => {
+                                        const unitHe = translateUnit(req.unit);
+                                        const val100 = getLabelValue(req as LabelRequirement, 100);
+                                        
+                                        if (val100 === null) return null;
 
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: `${16 * zoomLevel}px` }}>
-                              {renderManufacturerInfo(false, zoomLevel)}
-                              {renderShelfLifeLabelBlock(false, zoomLevel)}
-                              {renderCategorizedDeclarations(false, zoomLevel)}
-                            </div>
+                                        const nutrient = ALL_NUTRIENTS.find(n => n.labelHe === req.item_he);
+                                        const labelAr = nutrient?.labelAr;
+
+                                        return (
+                                          <tr 
+                                            key={`full-nutr-${req.item_he}-${req.unit}-${idx}`} 
+                                            className={`transition-colors`}
+                                            style={{ 
+                                              borderBottom: `${1 * zoomLevel}px solid rgba(0,0,0,0.1)`,
+                                              fontWeight: req.is_child ? 'normal' : 'bold',
+                                              backgroundColor: req.is_child ? 'rgba(0,0,0,0.01)' : 'transparent'
+                                            }}
+                                          >
+                                            <td 
+                                              key="cell-label" 
+                                              style={{ 
+                                                padding: `${10 * zoomLevel}px ${16 * zoomLevel}px`,
+                                                paddingRight: req.is_child ? `${32 * zoomLevel}px` : `${16 * zoomLevel}px`,
+                                                color: !req.is_child ? '#1c1917' : '#57534e'
+                                              }}
+                                            >
+                                              <div className="nutrient-row flex items-center justify-between gap-4">
+                                                <div className="flex flex-col">
+                                                  {(() => {
+                                                    if (req.is_child) {
+                                                      const idx_in_all = allDisplayItems.findIndex(item => item.item_he === req.item_he);
+                                                      const prevItems = allDisplayItems.slice(0, idx_in_all).reverse();
+                                                      const parent = prevItems.find(item => !item.is_child);
+                                                      const isFirstChild = !prevItems[0]?.is_child;
+                                                      
+                                                      if (isFirstChild && parent) {
+                                                        const parentName = String(parent.item_he);
+                                                        const prefix = parentName.includes('פחמימות') ? 'מתוכן:' : 'מתוכם:';
+                                                        const prefixAr = 'منها:';
+                                                        return (
+                                                          <div className="flex items-center gap-3 mb-1">
+                                                            <span className="font-black text-stone-900" style={{ fontSize: `${13 * zoomLevel}px` }}>{prefix}</span>
+                                                            {isArabicEnabled && <span className="font-bold text-stone-500" style={{ fontSize: `${13 * zoomLevel}px` }}>{prefixAr}</span>}
+                                                          </div>
+                                                        );
+                                                      }
+                                                    }
+                                                    return null;
+                                                  })()}
+                                                  <span className="label-he flex-1">
+                                                    {String(req.item_he).includes(`(${unitHe})`) ? String(req.item_he) : `${req.item_he}${unitHe ? ` (${unitHe})` : ''}`}
+                                                  </span>
+                                                </div>
+                                                {isArabicEnabled && labelAr && (
+                                                  <span className="label-ar text-stone-400 font-bold whitespace-nowrap" dir="rtl" style={{ fontSize: `${12 * zoomLevel}px` }}>
+                                                    {labelAr} {nutrient?.unitAr ? `(${nutrient.unitAr})` : ''}
+                                                  </span>
+                                                )}
+                                              </div>
+                                            </td>
+                                            {displayServingSizes.map((item, sIdx) => {
+                                              return (
+                                                <td 
+                                                  key={`serving-val-${item.id || sIdx}-${sIdx}`} 
+                                                  className="text-center whitespace-nowrap"
+                                                  style={{ 
+                                                    padding: `${10 * zoomLevel}px ${16 * zoomLevel}px`,
+                                                    borderLeft: `${1 * zoomLevel}px solid rgba(0,0,0,0.05)`,
+                                                    fontWeight: item.size === 100 && item.isAutomatic ? '900' : 'normal'
+                                                  }} 
+                                                  dir="ltr"
+                                                >
+                                                  <div className="flex flex-col items-center">
+                                                    <span>{getLabelValue(req as LabelRequirement, item.size) || '-'}</span>
+                                                  </div>
+                                                </td>
+                                              );
+                                            })}
+                                          </tr>
+                                        );
+                                      })}
+                                    </tbody>
+                                  </table>
+                                  {renderFopStamps(false, zoomLevel)}
+                                </div>
+
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: `${16 * zoomLevel}px` }}>
+                                  {renderManufacturerInfo(false, zoomLevel)}
+                                  {renderShelfLifeLabelBlock(false, zoomLevel)}
+                                  {renderCategorizedDeclarations(false, zoomLevel)}
+                                </div>
+                              </>
+                            )}
                           </div>
                         </div>
                       </div>
+                    );
+                  })()}
                       
                     <div className="mt-8 p-6 bg-stone-50 rounded-3xl border border-stone-200 text-stone-500 font-bold text-xs sm:text-sm text-center italic">
                       * הערכים המחושבים עשויים להשתנות בהתאם לתהליך הבישול והייבוש הסופי.
@@ -2953,13 +5075,15 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
                       {renderCategorizedDeclarations(false, 1)}
                     </div>
                     
-                    <button 
-                      onClick={() => setIsZoomed(true)}
-                      className="w-full py-4 bg-emerald-600 text-white rounded-2xl font-black text-sm flex items-center justify-center gap-3 hover:bg-emerald-700 transition-all shadow-lg shadow-emerald-100"
-                    >
-                      פתיחה במסך מלא לעריכה והדפסה
-                      <Maximize2 className="w-5 h-5" />
-                    </button>
+                    <div className="w-full">
+                      <button 
+                        onClick={() => setIsZoomed(true)}
+                        className="w-full py-4 bg-emerald-600 text-white rounded-2xl font-black text-sm flex items-center justify-center gap-3 hover:bg-emerald-700 transition-all shadow-lg shadow-emerald-100"
+                      >
+                        פתיחה במסך מלא לעריכה והדפסה
+                        <Maximize2 className="w-5 h-5" />
+                      </button>
+                    </div>
                   </div>
                 ) : (
                   /* Compact Preview State */

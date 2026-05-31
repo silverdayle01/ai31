@@ -1052,6 +1052,8 @@ function App() {
   const [newlyCreatedFoodForRecipe, setNewlyCreatedFoodForRecipe] = useState<Food | null>(null);
   const [recipeToDelete, setRecipeToDelete] = useState<Recipe | null>(null);
   const [userToEditPermissions, setUserToEditPermissions] = useState<SystemUser | null>(null);
+  const [selectedUserActivity, setSelectedUserActivity] = useState<SystemUser | null>(null);
+  const [userActivityActiveTab, setUserActivityActiveTab] = useState<'recipes' | 'foods'>('recipes');
   const [isAddUserModalOpen, setIsAddUserModalOpen] = useState(false);
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const [recipeToShare, setRecipeToShare] = useState<Recipe | null>(null);
@@ -4910,26 +4912,28 @@ function App() {
                       </div>
 
                       <div className="flex justify-between items-start mb-8">
-                        <div className="space-y-2 flex-1 min-w-0">
-                          <div className="flex items-center gap-3">
+                        <div className="space-y-3 flex-1 min-w-0">
+                          <div className="flex flex-col gap-2">
                             <h3 
-                              className="text-[18px] font-semibold text-slate-800 group-hover:text-emerald-600 transition-colors leading-tight truncate font-['Assistant']"
+                              className="text-[18px] font-semibold text-slate-800 group-hover:text-emerald-600 transition-colors leading-tight break-words whitespace-normal font-['Assistant']"
                               title={recipe.name}
                             >
                               {recipe.name}
                             </h3>
-                            {recipe.isPublic && (
-                              <span className="px-2 py-1 bg-blue-50 text-blue-600 border border-blue-100 text-[9px] font-black rounded-lg flex items-center gap-1 shadow-sm uppercase tracking-wider whitespace-nowrap">
-                                <Share2 className="w-3 h-3" />
-                                ציבורי
-                              </span>
-                            )}
-                            {recipe.isCompositeIngredient && (
-                              <span className="px-2 py-1 bg-amber-50 text-amber-600 border border-amber-100 text-[9px] font-black rounded-lg flex items-center gap-1 shadow-sm uppercase tracking-wider whitespace-nowrap">
-                                <Layers className="w-3 h-3" />
-                                רכיב מורכב
-                              </span>
-                            )}
+                            <div className="flex flex-wrap items-center gap-2">
+                              {recipe.isPublic && (
+                                <span className="px-2 py-1 bg-blue-50 text-blue-600 border border-blue-100 text-[9px] font-black rounded-lg flex items-center gap-1 shadow-sm uppercase tracking-wider whitespace-nowrap">
+                                  <Share2 className="w-3 h-3" />
+                                  ציבורי
+                                </span>
+                              )}
+                              {recipe.isCompositeIngredient && (
+                                <span className="px-2 py-1 bg-amber-50 text-amber-600 border border-amber-100 text-[9px] font-black rounded-lg flex items-center gap-1 shadow-sm uppercase tracking-wider whitespace-nowrap">
+                                  <Layers className="w-3 h-3" />
+                                  רכיב מורכב
+                                </span>
+                              )}
+                            </div>
                           </div>
                           <div className="flex items-center gap-3 text-stone-400 font-black text-[11px] uppercase tracking-widest">
                             <span className={`inline-flex items-center px-3 py-1.5 rounded-full font-black whitespace-nowrap leading-tight ${
@@ -5127,9 +5131,9 @@ function App() {
                         onClick={() => openRecipeEditor(recipe)}
                       >
                         <td className="p-6">
-                          <div className="flex flex-col gap-1">
+                          <div className="flex flex-col gap-1 max-w-sm">
                             <span 
-                              className="text-lg font-semibold text-slate-800 group-hover:text-emerald-600 transition-colors leading-tight block"
+                              className="text-lg font-semibold text-slate-800 group-hover:text-emerald-600 transition-colors leading-tight block break-words whitespace-normal"
                               title={recipe.name}
                             >
                               {recipe.name}
@@ -5376,7 +5380,7 @@ function App() {
                         {u.recipeCreationLimit === null || u.recipeCreationLimit === undefined ? 'ללא הגבלה (ברירת מחדל)' : `${u.recipeCreationLimit} מתכונים`}
                       </span>
                     </div>
-                    <div className="flex justify-between items-center py-3">
+                    <div className="flex justify-between items-center py-3 border-b border-stone-50">
                       <span className="text-[10px] font-black text-stone-400 uppercase tracking-widest">מתכונים שנבנו</span>
                       <span className={`text-xs font-bold ${
                         u.recipeCreationLimit !== null && u.recipeCreationLimit !== undefined && recipes.filter(r => r.userId === u.uid || r.userId === u.id).length >= u.recipeCreationLimit
@@ -5386,11 +5390,28 @@ function App() {
                         {recipes.filter(r => r.userId === u.uid || r.userId === u.id).length} מתכונים
                       </span>
                     </div>
+                    
+                    <div className="flex justify-between items-center py-3">
+                      <span className="text-[10px] font-black text-stone-400 uppercase tracking-widest">רכיבים שהתווספו</span>
+                      <span className="text-xs font-bold text-stone-600">
+                        {foods.filter(f => f.userId === u.uid || f.userId === u.id).length} רכיבים
+                      </span>
+                    </div>
 
-                    <div className="pt-6 border-t border-stone-50">
+                    <div className="pt-6 border-t border-stone-50 flex flex-col gap-2">
+                      <button 
+                        onClick={() => {
+                          setSelectedUserActivity(u);
+                          setUserActivityActiveTab('recipes');
+                        }}
+                        className="w-full py-2.5 bg-emerald-600 text-white rounded-xl font-bold text-sm hover:bg-emerald-700 transition-all flex items-center justify-center gap-2 shadow-sm"
+                      >
+                        <List className="w-4 h-4" />
+                        הצג פעילות משתמש
+                      </button>
                       <button 
                         onClick={() => setUserToEditPermissions(u)}
-                        className="w-full py-3 bg-stone-900 text-white rounded-xl font-bold text-sm hover:bg-stone-800 transition-all flex items-center justify-center gap-2"
+                        className="w-full py-2.5 bg-stone-100 text-stone-700 rounded-xl font-bold text-sm hover:bg-stone-200 transition-all flex items-center justify-center gap-2"
                       >
                         <Settings className="w-4 h-4" />
                         ניהול הרשאות
@@ -5773,6 +5794,215 @@ function App() {
                   className="flex-[2] py-4 bg-emerald-600 text-white rounded-2xl font-black uppercase tracking-wider shadow-lg shadow-emerald-100 hover:bg-emerald-700 transition-all"
                 >
                   עדכן הרשאות
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* User Activity Modal */}
+      <AnimatePresence>
+        {selectedUserActivity && (
+          <div className="fixed inset-0 z-[100] bg-stone-900/40 backdrop-blur-sm flex items-center justify-center p-4 shadow-2xl" dir="rtl">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.95 }}
+              className="bg-white rounded-[2.5rem] w-full max-w-4xl overflow-hidden shadow-2xl shadow-stone-900/40 max-h-[90vh] flex flex-col"
+            >
+              {/* Header */}
+              <div className="p-8 border-b border-stone-100 bg-stone-900 text-white shrink-0">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-6">
+                    {selectedUserActivity.photoURL ? (
+                      <img 
+                        src={selectedUserActivity.photoURL} 
+                        alt={selectedUserActivity.displayName || ''} 
+                        className="w-16 h-16 rounded-2xl border-2 border-white/10 shadow-xl"
+                        referrerPolicy="no-referrer"
+                      />
+                    ) : (
+                      <div className="w-16 h-16 rounded-2xl bg-white/10 flex items-center justify-center text-white/50">
+                        <UserIcon className="w-8 h-8" />
+                      </div>
+                    )}
+                    <div>
+                      <div className="flex items-center gap-3">
+                        <h3 className="text-2xl font-black">{selectedUserActivity.displayName || 'משתמש'}</h3>
+                        <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider ${
+                          selectedUserActivity.role === 'admin' ? 'bg-emerald-500/20 text-emerald-400' : 'bg-white/10 text-stone-300'
+                        }`}>
+                          {selectedUserActivity.role === 'admin' ? 'מנהל' : 'משתמש'}
+                        </span>
+                      </div>
+                      <p className="text-sm font-bold text-stone-400 mt-0.5">{selectedUserActivity.email}</p>
+                    </div>
+                  </div>
+                  <button onClick={() => setSelectedUserActivity(null)} className="p-2 text-stone-400 hover:text-white transition-colors">
+                    <X className="w-6 h-6" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Tabs */}
+              <div className="flex border-b border-stone-200 bg-stone-50/50 px-8 py-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setUserActivityActiveTab('recipes')}
+                  className={`relative py-4 px-6 font-black text-sm tracking-wide gap-2 flex items-center transition-all ${
+                    userActivityActiveTab === 'recipes' ? 'text-emerald-600' : 'text-stone-400 hover:text-stone-600'
+                  }`}
+                >
+                  <BookOpen className="w-4 h-4" />
+                  <span>מתכונים ({recipes.filter(r => r.userId === selectedUserActivity.uid || r.userId === selectedUserActivity.id).length})</span>
+                  {userActivityActiveTab === 'recipes' && (
+                    <motion.div layoutId="userActivityActiveTabLine" className="absolute bottom-0 left-0 right-0 h-1 bg-emerald-600 rounded-full" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setUserActivityActiveTab('foods')}
+                  className={`relative py-4 px-6 font-black text-sm tracking-wide gap-2 flex items-center transition-all ${
+                    userActivityActiveTab === 'foods' ? 'text-emerald-600' : 'text-stone-400 hover:text-stone-600'
+                  }`}
+                >
+                  <Database className="w-4 h-4" />
+                  <span>רכיבים שנוספו במאגר ({foods.filter(f => f.userId === selectedUserActivity.uid || f.userId === selectedUserActivity.id).length})</span>
+                  {userActivityActiveTab === 'foods' && (
+                    <motion.div layoutId="userActivityActiveTabLine" className="absolute bottom-0 left-0 right-0 h-1 bg-emerald-600 rounded-full" />
+                  )}
+                </button>
+              </div>
+
+              {/* Content body */}
+              <div className="p-8 overflow-y-auto flex-1 bg-stone-50/30">
+                {userActivityActiveTab === 'recipes' && (
+                  <div className="space-y-4">
+                    {recipes.filter(r => r.userId === selectedUserActivity.uid || r.userId === selectedUserActivity.id).length === 0 ? (
+                      <div className="text-center py-12 bg-white rounded-3xl border border-stone-100 p-8">
+                        <BookOpen className="w-12 h-12 text-stone-300 mx-auto mb-4" />
+                        <p className="text-stone-500 font-bold">לא נמצאו מתכונים שנוצרו על ידי משתמש זה.</p>
+                      </div>
+                    ) : (
+                      <div className="overflow-x-auto rounded-2xl border border-stone-200 bg-white">
+                        <table className="w-full text-right border-collapse">
+                          <thead>
+                            <tr className="bg-stone-50 text-stone-400 text-[10px] uppercase font-black tracking-widest border-b border-stone-100">
+                              <th className="p-4">שם המתכון</th>
+                              <th className="p-4 text-center">משקל נטו</th>
+                              <th className="p-4 text-center">סטטוס</th>
+                              <th className="p-4">עודכן לאחרונה</th>
+                              <th className="p-4 text-center">פעולות</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-stone-100">
+                            {recipes.filter(r => r.userId === selectedUserActivity.uid || r.userId === selectedUserActivity.id).map(r => (
+                              <tr key={r.id} className="hover:bg-stone-50/30 transition-colors">
+                                <td className="p-4 font-black text-stone-800 text-sm">{r.name}</td>
+                                <td className="p-4 text-center text-xs font-bold text-stone-600">{r.netWeight || r.totalWeight || 0} גרם</td>
+                                <td className="p-4 text-center">
+                                  <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider ${
+                                    r.status === 'active' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'
+                                  }`}>
+                                    {r.status === 'active' ? 'פעיל' : 'טיוטה'}
+                                  </span>
+                                </td>
+                                <td className="p-4 text-xs font-bold text-stone-400">
+                                  {r.updatedAt?.seconds 
+                                    ? new Date(r.updatedAt.seconds * 1000).toLocaleString('he-IL') 
+                                    : (r.updatedAt?.toDate ? r.updatedAt.toDate().toLocaleString('he-IL') : 'לא ידוע')}
+                                </td>
+                                <td className="p-4 text-center">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedUserActivity(null);
+                                      setActiveTab('recipes');
+                                      openRecipeEditor(r);
+                                    }}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 text-blue-700 hover:bg-blue-100 text-xs font-black rounded-lg transition-colors"
+                                  >
+                                    <Edit2 className="w-3.5 h-3.5" />
+                                    עריכה בבונה
+                                  </button>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {userActivityActiveTab === 'foods' && (
+                  <div className="space-y-4">
+                    {foods.filter(f => f.userId === selectedUserActivity.uid || f.userId === selectedUserActivity.id).length === 0 ? (
+                      <div className="text-center py-12 bg-white rounded-3xl border border-stone-100 p-8">
+                        <Database className="w-12 h-12 text-stone-300 mx-auto mb-4" />
+                        <p className="text-stone-500 font-bold">לא נמצאו רכיבים שהתווספו על ידי משתמש זה.</p>
+                      </div>
+                    ) : (
+                      <div className="overflow-x-auto rounded-2xl border border-stone-200 bg-white">
+                        <table className="w-full text-right border-collapse">
+                          <thead>
+                            <tr className="bg-stone-50 text-stone-400 text-[10px] uppercase font-black tracking-widest border-b border-stone-100">
+                              <th className="p-4">שם הרכיב (עברית)</th>
+                              <th className="p-4">שם באנגלית</th>
+                              <th className="p-4">קטגוריה</th>
+                              <th className="p-4 text-center">מקור</th>
+                              <th className="p-4 text-center">פעולות</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-stone-100">
+                            {foods.filter(f => f.userId === selectedUserActivity.uid || f.userId === selectedUserActivity.id).map(f => (
+                              <tr key={f.id} className="hover:bg-stone-50/30 transition-colors">
+                                <td className="p-4 font-black text-stone-800 text-sm">
+                                  <div className="flex flex-col">
+                                    <span>{f.nameHe}</span>
+                                    {f.brand && <span className="text-[10px] font-bold text-emerald-600">מותג: {f.brand}</span>}
+                                  </div>
+                                </td>
+                                <td className="p-4 text-xs font-bold text-stone-500">{f.nameEn || '-'}</td>
+                                <td className="p-4 text-xs font-bold text-stone-600">{getCategoryHebrew(f.category)}</td>
+                                <td className="p-4 text-center">
+                                  <span className="px-2 py-0.5 rounded-md bg-stone-100 text-stone-600 text-[10px] font-black uppercase">
+                                    {f.source === 'USER' ? 'משתמש' : f.source}
+                                  </span>
+                                </td>
+                                <td className="p-4 text-center">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedUserActivity(null);
+                                      setActiveTab('foods');
+                                      openModal(f);
+                                    }}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 text-xs font-black rounded-lg transition-colors"
+                                  >
+                                    <Search className="w-3.5 h-3.5" />
+                                    ערוך במאגר
+                                  </button>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Footer */}
+              <div className="p-6 bg-stone-50 border-t border-stone-100 flex justify-end shrink-0">
+                <button 
+                  type="button"
+                  onClick={() => setSelectedUserActivity(null)}
+                  className="px-6 py-3 bg-stone-900 text-white rounded-xl font-bold text-sm hover:bg-stone-800 transition-all shadow-md"
+                >
+                  סגור
                 </button>
               </div>
             </motion.div>
