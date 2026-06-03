@@ -108,6 +108,9 @@ export interface Recipe {
     printDeclarationsEnabled?: boolean;
     printKosherEnabled?: boolean;
     printEntitiesEnabled?: boolean;
+    printPreparationInstructionsEnabled?: boolean;
+    useLabValues?: Record<string, boolean>;
+    labValues?: Record<string, number>;
   };
   createdAt?: any;
   updatedAt?: any;
@@ -138,6 +141,8 @@ export interface Recipe {
   sharedWith?: string[]; // Array of user UIDs
   originalAuthorId?: string;
   isShelfLifeFromAi?: boolean;
+  creatorName?: string;
+  creatorEmail?: string;
   shelfLifeAiRecommendation?: any;
   isComplianceApplied?: boolean;
   complianceResult?: any;

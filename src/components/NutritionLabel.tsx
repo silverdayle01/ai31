@@ -3,10 +3,11 @@ import { db } from '../firebase';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
-import { X, Info, ChevronDown, ChevronUp, FileText, Maximize2, Minimize2, LayoutGrid, ShieldAlert, Download, Layers, Sparkles, Loader2, Calendar, Clock, Printer, CheckCircle2, Building2, Plus, Minus, Eye, FileCode } from 'lucide-react';
+import { X, Info, ChevronDown, ChevronUp, FileText, Maximize2, Minimize2, LayoutGrid, ShieldAlert, Download, Layers, Sparkles, Loader2, Calendar, Clock, Printer, CheckCircle2, Building2, Plus, Minus, Eye, FileCode, Database } from 'lucide-react';
 import { ALL_NUTRIENTS } from '../constants/nutrients';
 import { NUTRITION_LABELING_REQUIREMENTS, LabelRequirement } from '../constants/labelingRequirements';
 import { RecipeIngredient, EntityDetail, CustomServing } from '../types';
+import { renderSvgLabelFromProps } from '../utils/svgLabelGenerator';
 import { PackagingAiService, ShelfLifeRecommendation } from '../services/ai/packaging-service';
 
 interface PrinterPreset {
@@ -40,6 +41,8 @@ interface NutritionLabelProps {
   setIsPrintIngredientsEnabled?: (enabled: boolean) => void;
   isPrintLabelEnabled?: boolean;
   setIsPrintLabelEnabled?: (enabled: boolean) => void;
+  isPrintFopEnabled?: boolean;
+  setIsPrintFopEnabled?: (enabled: boolean) => void;
   isPrintAllergensEnabled?: boolean;
   setIsPrintAllergensEnabled?: (enabled: boolean) => void;
   isPrintDeclarationsEnabled?: boolean;
@@ -52,6 +55,8 @@ interface NutritionLabelProps {
   setIsPrintKosherEnabled?: (enabled: boolean) => void;
   isPrintEntitiesEnabled?: boolean;
   setIsPrintEntitiesEnabled?: (enabled: boolean) => void;
+  isPrintPreparationInstructionsEnabled?: boolean;
+  setIsPrintPreparationInstructionsEnabled?: (enabled: boolean) => void;
   allergenUsage?: Record<string, { contains: Set<string>, mayContain: Set<string> }>;
   containsAllergens?: string[];
   mayContainAllergens?: string[];
@@ -179,6 +184,8 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
   setIsPrintIngredientsEnabled,
   isPrintLabelEnabled = true,
   setIsPrintLabelEnabled,
+  isPrintFopEnabled = true,
+  setIsPrintFopEnabled,
   isPrintAllergensEnabled = true,
   setIsPrintAllergensEnabled,
   isPrintDeclarationsEnabled = true,
@@ -214,6 +221,8 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
   setIsPrintKosherEnabled,
   isPrintEntitiesEnabled = true,
   setIsPrintEntitiesEnabled,
+  isPrintPreparationInstructionsEnabled = true,
+  setIsPrintPreparationInstructionsEnabled,
   kosherCertifications = [],
   kosherType = null,
   calorieCalculationMethod = 'standard',
@@ -231,6 +240,8 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
   const [isArabicEnabled, setIsArabicEnabled] = useState(isArabicEnabledProp);
   const [showPackagingRules, setShowPackagingRules] = useState(false);
   const [viewMode, setViewMode] = useState<'html' | 'svg'>('html');
+  const [showJsonViewer, setShowJsonViewer] = useState(false);
+  const [jsonCopySuccess, setJsonCopySuccess] = useState(false);
   const baseWidth = 600;
 
   const [fopSugarOverride, setFopSugarOverride] = useState<boolean | null>(null);
@@ -546,6 +557,8 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
   };
 
   const renderFopStamps = (isForSim: boolean = false, scale: number = 1) => {
+    if (!isPrintFopEnabled) return null;
+
     const showSugar = fopSugarOverride !== null ? fopSugarOverride : sysHighSugar;
     const showSodium = fopSodiumOverride !== null ? fopSodiumOverride : sysHighSodium;
     const showSatFat = fopSatFatOverride !== null ? fopSatFatOverride : sysHighSatFat;
@@ -590,7 +603,7 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
   const [packagingType, setPackagingType] = useState<'box' | 'cylinder' | 'flat'>('flat');
   const [boxDims, setBoxDims] = useState({ length: 0, height: 0, depth: 0 });
   const [cylinderDims, setCylinderDims] = useState({ diameter: 0, height: 0 });
-  const [flatDims, setFlatDims] = useState({ width: 0, height: 0 });
+  const [flatDims, setFlatDims] = useState({ width: 80, height: 60 });
   
   const [pxPerMm, setPxPerMm] = useState<number>(2.0);
   const [isResizing, setIsResizing] = useState(false);
@@ -813,6 +826,27 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
             {idx < displayItems.length - 1 ? ', ' : ''}
           </React.Fragment>
         ))}
+      </div>
+    );
+  };
+  
+  const renderPreparationInstructions = (isForPrint: boolean = false, scaleFactor: number = 1) => {
+    if (!isPrintPreparationInstructionsEnabled || !recipeDescription || !recipeDescription.trim()) return null;
+
+    return (
+      <div 
+        className="text-right pt-3" 
+        style={{ 
+          direction: 'rtl',
+          fontSize: `${12 * scaleFactor}px`,
+          borderTop: `${1 * scaleFactor}px solid #e5e7eb`,
+          marginTop: `${16 * scaleFactor}px`,
+          paddingTop: `${12 * scaleFactor}px`,
+          lineHeight: '1.5'
+        }}
+      >
+        <span className="font-bold">הוראות הכנה: </span>
+        <span>{recipeDescription}</span>
       </div>
     );
   };
@@ -1991,14 +2025,6 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
                 .replace(/oklab\s*\([^)]+\)/g, '#1e293b'));
             }
           });
-
-          const links = clonedDoc.getElementsByTagName('link');
-          for (let i = links.length - 1; i >= 0; i--) {
-            const l = links[i];
-            if (l.rel === 'stylesheet') {
-              l.remove();
-            }
-          }
         }
       });
 
@@ -2021,7 +2047,6 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
     }
   };
 
-  // React SVG ref for serialization
   const svgRef = useRef<SVGSVGElement>(null);
 
   const handleDownloadSVG = () => {
@@ -2030,6 +2055,14 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
       const serializer = new XMLSerializer();
       let source = serializer.serializeToString(svgRef.current);
       
+      const widthMm = flatDims.width || 80;
+      const heightMm = flatDims.height || 60;
+      
+      // Standalone SVG attribute adjustments for large vector editors (Chrome, Inkscape, Illustrator)
+      source = source
+        .replace(/width="[0-9%pxtem]+"|width='[0-9%pxtem]+'/, `width="${widthMm}mm"`)
+        .replace(/height="[0-9%pxtem]+"|height='[0-9%pxtem]+'/, `height="${heightMm}mm"`);
+
       // Auto-inject missing xmlns and xmlns:xlink declarations to make it standalone compliant
       if (!source.match(/^<svg[^>]+xmlns="http:\/\/www\.w3\.org\/2000\/svg"/)) {
         source = source.replace(/^<svg/, '<svg xmlns="http://www.w3.org/2000/svg"');
@@ -2040,6 +2073,17 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
       
       // Standalone SVG header definition
       source = '<?xml version="1.0" encoding="utf-8" standalone="no"?>\r\n' + source;
+      
+      // --- VALIDATION AND OVERLAP AUDIT PRE-SAVE ---
+      const parseTest = (new DOMParser()).parseFromString(source, 'image/svg+xml');
+      const xmlError = parseTest.querySelector('parsererror');
+      if (xmlError) {
+        console.error("SVG XML Syntax Validation Error:", xmlError.textContent);
+        alert(`שגיאת מבנה/אוסף תגים בקובץ ה-SVG: ${xmlError.textContent}`);
+        return;
+      }
+
+      console.log(`SVG validation passed successfully! Exporter size: ${widthMm}x${heightMm}mm.`);
       
       const blob = new Blob([source], { type: 'image/svg+xml;charset=utf-8' });
       const url = URL.createObjectURL(blob);
@@ -2056,169 +2100,98 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
   };
 
   const renderInteractiveSvgLabel = () => {
-    // Holder variables for nested HTML foreignObject use
-    let sortedItemsText = '';
-    let allergenTextBody = '';
+    return renderSvgLabelFromProps({
+      flatDims,
+      recipeName,
+      arabicName,
+      isArabicEnabled,
+      netWeight,
+      totalWeight,
+      isLiquid,
+      isPrintIngredientsEnabled,
+      ingredients,
+      isIngredientInProductName,
+      allergenUsage,
+      containsAllergens,
+      mayContainAllergens,
+      allergens,
+      isPrintPreparationInstructionsEnabled,
+      recipeDescription,
+      isPrintAllergensEnabled,
+      isPrintLabelEnabled,
+      allDisplayItems,
+      displayServingSizes,
+      getLabelValue,
+      fopSugarOverride,
+      sysHighSugar,
+      sugarSvgContent,
+      fopSodiumOverride,
+      sysHighSodium,
+      fopSatFatOverride,
+      sysHighSatFat,
+      fopGreenSelected,
+      greenSvgContent,
+      isPrintKosherEnabled,
+      kosherCertifications,
+      kosherType,
+      isPrintEntitiesEnabled,
+      entities,
+      isPrintExpirationEnabled,
+      productionDate,
+      isDateOmitedWithImprintText,
+      bestBeforeDays,
+      useByDays,
+      shelfLifeAfterOpeningDays,
+      selectedDeclarations,
+      declarations,
+      shelfLifeAiRecommendation,
+      isPrintDeclarationsEnabled,
+      svgRef,
+      handleDownloadSVG
+    });
+  };
+
+  const OB_DELETED = () => {
+    let currentY = 0;
+    let lineSpacing = 0;
     let kosherLinesCombinedText = '';
+    let wrapText = (t: string, m?: number) => [] as string[];
     let combinedEntitiesText = '';
     let expLinesCombined = '';
-    const warningList: string[] = [];
-    const othersList: string[] = [];
-
-    // 1. Text wrapping helper for Hebrew/Arabic texts in SVG
-    const wrapText = (text: string, maxChars: number = 65): string[] => {
-      const words = text.split(' ');
-      const lines: string[] = [];
-      let currentLine = '';
-      for (const word of words) {
-        if ((currentLine + ' ' + word).trim().length > maxChars) {
-          if (currentLine) lines.push(currentLine.trim());
-          currentLine = word;
-        } else {
-          currentLine = (currentLine + ' ' + word).trim();
-        }
-      }
-      if (currentLine) lines.push(currentLine.trim());
-      return lines;
-    };
-
-    // 2. Compute dynamic layout heights
-    let currentY = 40;
-    
-    // Header Y coordinates
-    const headerTitleY = currentY;
-    currentY += 35;
-    
+    let warningList = [] as string[];
+    let othersList = [] as string[];
+    let headerTitleY = 0;
     let headerArY = 0;
-    if (isArabicEnabled && arabicName) {
-      headerArY = currentY;
-      currentY += 25;
-    }
-    
-    const headerWeightY = currentY;
-    currentY += 45; // space under weight card (adjusted to 45 for perfect clearance)
-    
-    // Ingredients List
-    let ingredientsLines: string[] = [];
-    let ingredientsY = 0;
-    const showIngredients = isPrintIngredientsEnabled && ingredients && ingredients.length > 0;
-    if (showIngredients) {
-      const labelIngredients = ingredients.filter(ing => ing.showOnLabel !== false);
-      if (labelIngredients.length > 0) {
-        const processedGroups: any[] = [];
-        const additiveGroups: Record<string, RecipeIngredient[]> = {};
-        
-        labelIngredients.forEach(ing => {
-          if (ing.isAdditive) {
-            const role = ing.technologicalRole || 'תוסף מזון';
-            if (!additiveGroups[role]) additiveGroups[role] = [];
-            additiveGroups[role].push(ing);
-          } else {
-            const isAllergen = Object.values(allergenUsage || {}).some((usage: any) => usage.contains?.has(ing.nameHe));
-            const needsQid = isIngredientInProductName ? isIngredientInProductName(ing.nameHe) : false;
-            const qidBase = netWeight && netWeight > 0 ? netWeight : totalWeight;
-            const qidPct = Math.round((ing.weight / (qidBase || 1)) * 100);
-            const qidValue = needsQid ? ` (${qidPct}%)` : '';
-            
-            let subText = '';
-            if (ing.subIngredients && ing.subIngredients.length > 0) {
-              subText = ` (${ing.subIngredients.map(s => s.nameHe).join(', ')})`;
-            }
-            
-            processedGroups.push({
-              text: `${ing.nameHe}${qidValue}${subText}`,
-              isAllergen,
-              weight: ing.weight
-            });
-          }
-        });
-        
-        Object.entries(additiveGroups).forEach(([role, group], idx) => {
-          const names = group.map(ing => {
-            const cleanName = ing.nameHe.includes(' - ') ? ing.nameHe.split(' - ')[1] : ing.nameHe;
-            const eNum = ing.eNumber ? ` ${ing.eNumber}` : '';
-            return `${cleanName}${eNum}`;
-          }).join(', ');
-          
-          const isAnyAllergen = group.some(ing => Object.values(allergenUsage || {}).some((usage: any) => usage.contains?.has(ing.nameHe)));
-          const combinedWeight = group.reduce((sum, ing) => sum + ing.weight, 0);
-          
-          processedGroups.push({
-            text: `${role} (${names})`,
-            isAllergen: isAnyAllergen,
-            weight: combinedWeight
-          });
-        });
-        
-        const sortedItems = processedGroups.sort((a, b) => b.weight - a.weight);
-        sortedItemsText = sortedItems.map(item => item.text).join(', ');
-        const ingredientsTextCombined = 'רכיבים: ' + sortedItemsText;
-        ingredientsLines = wrapText(ingredientsTextCombined, 60);
-        ingredientsY = currentY;
-        currentY += (ingredientsLines.length * 20) + 20;
-      }
-    }
-    
-    // Allergens List
-    let allergenLines: string[] = [];
-    let allergensY = 0;
-    const showAllergens = isPrintAllergensEnabled && (containsAllergens || mayContainAllergens);
-    if (showAllergens) {
-      const cleanContains = resolveLabelAllergenIds(containsAllergens, recipeName);
-      const cleanMayContain = resolveLabelAllergenIds(mayContainAllergens, recipeName);
-      if (cleanContains.length > 0 || cleanMayContain.length > 0) {
-        const getNames = (ids: string[]) => ids.map(id => getAllergenDisplayNameHe(id, allergens)).join(', ');
-        
-        let arrText: string[] = [];
-        if (cleanContains.length > 0) {
-          arrText.push(`מכיל: ${getNames(cleanContains)}`);
-        }
-        if (cleanMayContain.length > 0) {
-          arrText.push(`עלול להכיל: ${getNames(cleanMayContain)}`);
-        }
-        allergenTextBody = arrText.join(' | ');
-        const combinedAllergensText = 'מידע על אלרגנים: ' + allergenTextBody;
-        allergenLines = wrapText(combinedAllergensText, 60);
-        allergensY = currentY;
-        currentY += (allergenLines.length * 20) + 20;
-      }
-    }
-    
-    // Outer separator line before facts table
-    let separatorBeforeTableY = 0;
-    if (showIngredients || showAllergens) {
-      separatorBeforeTableY = currentY;
-      currentY += 20;
-    }
-    
-    // Nutrition facts table
-    let tableY = 0;
-    let tableHeight = 0;
-    let rowsY: number[] = [];
-    const showTable = isPrintLabelEnabled;
-    const activeDisplayRows = allDisplayItems.filter(req => getLabelValue(req as LabelRequirement, 100) !== null);
+    let headerWeightY = 0;
+    let headerLineY = 0;
+    let showIngredients = false;
+    let ingredientsLines = [] as string[];
+    let ingredientsYValues = [] as number[];
+    let renderFormattedTextLine = (line: string, x: number, y: number, keyPrefix: string, baseFontSize?: string, alignment?: string, fillColor?: string) => null;
+    let showPrepInstructions = false;
+    let prepInstructionsLines = [] as string[];
+    let prepInstructionsYValues = [] as number[];
+    let showAllergens = false;
+    let allergenLines = [] as string[];
+    let allergenYValues = [] as number[];
+    let separatorBeforeTableY = 0 as any;
+    let showTable = false;
+    let activeDisplayRows = [] as any[];
+    let tHeaderHeight = 0;
+    let rowHeight = 0;
+    let getColEndX = (i: number) => 0;
+    let getColCenterX = (i: number) => 0;
 
-    if (showTable) {
-      tableY = currentY;
-      const tHeaderHeight = 0; // Removed top redundant header block as per user request
-      const colHeaderHeight = 35; // columns
-      const rowHeight = isArabicEnabled ? 36 : 28;
-      
-      tableHeight = tHeaderHeight + colHeaderHeight + (activeDisplayRows.length * rowHeight) + 15;
-      
-      let tempY = tableY + tHeaderHeight + colHeaderHeight;
-      allDisplayItems.map((req) => {
-        const val100 = getLabelValue(req as LabelRequirement, 100);
-        if (val100 !== null) {
-          rowsY.push(tempY);
-          tempY += rowHeight;
-        } else {
-          rowsY.push(-1);
-        }
-      });
-      
-      currentY += tableHeight + 25;
-    }
+    const tableTopY = 0;
+    const tableTotalHeight = 0;
+    const tableLeft = 24;
+    const tableRight = 576;
+    const tableWidth = tableRight - tableLeft; // 552
+    const tableNutrientWidth = 320; 
+    const tableColsStartX = tableLeft + tableNutrientWidth; // 344
+    const tableColsWidth = tableRight - tableColsStartX; // 232px for numeric columns
+    
+    // REDUCE BODY
     
     // Red Warning and Green stamps
     let stampsY = 0;
@@ -2229,7 +2202,7 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
     const hasStamps = showSugar || showSodium || showSatFat || showGreen;
     if (hasStamps) {
       stampsY = currentY;
-      currentY += 160;
+      currentY += 92; 
     }
     
     // Kosher
@@ -2243,13 +2216,16 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
       if (kosherType === 'dairy') typeText = 'כשר חלבי';
       if (kosherType === 'meat') typeText = 'כשר בשרי';
       
-      let kosherTextCombined = typeText ? `כשרות: ${typeText}` : 'כשרות:';
+      let kosherTextCombined = typeText ? `כשרות: <strong>${typeText}</strong>` : 'כשרות:';
       if (kosherCertifications && kosherCertifications.length > 0) {
         kosherTextCombined += ` (${kosherCertifications.join(', ')})`;
       }
       kosherLinesCombinedText = kosherTextCombined;
       kosherLines = wrapText(kosherTextCombined, 60);
-      currentY += (kosherLines.length * 20) + 20;
+      kosherLines.forEach(() => {
+        currentY += lineSpacing;
+      });
+      currentY += 8;
     }
     
     // Manufacturer
@@ -2273,7 +2249,10 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
       });
       combinedEntitiesText = 'פרטי עסק: ' + entityTexts.join(' | ');
       manufacturerLines = wrapText(combinedEntitiesText, 60);
-      currentY += (manufacturerLines.length * 20) + 20;
+      manufacturerLines.forEach(() => {
+        currentY += lineSpacing;
+      });
+      currentY += 8;
     }
 
     // Expiration Details & Shelf Life
@@ -2294,21 +2273,20 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
       let expText = '';
       if (isDateOmitedWithImprintText) {
         if (bestBeforeDays && bestBeforeDays > 0) {
-          expText = 'עדיף להשתמש לפני: התאריך מוטבע על גבי האריזה';
+          expText = 'עדיף להשתמש לפני: <strong>התאריך מוטבע על גבי האריזה</strong>';
         } else {
-          expText = 'לשימוש עד: התאריך מוטבע על גבי האריזה';
+          expText = 'לשימוש עד: <strong>התאריך מוטבע על גבי האריזה</strong>';
         }
       } else if (useByDays && useByDays > 0) {
-        expText = `לשימוש עד: ${addDays(prodDateObj, useByDays)}`;
+        expText = `לשימוש עד: <strong>${addDays(prodDateObj, useByDays)}</strong>`;
       } else if (bestBeforeDays && bestBeforeDays > 0) {
-        expText = `עדיף להשתמש לפני: ${addDays(prodDateObj, bestBeforeDays)}`;
+        expText = `עדיף להשתמש לפני: <strong>${addDays(prodDateObj, bestBeforeDays)}</strong>`;
       } else {
-        expText = 'לשימוש עד: ____';
+        expText = 'לשימוש עד: <strong>____</strong>';
       }
       
-      expLinesCombined = `תאריך ייצור: ${prodDateStr} | ${expText}`;
+      expLinesCombined = `תאריך ייצור: <strong>${prodDateStr}</strong> | ${expText}`;
       
-      // shelf life details
       const shelfLifeKeywordsDef = ['קירור', 'הקפאה', 'יבש', 'מוצל', 'פתיחה', 'תאריך', 'תוקף', 'אחסון', 'טמפרטורה', 'סגור'];
       let shelfLifeDeclarations = selectedDeclarations
         .map(id => declarations.find(d => d.id === id)?.text || id)
@@ -2329,10 +2307,23 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
       }
       
       expirationLines = wrapText(expLinesCombined, 60);
-      currentY += (expirationLines.length * 20) + 20;
+      expirationLines.forEach(() => {
+        currentY += lineSpacing;
+      });
+      currentY += 8;
     }
 
-    // Warnings and declarations
+    // Separator line after details
+    let separatorAfterDetailsY = null;
+    if (showKosher || showEntities || showExpiration) {
+      separatorAfterDetailsY = currentY;
+      currentY += 15;
+    }
+
+    // Warnings Box
+    let warningBoxY = null;
+    let warningBoxHeight = 0;
+    let warningYValues: number[] = [];
     const showDeclarations = isPrintDeclarationsEnabled && selectedDeclarations && selectedDeclarations.length > 0;
     if (showDeclarations) {
       const warningKeywords = ['אזהרה', 'חנק', 'סכנה', 'تحذير'];
@@ -2356,20 +2347,509 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
         }
       });
 
-      // Account for warnings container height in svgHeight (approx 20px per item + 35px padding/margin)
       if (warningList.length > 0) {
-        currentY += (warningList.length * 20) + 35;
-      }
-
-      // Account for additional declarations wrapping height in svgHeight (approx 20px per wrapped line + 15px margin)
-      if (othersList.length > 0) {
-        const othersTextCombined = 'הצהרות נוספות: ' + othersList.join(', ');
-        const wrappedOthers = wrapText(othersTextCombined, 55);
-        currentY += (wrappedOthers.length * 20) + 20;
+        warningBoxY = currentY;
+        const padding = 12;
+        const warningLineHeight = 16;
+        warningBoxHeight = (warningList.length * warningLineHeight) + (padding * 2) - 4;
+        
+        let startWarnTextY = warningBoxY + padding + 10;
+        warningList.forEach(() => {
+          warningYValues.push(startWarnTextY);
+          startWarnTextY += warningLineHeight;
+        });
+        
+        currentY += warningBoxHeight + 15;
       }
     }
 
-    const svgHeight = currentY + 110;
+    // Other declarations
+    let othersLines: string[] = [];
+    let othersYValues: number[] = [];
+    if (showDeclarations && othersList.length > 0) {
+      const othersTextCombined = 'הצהרות נוספות: ' + othersList.join(', ');
+      othersLines = wrapText(othersTextCombined, 60);
+      othersLines.forEach((_, idx) => {
+        othersYValues.push(currentY);
+        currentY += lineSpacing;
+      });
+      currentY += 10;
+    }
+
+    // Footer Text
+    const footerY = currentY + 12;
+    currentY = footerY + 20;
+
+    const svgHeight = currentY + 10;
+
+    const cleanSvgForEmbedding = (svgStr: string, width: number, height: number) => {
+      if (!svgStr) return '';
+      let cleaned = svgStr
+        .replace(/width="[0-9%pxtem]+"|width='[0-9%pxtem]+'/g, `width="${width}"`)
+        .replace(/height="[0-9%pxtem]+"|height='[0-9%pxtem]+'/g, `height="${height}"`);
+      return cleaned;
+    };
+
+    const rawSvg = (
+      <svg
+        ref={svgRef}
+        width="100%"
+        height="100%"
+        viewBox={`0 0 ${baseWidth} ${svgHeight}`}
+        preserveAspectRatio="xMidYMin meet"
+        fill="none"
+        dir="ltr"
+        className="w-full h-full font-sans"
+        style={{
+          fontFamily: "'Heebo', 'Rubik', 'Inter', 'Arial', 'Noto Sans Hebrew', sans-serif",
+          backgroundColor: '#ffffff'
+        }}
+      >
+            {/* Embedded styles for standalone export and vector rendering engines */}
+            <style>
+              {`
+                @import url('https://fonts.googleapis.com/css2?family=Heebo:wght@400;500;700;900&family=Rubik:wght@400;500;700;900&family=Inter:wght@400;700;900&display=swap');
+                svg {
+                  font-family: 'Heebo', 'Rubik', 'Inter', 'Arial', 'Noto Sans Hebrew', sans-serif;
+                }
+              `}
+            </style>
+
+            {/* Bounding Box (Outer Sticker Border) */}
+            <rect
+              x="2"
+              y="2"
+              width={baseWidth - 4}
+              height={svgHeight - 4}
+              rx="12"
+              fill="#ffffff"
+              stroke="#000000"
+              strokeWidth="3.5"
+            />
+
+            {/* Product Title */}
+            <text
+              x={baseWidth / 2}
+              y={headerTitleY}
+              textAnchor="middle"
+              fontSize="20.8"
+              fontWeight="700"
+              fill="#000000"
+            >
+              {recipeName}
+            </text>
+
+            {/* Arabic Name if enabled */}
+            {isArabicEnabled && arabicName && (
+              <text
+                x={baseWidth / 2}
+                y={headerArY}
+                textAnchor="middle"
+                fontSize="13.2"
+                fontWeight="400"
+                fill="#666666"
+              >
+                {arabicName}
+              </text>
+            )}
+
+            {/* Net Weight Display */}
+            <text
+              x={baseWidth / 2}
+              y={headerWeightY}
+              textAnchor="middle"
+              fontSize="15.1"
+              fontWeight="700"
+              fill="#333333"
+            >
+              תכולה נטו: {netWeight || totalWeight} {isLiquid ? 'מ"ל' : 'גרם'}
+            </text>
+
+            {/* Header Separator Line */}
+            <line
+              x1="24"
+              y1={headerLineY}
+              x2={baseWidth - 24}
+              y2={headerLineY}
+              stroke="#000000"
+              strokeWidth="1.5"
+            />
+
+            {/* Ingredients Rendering */}
+            {showIngredients && ingredientsLines.map((line, idx) => {
+              const lineY = ingredientsYValues[idx];
+              return renderFormattedTextLine(line, baseWidth - 24, lineY, `ingredients-line-${idx}`, "12.1", "end");
+            })}
+
+            {/* Preparation Instructions Rendering */}
+            {showPrepInstructions && prepInstructionsLines.map((line, idx) => {
+              const lineY = prepInstructionsYValues[idx];
+              return renderFormattedTextLine(line, baseWidth - 24, lineY, `prep-instructions-line-${idx}`, "12.1", "end");
+            })}
+
+            {/* Allergens Rendering */}
+            {showAllergens && allergenLines.map((line, idx) => {
+              const lineY = allergenYValues[idx];
+              return renderFormattedTextLine(line, baseWidth - 24, lineY, `allergens-line-${idx}`, "12.1", "end", "#000000");
+            })}
+
+            {/* Separator line if ingredients or allergens are printed */}
+            {separatorBeforeTableY !== null && (
+              <line
+                x1="24"
+                y1={separatorBeforeTableY}
+                x2={baseWidth - 24}
+                y2={separatorBeforeTableY}
+                stroke="#000000"
+                strokeWidth="1"
+              />
+            )}
+
+            {/* Table Rendering */}
+            {showTable && activeDisplayRows.length > 0 && (
+              <g key="nutrition-facts-table-group">
+                {/* Outer Table Card Rect */}
+                <rect
+                  x={tableLeft}
+                  y={tableTopY}
+                  width={tableWidth}
+                  height={tableTotalHeight}
+                  fill="#ffffff"
+                  stroke="#000000"
+                  strokeWidth="1"
+                  rx="6"
+                />
+
+                {/* Table Header divider */}
+                <line
+                  x1={tableLeft}
+                  y1={tableTopY + tHeaderHeight}
+                  x2={tableRight}
+                  y2={tableTopY + tHeaderHeight}
+                  stroke="#000000"
+                  strokeWidth="1"
+                />
+
+                {/* Left labels Column border */}
+                <line
+                  x1={tableColsStartX}
+                  y1={tableTopY}
+                  x2={tableColsStartX}
+                  y2={tableTopY + tableTotalHeight}
+                  stroke="#000000"
+                  strokeWidth="1"
+                />
+
+                {/* Serving Column borders */}
+                {displayServingSizes.map((_, idx) => {
+                  if (idx === 0) return null;
+                  const colX = getColEndX(idx);
+                  return (
+                    <line
+                      key={`table-col-divider-${idx}`}
+                      x1={colX}
+                      y1={tableTopY}
+                      x2={colX}
+                      y2={tableTopY + tableTotalHeight}
+                      stroke="#000000"
+                      strokeWidth="1"
+                    />
+                  );
+                })}
+
+                {/* Column Headers Text */}
+                <text
+                  x={tableColsStartX - 12}
+                  y={tableTopY + (tHeaderHeight / 2) + 4}
+                  textAnchor="end"
+                  fontSize="13.2"
+                  fontWeight="700"
+                  fill="#000000"
+                >
+                  סימון תזונתי
+                </text>
+
+                {displayServingSizes.map((colItem, idx) => {
+                  const colX = getColCenterX(idx);
+                  return (
+                    <text
+                      key={`table-col-header-${idx}`}
+                      x={colX}
+                      y={tableTopY + (tHeaderHeight / 2) + 4}
+                      textAnchor="middle"
+                      fontSize="11.3"
+                      fontWeight="700"
+                      fill="#000000"
+                    >
+                      {colItem.label}
+                    </text>
+                  );
+                })}
+
+                {/* Row Data Cells */}
+                {activeDisplayRows.map((req, rIdx) => {
+                  const rowTopY = tableTopY + tHeaderHeight + (rIdx * rowHeight);
+                  const rowMidY = rowTopY + (rowHeight / 2);
+                  
+                  const nutrient = ALL_NUTRIENTS.find(n => n.labelHe === req.item_he);
+                  const labelAr = nutrient?.labelAr;
+                  const unitHe = translateUnit(req.unit);
+                  const labelHeStr = String(req.item_he).includes(`(${unitHe})`) ? String(req.item_he) : `${req.item_he}${unitHe ? ` (${unitHe})` : ''}`;
+                  const isChild = req.is_child;
+                  const isZebra = rIdx % 2 === 0;
+
+                  return (
+                    <g key={`table-row-${rIdx}`}>
+                      {/* Zebra Background */}
+                      {isZebra && (
+                        <rect
+                          x={tableLeft + 0.5}
+                          y={rowTopY}
+                          width={tableWidth - 1}
+                          height={rowHeight}
+                          fill="#fafafa"
+                        />
+                      )}
+
+                      {/* Row bottom divider */}
+                      {rIdx < activeDisplayRows.length - 1 && (
+                        <line
+                          x1={tableLeft}
+                          y1={rowTopY + rowHeight}
+                          x2={tableRight}
+                          y2={rowTopY + rowHeight}
+                          stroke={isChild ? "#e2e8f0" : "#a1a1aa"}
+                          strokeWidth={isChild ? "0.5" : "1"}
+                        />
+                      )}
+
+                      {/* Hebrew Name Label */}
+                      <text
+                        x={tableColsStartX - (isChild ? 24 : 12)}
+                        y={rowMidY + (isArabicEnabled && labelAr ? -3 : 4)}
+                        textAnchor="end"
+                        fontSize="11.3"
+                        fontWeight={isChild ? "400" : "700"}
+                        fill={isChild ? "#444444" : "#000000"}
+                      >
+                        {isChild ? ` - ${labelHeStr}` : labelHeStr}
+                      </text>
+
+                      {/* Arabic Name Label (if enabled) */}
+                      {isArabicEnabled && labelAr && (
+                        <text
+                          x={tableColsStartX - (isChild ? 24 : 12)}
+                          y={rowMidY + 8}
+                          textAnchor="end"
+                          fontSize="8.5"
+                          fontWeight="700"
+                          fill="#666666"
+                        >
+                          {isChild ? ` - ${labelAr} ${nutrient?.unitAr ? `(${nutrient.unitAr})` : ''}` : `${labelAr} ${nutrient?.unitAr ? `(${nutrient.unitAr})` : ''}`}
+                        </text>
+                      )}
+
+                      {/* Column Nutrients Values */}
+                      {displayServingSizes.map((colItem, cIdx) => {
+                        const val = getLabelValue(req as LabelRequirement, colItem.size) || '-';
+                        const isHighestWeightCol = colItem.size === 100 && colItem.isAutomatic;
+                        const colX = getColCenterX(cIdx);
+                        return (
+                          <text
+                            key={`table-cell-val-${rIdx}-${cIdx}`}
+                            x={colX}
+                            y={rowMidY + 4}
+                            textAnchor="middle"
+                            fontSize="11.3"
+                            fontWeight={isHighestWeightCol ? "700" : "400"}
+                            fill="#000000"
+                          >
+                            {val}
+                          </text>
+                        );
+                      })}
+                    </g>
+                  );
+                })}
+              </g>
+            )}
+
+            {/* Health Stamp Stickers */}
+            {hasStamps && (
+              <g key="stamps-group">
+                {(() => {
+                  const stampList: string[] = [];
+                  if (showSugar) stampList.push('sugar');
+                  if (showSodium) stampList.push('sodium');
+                  if (showSatFat) stampList.push('satFat');
+                  if (showGreen) stampList.push('green');
+                  
+                  const numStamps = stampList.length;
+                  const stampWidth = 80;
+                  const stampGap = 15;
+                  const totalStampsWidth = (numStamps * stampWidth) + ((numStamps - 1) * stampGap);
+                  const startStampsX = (baseWidth - totalStampsWidth) / 2;
+
+                  return stampList.map((stampType, idx) => {
+                    const stampX = startStampsX + (idx * (stampWidth + stampGap));
+                    
+                    if (stampType === 'sugar') {
+                      return (
+                        <g 
+                          key="stamp-sugar-embedded"
+                          transform={`translate(${stampX}, ${stampsY})`}
+                          dangerouslySetInnerHTML={{ __html: cleanSvgForEmbedding(sugarSvgContent, 80, 80) }}
+                        />
+                      );
+                    }
+                    if (stampType === 'sodium') {
+                      return (
+                        <svg key="stamp-sodium-nested" x={stampX} y={stampsY} width="80" height="80" viewBox="0 0 100 100" style={{ direction: 'rtl' }}>
+                          <circle cx="50" cy="50" r="46" fill="#e1251b" />
+                          <circle cx="50" cy="50" r="28" fill="#ffffff" />
+                          <path id={`sodium-path-top-${idx}`} d="M 12 50 A 38 38 0 0 1 88 50" fill="none" />
+                          <path id={`sodium-path-bottom-${idx}`} d="M 88 50 A 38 38 0 0 1 12 50" fill="none" />
+                          <text fill="#ffffff" fontSize="13" fontWeight="900" letterSpacing="0.5">
+                            <textPath href={`#sodium-path-top-${idx}`} startOffset="50%" textAnchor="middle">נתרן</textPath>
+                          </text>
+                          <text fill="#ffffff" fontSize="10.5" fontWeight="900" letterSpacing="0.2">
+                            <textPath href={`#sodium-path-bottom-${idx}`} startOffset="50%" textAnchor="middle">בכמות גבוהה</textPath>
+                          </text>
+                          <path d="M 42,42 L 46,42 Q 50,38 54,42 L 58,42 L 61,64 Q 61,67 58,67 L 42,67 Q 39,67 39,64 Z" fill="none" stroke="#e1251b" strokeWidth="2.5" />
+                          <path d="M 44,42 C 44,38 56,38 56,42 Z" fill="#e1251b" />
+                          <circle cx="47" cy="40" r="1.2" fill="#ffffff" />
+                          <circle cx="50" cy="39" r="1.2" fill="#ffffff" />
+                          <circle cx="53" cy="40" r="1.2" fill="#ffffff" />
+                          <line x1="45" y1="46" x2="45" y2="63" stroke="#e1251b" strokeWidth="2" strokeLinecap="round" />
+                          <line x1="50" y1="46" x2="50" y2="63" stroke="#e1251b" strokeWidth="2" strokeLinecap="round" />
+                          <line x1="55" y1="46" x2="55" y2="63" stroke="#e1251b" strokeWidth="2" strokeLinecap="round" />
+                        </svg>
+                      );
+                    }
+                    if (stampType === 'satFat') {
+                      return (
+                        <svg key="stamp-satfat-nested" x={stampX} y={stampsY} width="80" height="80" viewBox="0 0 100 100" style={{ direction: 'rtl' }}>
+                          <circle cx="50" cy="50" r="46" fill="#e1251b" />
+                          <circle cx="50" cy="50" r="28" fill="#ffffff" />
+                          <path id={`fat-path-top-${idx}`} d="M 12 50 A 38 38 0 0 1 88 50" fill="none" />
+                          <path id={`fat-path-bottom-${idx}`} d="M 88 50 A 38 38 0 0 1 12 50" fill="none" />
+                          <text fill="#ffffff" fontSize="11" fontWeight="900" letterSpacing="0.2">
+                            <textPath href={`#fat-path-top-${idx}`} startOffset="50%" textAnchor="middle">שומן רווי</textPath>
+                          </text>
+                          <text fill="#ffffff" fontSize="10.5" fontWeight="900" letterSpacing="0.2">
+                            <textPath href={`#fat-path-bottom-${idx}`} startOffset="50%" textAnchor="middle">בכמות גבוהה</textPath>
+                          </text>
+                          <path d="M 32,65 Q 50,65 68,65" stroke="#e1251b" strokeWidth="3" strokeLinecap="round" />
+                          <rect x="36" y="50" width="28" height="11" rx="2" fill="none" stroke="#e1251b" strokeWidth="2.5" />
+                          <path d="M 40,54 L 72,40 C 74,39 76,41 76,43 C 76,45 74,47 72,48 L 46,57 Z" fill="#e1251b" stroke="#ffffff" strokeWidth="0.5" />
+                        </svg>
+                      );
+                    }
+                    if (stampType === 'green') {
+                      if (greenSvgContent) {
+                        return (
+                          <g 
+                            key="stamp-green-embedded"
+                            transform={`translate(${stampX}, ${stampsY})`}
+                            dangerouslySetInnerHTML={{ __html: cleanSvgForEmbedding(greenSvgContent, 80, 80) }}
+                          />
+                        );
+                      }
+                      return (
+                        <image
+                          key="stamp-green-img-fallback"
+                          href="/green_stamp.svg"
+                          x={stampX}
+                          y={stampsY}
+                          width="80"
+                          height="80"
+                        />
+                      );
+                    }
+                    return null;
+                  });
+                })()}
+              </g>
+            )}
+
+            {/* Kosher info rendering */}
+            {showKosher && kosherLines && kosherLines.map((line, idx) => {
+              const yVal = kosherY + (idx * lineSpacing);
+              return renderFormattedTextLine(line, baseWidth - 24, yVal + 10, `kosher-line-${idx}`, "11.3", "end", "#047857");
+            })}
+
+            {/* Manufacturer details rendering */}
+            {showEntities && manufacturerLines && manufacturerLines.map((line, idx) => {
+              const yVal = manufacturerY + (idx * lineSpacing);
+              return renderFormattedTextLine(line, baseWidth - 24, yVal + 10, `manufacturer-line-${idx}`, "10.5", "end", "#475569");
+            })}
+
+            {/* Expiration Details rendering */}
+            {showExpiration && expirationLines && expirationLines.map((line, idx) => {
+              const yVal = expirationY + (idx * lineSpacing);
+              return renderFormattedTextLine(line, baseWidth - 24, yVal + 10, `expiration-line-${idx}`, "11.3", "end", "#222222");
+            })}
+
+            {/* Details bottom separator */}
+            {separatorAfterDetailsY !== null && (
+              <line
+                x1="24"
+                y1={separatorAfterDetailsY}
+                x2={baseWidth - 24}
+                y2={separatorAfterDetailsY}
+                stroke="#000000"
+                strokeWidth="1"
+              />
+            )}
+
+            {/* Warning list box rendering */}
+            {warningBoxY !== null && (
+              <g key="warning-box-group">
+                <rect
+                  x="24"
+                  y={warningBoxY}
+                  width={baseWidth - 48}
+                  height={warningBoxHeight}
+                  fill="#FFF7F7"
+                  stroke="#ef4444"
+                  strokeWidth="1"
+                  rx="6"
+                />
+                {warningList.map((text, idx) => {
+                  const lineY = warningYValues[idx];
+                  const warningTextFormatted = `⚠️ אזהרה: ${text.startsWith('אזהרה:') || text.startsWith('אזהרה: ') ? text.replace(/^אזהרה:\s*/, '') : text}`;
+                  return renderFormattedTextLine(
+                    warningTextFormatted,
+                    baseWidth - 40,
+                    lineY,
+                    `warning-line-${idx}`,
+                    "11.3",
+                    "end",
+                    "#b91c1c"
+                  );
+                })}
+              </g>
+            )}
+
+            {/* Other declarations text rendering */}
+            {othersLines.map((line, idx) => {
+              const lineY = othersYValues[idx];
+              return renderFormattedTextLine(line, baseWidth - 24, lineY, `other-line-${idx}`, "11.3", "end", "#222222");
+            })}
+
+            {/* Closing credit text */}
+            <text
+              x={baseWidth / 2}
+              y={footerY}
+              textAnchor="middle"
+              fontSize="9.5"
+              fontWeight="400"
+              fill="#999999"
+            >
+              * הערכים התזונתיים המוצהרים מחושבים אוטומטית בהתאמה לתקנות בריאות הציבור.
+            </text>
+          </svg>
+        );
 
     const markup = (
       <div 
@@ -2388,476 +2868,12 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
             height: 'auto',
           }}
         >
-          <svg
-            ref={svgRef}
-            width="100%"
-            viewBox={`0 0 ${baseWidth} ${svgHeight}`}
-            fill="none"
-            dir="ltr"
-            className="w-full h-auto drop-shadow-sm font-sans"
-            style={{
-              fontFamily: "'Rubik', 'Inter', system-ui, -apple-system, sans-serif",
-              backgroundColor: '#ffffff'
-            }}
-          >
-            {/* Embedded styles for standalone export and vector rendering engines */}
-            <style>
-              {`
-                @import url('https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;700;900&family=Inter:wght@400;700;900&display=swap');
-                .svg-sticker-wrapper {
-                  direction: rtl;
-                  font-family: 'Rubik', 'Inter', system-ui, -apple-system, sans-serif;
-                  background-color: #ffffff;
-                  border: 3.5px solid #000000;
-                  border-radius: 12px;
-                  padding: 24px 24px 15px 24px;
-                  box-sizing: border-box;
-                  width: 100%;
-                  height: auto;
-                  min-height: 100%;
-                  display: flex;
-                  flex-direction: column;
-                  color: #000000;
-                }
-                .svg-sticker-wrapper > * {
-                  flex-shrink: 0;
-                }
-                .svg-sticker-title {
-                  font-size: 24px;
-                  font-weight: 900;
-                  color: #000000;
-                  text-align: center;
-                  margin: 0;
-                  margin-bottom: 6px;
-                }
-                .svg-sticker-title-ar {
-                  font-size: 16px;
-                  font-weight: 700;
-                  color: #666666;
-                  text-align: center;
-                  margin: 0;
-                  margin-bottom: 8px;
-                }
-                .svg-sticker-weight {
-                  font-size: 14px;
-                  font-weight: 700;
-                  color: #333333;
-                  text-align: center;
-                  margin: 0;
-                  margin-bottom: 12px;
-                }
-                .svg-sticker-hr {
-                  border: none;
-                  border-top: 1.5px solid #000000;
-                  margin: 12px 0;
-                }
-                .svg-sticker-hr-thin {
-                  border: none;
-                  border-top: 1px solid #000000;
-                  margin: 10px 0;
-                }
-                .svg-sticker-text-block {
-                  font-size: 11px;
-                  color: #111111;
-                  line-height: 1.6;
-                  text-align: right;
-                  margin-bottom: 10px;
-                }
-                .svg-sticker-table-container {
-                  border: 2px solid #000000;
-                  border-radius: 6px;
-                  overflow: hidden;
-                  margin-bottom: 15px;
-                  width: 100%;
-                }
-                .svg-sticker-table {
-                  width: 100%;
-                  border-collapse: collapse;
-                }
-                .svg-sticker-table-header {
-                  background-color: #fbfbfb;
-                  border-bottom: 1.5px solid #000000;
-                  padding: 10px 15px;
-                  text-align: right;
-                  box-sizing: border-box;
-                }
-                .svg-sticker-table-header-flex {
-                  display: flex;
-                  justify-content: space-between;
-                  align-items: center;
-                  font-size: 14px;
-                  font-weight: 900;
-                  color: #000000;
-                }
-                .svg-sticker-table-header-ar {
-                  font-size: 11px;
-                  font-weight: 700;
-                  color: #475569;
-                }
-                .svg-sticker-col-header-tr {
-                  border-bottom: 2.5px solid #000000;
-                  background-color: #ffffff;
-                }
-                .svg-sticker-col-header-th-label {
-                  padding: 8px 12px;
-                  text-align: right;
-                  font-size: 11px;
-                  font-weight: 900;
-                  color: #000000;
-                  border-left: 1.5px solid #000000;
-                }
-                .svg-sticker-col-header-th-val {
-                  padding: 8px 12px;
-                  text-align: center;
-                  font-size: 11px;
-                  font-weight: 900;
-                  color: #000000;
-                  border-left: 0.75px solid #cccccc;
-                }
-                .svg-sticker-row-td-label {
-                  padding: 6px 12px;
-                  text-align: right;
-                  border-left: 1.5px solid #000000;
-                  vertical-align: middle;
-                }
-                .svg-sticker-row-td-val {
-                  padding: 6px 12px;
-                  text-align: center;
-                  font-size: 11px;
-                  color: #000000;
-                  border-left: 0.75px solid #cccccc;
-                  vertical-align: middle;
-                }
-                .svg-sticker-stamps-container {
-                  display: flex;
-                  justify-content: center;
-                  align-items: center;
-                  gap: 15px;
-                  margin: 15px 0;
-                  flex-wrap: wrap;
-                }
-                .svg-sticker-stamps-container svg {
-                  width: 100% !important;
-                  height: 100% !important;
-                  display: block;
-                }
-                .svg-sticker-green-text {
-                  font-size: 11px;
-                  font-weight: bold;
-                  font-style: italic;
-                  color: #047857;
-                  text-align: right;
-                  line-height: 1.5;
-                  margin-bottom: 8px;
-                }
-                .svg-sticker-gray-text {
-                  font-size: 11px;
-                  color: #475569;
-                  text-align: right;
-                  line-height: 1.5;
-                  margin-bottom: 8px;
-                }
-                .svg-sticker-dark-text {
-                  font-size: 11px;
-                  font-weight: bold;
-                  color: #222222;
-                  text-align: right;
-                  line-height: 1.5;
-                  margin-bottom: 8px;
-                }
-                .svg-sticker-warning-box {
-                  background-color: #FFF7F7;
-                  border: 1.5px solid #ef4444;
-                  border-radius: 6px;
-                  padding: 10px 15px;
-                  margin-bottom: 12px;
-                  text-align: right;
-                }
-                .svg-sticker-warning-line {
-                  font-size: 11px;
-                  font-weight: bold;
-                  color: #b91c1c;
-                  line-height: 1.5;
-                }
-                .svg-sticker-footer {
-                  font-size: 9px;
-                  font-style: italic;
-                  color: #999999;
-                  text-align: center;
-                  margin-top: auto;
-                  padding-top: 15px;
-                }
-              `}
-            </style>
-
-            <foreignObject x="0" y="0" width={baseWidth} height={svgHeight}>
-              <div xmlns="http://www.w3.org/1999/xhtml" className="svg-sticker-wrapper">
-                
-                {/* Header Title */}
-                <h1 className="svg-sticker-title">{recipeName}</h1>
-                
-                {/* Arabic Name if enabled */}
-                {isArabicEnabled && arabicName && (
-                  <h2 className="svg-sticker-title-ar">{arabicName}</h2>
-                )}
-                
-                {/* Net Weight Display */}
-                <div className="svg-sticker-weight">
-                  תכולה נטו: {netWeight || totalWeight} {isLiquid ? 'מ"ל' : 'גרם'}
-                </div>
-                
-                <hr className="svg-sticker-hr" />
-                
-                {/* Ingredients Rendering */}
-                {showIngredients && sortedItemsText && (
-                  <div className="svg-sticker-text-block">
-                    <strong>רכיבים: </strong>
-                    <span>{sortedItemsText}</span>
-                  </div>
-                )}
-                
-                {/* Allergens Rendering */}
-                {showAllergens && allergenTextBody && (
-                  <div className="svg-sticker-text-block">
-                    <strong>מידע על אלרגנים: </strong>
-                    <span>{allergenTextBody}</span>
-                  </div>
-                )}
-                
-                {/* Separator line if ingredients or allergens are printed */}
-                {(showIngredients || showAllergens) && <hr className="svg-sticker-hr-thin" />}
-                
-                {/* Dual Column/Multi column Nutrition Fact Table */}
-                {showTable && (
-                  <div className="svg-sticker-table-container">
-                    <table className="svg-sticker-table">
-                      <thead>
-                        <tr className="svg-sticker-col-header-tr">
-                          <th className="svg-sticker-col-header-th-label">סימון תזונתי</th>
-                          {displayServingSizes.map((item, colIdx) => (
-                            <th key={`col-th-${colIdx}`} className="svg-sticker-col-header-th-val">
-                              {item.label}
-                            </th>
-                          ))}
-                        </tr>
-                      </thead>
-                      
-                      <tbody>
-                        {activeDisplayRows.map((req, itemIdx) => {
-                          const nutrient = ALL_NUTRIENTS.find(n => n.labelHe === req.item_he);
-                          const labelAr = nutrient?.labelAr;
-                          const unitHe = translateUnit(req.unit);
-                          const labelHeStr = String(req.item_he).includes(`(${unitHe})`) ? String(req.item_he) : `${req.item_he}${unitHe ? ` (${unitHe})` : ''}`;
-                          const isChild = req.is_child;
-                          const isZebra = itemIdx % 2 === 0;
-                          
-                          return (
-                            <tr 
-                              key={`row-tr-${itemIdx}`}
-                              style={{
-                                borderBottom: isChild ? '0.5px solid #e2e8f0' : '1px solid #a1a1aa',
-                                backgroundColor: isZebra ? '#fafafa' : '#ffffff'
-                              }}
-                            >
-                              <td className="svg-sticker-row-td-label">
-                                <span style={{ 
-                                  fontSize: '10.5px', 
-                                  fontWeight: isChild ? 'normal' : '900',
-                                  color: isChild ? '#444444' : '#000000',
-                                  paddingRight: isChild ? '15px' : '0',
-                                  display: 'block'
-                                }}>
-                                  {isChild ? ` - ${labelHeStr}` : labelHeStr}
-                                </span>
-                                {isArabicEnabled && labelAr && (
-                                  <div style={{ 
-                                    fontSize: '8.5px', 
-                                    fontWeight: 'bold', 
-                                    color: '#666666', 
-                                    marginTop: '2px',
-                                    paddingRight: isChild ? '15px' : '0'
-                                  }}>
-                                    {isChild ? ` - ${labelAr} ${nutrient?.unitAr ? `(${nutrient.unitAr})` : ''}` : `${labelAr} ${nutrient?.unitAr ? `(${nutrient.unitAr})` : ''}`}
-                                  </div>
-                                )}
-                              </td>
-                              
-                              {displayServingSizes.map((colItem, colIdx) => {
-                                const val = getLabelValue(req as LabelRequirement, colItem.size) || '-';
-                                const isHighestWeightCol = colItem.size === 100 && colItem.isAutomatic;
-                                return (
-                                  <td 
-                                    key={`row-val-${itemIdx}-${colIdx}`} 
-                                    className="svg-sticker-row-td-val"
-                                    style={{
-                                      fontWeight: isHighestWeightCol ? '900' : '500'
-                                    }}
-                                  >
-                                    {val}
-                                  </td>
-                                );
-                              })}
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-                
-                {/* Horizontal line after table if printed */}
-                {showTable && <hr className="svg-sticker-hr-thin" />}
-                
-                {/* Health Stamps */}
-                {hasStamps && (
-                  <div className="svg-sticker-stamps-container">
-                    {(() => {
-                      const stampList: string[] = [];
-                      if (showSugar) stampList.push('sugar');
-                      if (showSatFat) stampList.push('satFat');
-                      if (showSodium) stampList.push('sodium');
-                      if (showGreen) stampList.push('green');
-                      
-                      return stampList.map((stampType, idx) => {
-                        if (stampType === 'sugar') {
-                          return (
-                            <div 
-                              key="stamp-sugar" 
-                              style={{ width: '80px', height: '80px' }}
-                              dangerouslySetInnerHTML={{ __html: sugarSvgContent }} 
-                            />
-                          );
-                        }
-                        if (stampType === 'sodium') {
-                          return (
-                            <div key="stamp-sodium" style={{ width: '80px', height: '80px' }}>
-                              <svg width="100%" height="100%" viewBox="0 0 100 100" style={{ direction: 'rtl' }}>
-                                <circle cx="50" cy="50" r="46" fill="#e1251b" />
-                                <circle cx="50" cy="50" r="28" fill="#ffffff" />
-                                <path id="sodium-path-top-svg" d="M 12 50 A 38 38 0 0 1 88 50" fill="none" />
-                                <path id="sodium-path-bottom-svg" d="M 88 50 A 38 38 0 0 1 12 50" fill="none" />
-                                <text fill="#ffffff" fontSize="13" fontWeight="900" letterSpacing="0.5">
-                                  <textPath href="#sodium-path-top-svg" startOffset="50%" textAnchor="middle">נתרן</textPath>
-                                </text>
-                                <text fill="#ffffff" fontSize="10.5" fontWeight="900" letterSpacing="0.2">
-                                  <textPath href="#sodium-path-bottom-svg" startOffset="50%" textAnchor="middle">בכמות גבוהה</textPath>
-                                </text>
-                                <path d="M 42,42 L 46,42 Q 50,38 54,42 L 58,42 L 61,64 Q 61,67 58,67 L 42,67 Q 39,67 39,64 Z" fill="none" stroke="#e1251b" strokeWidth="2.5" />
-                                <path d="M 44,42 C 44,38 56,38 56,42 Z" fill="#e1251b" />
-                                <circle cx="47" cy="40" r="1.2" fill="#ffffff" />
-                                <circle cx="50" cy="39" r="1.2" fill="#ffffff" />
-                                <circle cx="53" cy="40" r="1.2" fill="#ffffff" />
-                                <line x1="45" y1="46" x2="45" y2="63" stroke="#e1251b" strokeWidth="2" strokeLinecap="round" />
-                                <line x1="50" y1="46" x2="50" y2="63" stroke="#e1251b" strokeWidth="2" strokeLinecap="round" />
-                                <line x1="55" y1="46" x2="55" y2="63" stroke="#e1251b" strokeWidth="2" strokeLinecap="round" />
-                              </svg>
-                            </div>
-                          );
-                        }
-                        if (stampType === 'satFat') {
-                          return (
-                            <div key="stamp-satfat" style={{ width: '80px', height: '80px' }}>
-                              <svg width="100%" height="100%" viewBox="0 0 100 100" style={{ direction: 'rtl' }}>
-                                <circle cx="50" cy="50" r="46" fill="#e1251b" />
-                                <circle cx="50" cy="50" r="28" fill="#ffffff" />
-                                <path id="fat-path-top-svg" d="M 12 50 A 38 38 0 0 1 88 50" fill="none" />
-                                <path id="fat-path-bottom-svg" d="M 88 50 A 38 38 0 0 1 12 50" fill="none" />
-                                <text fill="#ffffff" fontSize="11" fontWeight="900" letterSpacing="0.2">
-                                  <textPath href="#fat-path-top-svg" startOffset="50%" textAnchor="middle">שומן רווי</textPath>
-                                </text>
-                                <text fill="#ffffff" fontSize="10.5" fontWeight="900" letterSpacing="0.2">
-                                  <textPath href="#fat-path-bottom-svg" startOffset="50%" textAnchor="middle">בכמות גבוהה</textPath>
-                                </text>
-                                <path d="M 32,65 Q 50,65 68,65" stroke="#e1251b" strokeWidth="3" strokeLinecap="round" />
-                                <rect x="36" y="50" width="28" height="11" rx="2" fill="none" stroke="#e1251b" strokeWidth="2.5" />
-                                <path d="M 40,54 L 72,40 C 74,39 76,41 76,43 C 76,45 74,47 72,48 L 46,57 Z" fill="#e1251b" stroke="#ffffff" strokeWidth="0.5" />
-                              </svg>
-                            </div>
-                          );
-                        }
-                        if (stampType === 'green') {
-                          if (greenSvgContent) {
-                            const scaledSvg = greenSvgContent
-                              .replace(/width="[0-9%pxtem]+"|width='[0-9%pxtem]+'/g, 'width="80"')
-                              .replace(/height="[0-9%pxtem]+"|height='[0-9%pxtem]+'/g, 'height="80"');
-                            return (
-                              <div 
-                                key="stamp-green" 
-                                style={{ width: '80px', height: '80px' }}
-                                dangerouslySetInnerHTML={{ __html: scaledSvg }}
-                              />
-                            );
-                          }
-                          return (
-                            <div key="stamp-green" style={{ width: '80px', height: '80px' }}>
-                              <img
-                                src="/green_stamp.svg"
-                                alt="הסימון הירוק"
-                                style={{ width: '80px', height: '80px' }}
-                              />
-                            </div>
-                          );
-                        }
-                        return null;
-                      });
-                    })()}
-                  </div>
-                )}
-                
-                {/* Kosher info if exists */}
-                {showKosher && kosherLinesCombinedText && (
-                  <div className="svg-sticker-green-text">
-                    {kosherLinesCombinedText}
-                  </div>
-                )}
-                
-                {/* Manufacturer info if exists */}
-                {showEntities && combinedEntitiesText && (
-                  <div className="svg-sticker-gray-text">
-                    {combinedEntitiesText}
-                  </div>
-                )}
-                
-                {/* Expiration info if exists */}
-                {showExpiration && expLinesCombined && (
-                  <div className="svg-sticker-dark-text">
-                    {expLinesCombined}
-                  </div>
-                )}
-                
-                {/* Separator before warning declarations */}
-                {(showKosher || showEntities || showExpiration) && <hr className="svg-sticker-hr-thin" />}
-                
-                {/* Warnings Declarations inside beautiful red box */}
-                {showDeclarations && warningList && warningList.length > 0 && (
-                  <div className="svg-sticker-warning-box">
-                    {warningList.map((text, idx) => (
-                      <div key={`warn-line-${idx}`} className="svg-sticker-warning-line">
-                        ⚠️ אזהרה: {text.startsWith('אזהרה:') || text.startsWith('אזהרה: ') ? text.replace(/^אזהרה:\s*/, '') : text}
-                      </div>
-                    ))}
-                  </div>
-                )}
-                
-                {/* Other declarations box or block */}
-                {showDeclarations && othersList && othersList.length > 0 && (
-                  <div className="svg-sticker-dark-text" style={{ fontStyle: 'italic' }}>
-                    <strong>הצהרות נוספות: </strong>
-                    {othersList.join(', ')}
-                  </div>
-                )}
-                
-                {/* Closing credit text */}
-                <div className="svg-sticker-footer">
-                  * הערכים התזונתיים המוצהרים מחושבים אוטומטית בהתאמה לתקנות בריאות הציבור.
-                </div>
-                
-              </div>
-            </foreignObject>
-          </svg>
+          <div style={{ width: '100%', height: 'auto' }}>
+            {rawSvg}
+          </div>
         </div>
-        
-        {/* Interactive Scale indicator & Specific download SVG card action */}
+
+        {/* Dynamic download SVG action */}
         <div className="mt-6 flex flex-wrap items-center justify-center gap-4">
           <button
             onClick={handleDownloadSVG}
@@ -2875,7 +2891,7 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
       </div>
     );
 
-    return { markup, svgHeight };
+    return { markup, rawSvg, svgHeight };
   };
 
   const handleExportSimulationPDF = async () => {
@@ -2952,155 +2968,747 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
   };
 
   const handleDownloadPDF = async () => {
-    const printContent = printRef.current;
-    if (!printContent) return;
-
-    // Use default preset for 1:1 export (100x150mm)
-    const activePreset = PRINTER_PRESETS[0];
-    const finalWidth = activePreset.width;
-
     setIsSaving(true);
     try {
-      // Dynamic imports to keep initial bundle size smaller
-      const html2canvas = (await import('html2canvas')).default;
-      const { jsPDF } = await import('jspdf');
+      console.log("Starting high-fidelity client-side PDF generation with all details on full page...");
+      
+      // Override local variables to always print complete information in the PDF as requested
+      const isPrintAllergensEnabled = true;
+      const isPrintIngredientsEnabled = true;
+      const isPrintExpirationEnabled = true;
+      const isPrintKosherEnabled = true;
+      const isPrintDeclarationsEnabled = true;
+      const isPrintEntitiesEnabled = true;
+      const isPrintLabelEnabled = true;
+      const isPrintPreparationInstructionsEnabled = true;
 
-      // Create a temporary hidden container to render the label exactly as it would be printed
+      const labelIngredients = ingredients.filter(ing => ing.showOnLabel !== false);
+      const processedGroups: { 
+        id: string; 
+        text: string; 
+        isAllergen: boolean; 
+        weight: number; 
+        isAdditiveGroup: boolean;
+        role?: string;
+      }[] = [];
+
+      const additiveGroups: Record<string, any[]> = {};
+      
+      labelIngredients.forEach(ing => {
+        if (ing.isAdditive) {
+          const role = ing.technologicalRole || 'תוסף מזון';
+          if (!additiveGroups[role]) {
+            additiveGroups[role] = [];
+          }
+          additiveGroups[role].push(ing);
+        } else {
+          const isAllergen = Object.values(allergenUsage).some((usage: any) => {
+            if (!usage || !usage.contains) return false;
+            if (typeof usage.contains.has === 'function') {
+              return usage.contains.has(ing.nameHe);
+            }
+            if (typeof usage.contains.includes === 'function') {
+              return usage.contains.includes(ing.nameHe);
+            }
+            return false;
+          });
+          const needsQid = isIngredientInProductName ? isIngredientInProductName(ing.nameHe) : false;
+          const qidBase = netWeight && netWeight > 0 ? netWeight : totalWeight;
+          const qidPct = Math.round((ing.weight / (qidBase || 1)) * 100);
+          const qidValue = needsQid ? ` (${qidPct}%)` : '';
+          
+          let subText = '';
+          if (ing.subIngredients && ing.subIngredients.length > 0) {
+            subText = ` (${ing.subIngredients.map(s => s.nameHe).join(', ')})`;
+          }
+          
+          processedGroups.push({
+            id: ing.instanceId,
+            text: `${ing.nameHe}${qidValue}${subText}`,
+            isAllergen,
+            weight: ing.weight,
+            isAdditiveGroup: false
+          });
+        }
+      });
+
+      Object.entries(additiveGroups).forEach(([role, group], idx) => {
+        const names = group.map(ing => {
+          const cleanName = ing.nameHe.includes(' - ') ? ing.nameHe.split(' - ')[1] : ing.nameHe;
+          const eNum = ing.eNumber ? ` ${ing.eNumber}` : '';
+          return `${cleanName}${eNum}`;
+        }).join(', ');
+        
+        const isAnyAllergen = group.some(ing => Object.values(allergenUsage).some((usage: any) => {
+          if (!usage || !usage.contains) return false;
+          if (typeof usage.contains.has === 'function') {
+            return usage.contains.has(ing.nameHe);
+          }
+          if (typeof usage.contains.includes === 'function') {
+            return usage.contains.includes(ing.nameHe);
+          }
+          return false;
+        }));
+        const combinedWeight = group.reduce((sum, ing) => sum + ing.weight, 0);
+        
+        processedGroups.push({
+          id: `additive-group-${idx}`,
+          text: `${role} (${names})`,
+          isAllergen: isAnyAllergen,
+          weight: combinedWeight,
+          isAdditiveGroup: true,
+          role
+        });
+      });
+
+      const displayItemsForHtml = processedGroups.sort((a, b) => b.weight - a.weight);
+      const ingredientsHtmlString = displayItemsForHtml.map((item, idx) => {
+        return `<span style="font-weight: ${item.isAllergen ? 'bold' : 'normal'}">${item.text}</span>${idx < displayItemsForHtml.length - 1 ? ', ' : '.'}`;
+      }).join('');
+
+      const cleanContains = resolveLabelAllergenIds(containsAllergens, recipeName);
+      const cleanMayContain = resolveLabelAllergenIds(mayContainAllergens, recipeName);
+
+      const containsAllergensNames = cleanContains.map(id => getAllergenDisplayNameHe(id, allergens)).join(', ');
+      const mayContainAllergensNames = cleanMayContain.map(id => getAllergenDisplayNameHe(id, allergens)).join(', ');
+
+      const containsAllergensNamesAr = cleanContains.map(id => getAllergenDisplayNameAr(id, allergens)).join(', ');
+      const mayContainAllergensNamesAr = cleanMayContain.map(id => getAllergenDisplayNameAr(id, allergens)).join(', ');
+
+      // ALWAYS generate allergen warnings inside standard regulatory PDF if enabled
+      let allergensHtml = '';
+      if (isPrintAllergensEnabled) {
+        const parts = [];
+        if (cleanContains.length > 0 && containsAllergensNames) {
+          if (isArabicEnabled && containsAllergensNamesAr) {
+            parts.push(`<strong>מכיל / يحتوي على:</strong> <span style="font-weight: bold;">${containsAllergensNames} / ${containsAllergensNamesAr}</span>`);
+          } else {
+            parts.push(`<strong>מכיל:</strong> <span style="font-weight: bold;">${containsAllergensNames}</span>`);
+          }
+        }
+        if (cleanMayContain.length > 0 && mayContainAllergensNames) {
+          if (isArabicEnabled && mayContainAllergensNamesAr) {
+            parts.push(`<strong>עלול להכיל / قد يحتوي على:</strong> ${mayContainAllergensNames} / ${mayContainAllergensNamesAr}`);
+          } else {
+            parts.push(`<strong>עלול להכיל:</strong> ${mayContainAllergensNames}`);
+          }
+        }
+        if (parts.length > 0) {
+          allergensHtml = parts.join('<br>');
+        }
+      }
+
+      let ingredientsAndAllergensBox = '';
+      const hasIngredientsToPrint = isPrintIngredientsEnabled && ingredients && ingredients.length > 0;
+      const hasAllergensToPrint = isPrintAllergensEnabled && !!allergensHtml;
+
+      const printedItems = allDisplayItems.filter(req => {
+        const val100 = getLabelValue(req as LabelRequirement, 100);
+        return val100 !== null;
+      });
+
+      const showGreen = fopGreenSelected;
+      const stampList: string[] = [];
+      if (showSugar) stampList.push('sugar');
+      if (showSodium) stampList.push('sodium');
+      if (showSatFat) stampList.push('satFat');
+      if (showGreen) stampList.push('green');
+
+      let compScale = 1.0;
+      let totalLinesEstimated = 0;
+      
+      // Title section
+      totalLinesEstimated += 3;
+      
+      // Ingredients & Allergens
+      if (hasIngredientsToPrint) {
+        totalLinesEstimated += Math.ceil(ingredientsHtmlString.length / 85) + 1;
+      }
+      if (hasAllergensToPrint) {
+        totalLinesEstimated += Math.ceil(allergensHtml.length / 85) + 0.5;
+      }
+      
+      // Preparation instructions
+      if (isPrintPreparationInstructionsEnabled && recipeDescription && recipeDescription.trim()) {
+        totalLinesEstimated += Math.ceil(recipeDescription.length / 85) + 1;
+      }
+      
+      // Nutrition table
+      if (isPrintLabelEnabled) {
+        const visibleRowsCount = printedItems.length;
+        totalLinesEstimated += (visibleRowsCount * 1.15) + 2;
+      }
+      
+      // Stamps
+      if (isPrintFopEnabled && stampList.length > 0) {
+        totalLinesEstimated += 4.5;
+      }
+      
+      // Bottom Grid (expiry, kosher, declarations, entities)
+      let bottomLines = 0;
+      if (isPrintExpirationEnabled) bottomLines += 3;
+      if (isPrintEntitiesEnabled && entities && entities.length > 0) bottomLines += entities.length * 1.5;
+      if (isPrintKosherEnabled && ((kosherCertifications && kosherCertifications.length > 0) || !!kosherType)) bottomLines += 3;
+      if (isPrintDeclarationsEnabled && selectedDeclarations && selectedDeclarations.length > 0) bottomLines += selectedDeclarations.length;
+      
+      totalLinesEstimated += Math.max(bottomLines, 4);
+      
+      console.log("Estimated content lines for PDF:", totalLinesEstimated);
+      
+      if (totalLinesEstimated > 60) {
+        compScale = 0.64;
+      } else if (totalLinesEstimated > 50) {
+        compScale = 0.70;
+      } else if (totalLinesEstimated > 42) {
+        compScale = 0.76;
+      } else if (totalLinesEstimated > 34) {
+        compScale = 0.82;
+      } else if (totalLinesEstimated > 26) {
+        compScale = 0.90;
+      } else if (totalLinesEstimated > 18) {
+        compScale = 0.96;
+      }
+
+      if (hasIngredientsToPrint || hasAllergensToPrint) {
+        ingredientsAndAllergensBox = `
+          <div class="ingredients-container" style="border: 2.5px solid #000; padding: ${2.5 * compScale}mm ${3.5 * compScale}mm; border-radius: 4px; margin-bottom: ${3.5 * compScale}mm; font-size: ${Math.max(7.5, Math.round(9 * compScale))}pt; line-height: 1.35; background-color: #fafafa; word-break: break-all;">
+            ${hasIngredientsToPrint ? `
+            <div style="margin-bottom: ${hasAllergensToPrint ? `${1.5 * compScale}mm` : '0'};">
+              <strong>רכיבים:</strong> ${ingredientsHtmlString}
+            </div>
+            ` : ''}
+            ${hasAllergensToPrint ? `
+            <div style="${hasIngredientsToPrint ? `border-top: 1.5px solid #eaeaea; padding-top: ${1.5 * compScale}mm; margin-top: ${1.5 * compScale}mm;` : ''} color: #e1251b;">
+              ${allergensHtml}
+            </div>
+            ` : ''}
+          </div>
+        `;
+      }
+
+      const rowsHtml = printedItems.map((req, printIdx) => {
+        const unitHe = translateUnit(req.unit);
+        const nutrient = ALL_NUTRIENTS.find(n => n.labelHe === req.item_he);
+        const labelAr = nutrient?.labelAr || '';
+
+        let extraSubHeaderRow = '';
+        if (req.is_child) {
+          const idx_in_all = allDisplayItems.findIndex(item => item.item_he === req.item_he);
+          const prevItems = allDisplayItems.slice(0, idx_in_all).reverse();
+          const parent = prevItems.find(item => !item.is_child);
+          
+          if (parent) {
+            const prevPrintedItem = printIdx > 0 ? printedItems[printIdx - 1] : null;
+            let prevPrintedItemParent = null;
+            if (prevPrintedItem && prevPrintedItem.is_child) {
+              const prev_idx_in_all = allDisplayItems.findIndex(item => item.item_he === prevPrintedItem.item_he);
+              const prev_prevItems = allDisplayItems.slice(0, prev_idx_in_all).reverse();
+              prevPrintedItemParent = prev_prevItems.find(item => !item.is_child);
+            }
+            
+            if (!prevPrintedItemParent || prevPrintedItemParent.item_he !== parent.item_he) {
+              const parentName = String(parent.item_he);
+              const headerText = parentName.includes('פחמימות') ? 'מתוכן:' : 'מתוכם:';
+              const headerTextAr = 'منها:';
+              extraSubHeaderRow = `
+                <tr class="sub-header-row" style="background-color: #f1f5f9;">
+                  <td colspan="${displayServingSizes.length + 1}" style="border-bottom: 1.5px solid #000000; border-top: 1.5px solid #000000; padding: ${Math.max(2.5, Math.round(4.5 * compScale))}px ${Math.max(3.5, Math.round(6 * compScale))}px; font-weight: 950; font-size: ${Math.max(8, Math.round(10 * compScale))}pt; text-align: right; color: #000000;">
+                    <strong style="font-weight: 950;">${headerText}</strong>
+                    ${isArabicEnabled ? `<span style="font-size: ${Math.max(7, Math.round(8.5 * compScale))}pt; color: #475569; font-weight: normal; margin-right: 4px;">/ ${headerTextAr}</span>` : ''}
+                  </td>
+                </tr>
+              `;
+            }
+          }
+        }
+
+        const colNameStyle = req.is_child ? `padding-right: ${Math.min(20, Math.max(10, Math.round(20 * compScale)))}px; font-weight: normal;` : `font-weight: bold; font-size: ${Math.max(8, Math.round(9.5 * compScale))}pt;`;
+        
+        const cellValues = displayServingSizes.map((colItem) => {
+          const val = getLabelValue(req as LabelRequirement, colItem.size) || '-';
+          const isBold = colItem.size === 100 && colItem.isAutomatic;
+          return `<td class="col-val" style="border-bottom: 1px solid #ddd; ${req.is_child ? '' : 'border-bottom: 1.5px solid #000;'} border-right: 1px solid #ddd; padding: ${Math.max(2, Math.round(4 * compScale))}px ${Math.max(3, Math.round(6 * compScale))}px; font-size: ${Math.max(7.5, Math.round(9 * compScale))}pt; text-align: center; ${isBold ? 'font-weight: bold; background-color: #fafafa;' : ''}">${val}</td>`;
+        }).join('');
+
+        const rowHtml = `
+          <tr class="${req.is_child ? 'row-child' : 'row-bold'}" style="${req.is_child ? 'background-color: #fafaf9;' : 'background-color: #ffffff;'}">
+            <td class="col-name" style="border-bottom: 1px solid #ddd; ${req.is_child ? '' : 'border-bottom: 1.5px solid #000;'} padding: ${Math.max(2, Math.round(4 * compScale))}px ${Math.max(3, Math.round(6 * compScale))}px; font-size: ${Math.max(7.5, Math.round(9 * compScale))}pt; text-align: right; line-height: 1.3; ${colNameStyle}">
+              <div style="display: block;">
+                <span>${req.item_he}${unitHe ? ` (${unitHe})` : ''}</span>
+              </div>
+              ${isArabicEnabled && labelAr ? `
+              <div style="font-size: ${Math.max(7, Math.round(8 * compScale))}pt; color: #555; font-family: 'Assistant', sans-serif; margin-top: 1px; line-height: 1.15; font-weight: normal;">
+                ${labelAr} ${nutrient?.unitAr ? `(${nutrient.unitAr})` : ''}
+              </div>
+              ` : ''}
+            </td>
+            ${cellValues}
+          </tr>
+        `;
+
+        return extraSubHeaderRow + rowHtml;
+      }).join('');
+
+      const colWidthPct = Math.round(56 / displayServingSizes.length);
+      const nutritionHeaders = displayServingSizes.map((colItem) => {
+        const label = typeof colItem === 'number' ? `ל-100 גרם` : colItem.label;
+        const labelAr = typeof colItem === 'number' ? 'لكل ١٠٠ غرام' : '';
+        return `
+          <th class="col-val" style="width: ${colWidthPct}%; border-bottom: 3px solid #000000; border-right: 1px solid #ddd; padding: ${Math.max(2.5, Math.round(5 * compScale))}px ${Math.max(3.5, Math.round(6 * compScale))}px; font-size: ${Math.max(8, Math.round(9.5 * compScale))}pt; font-weight: 900; text-align: center; background-color: #f1f5f9; line-height: 1.3;">
+            <div>${label}</div>
+            ${isArabicEnabled && labelAr ? `<div style="font-size: ${Math.max(7, Math.round(8 * compScale))}pt; color: #475569; font-weight: normal; font-family: 'Assistant', sans-serif; margin-top: 1px;">${labelAr}</div>` : ''}
+          </th>
+        `;
+      }).join('');
+
+      let stampsHtml = '';
+      if (isPrintFopEnabled && stampList.length > 0) {
+        stampsHtml += `
+          <div class="stamps-row" style="text-align: center; margin: ${3 * compScale}mm 0; background-color: #ffffff; border: 1.5px dashed #cccccc; padding: ${2.5 * compScale}mm; border-radius: 8px;">
+        `;
+        stampList.forEach((stampType, idx) => {
+          let scale = 1.0;
+          if (stampType === 'sugar') scale = fopSugarScale;
+          if (stampType === 'sodium') scale = fopSodiumScale;
+          if (stampType === 'satFat') scale = fopSatFatScale;
+          if (stampType === 'green') scale = fopGreenScale;
+
+          const finalScale = scale * compScale;
+          const stampWidth = Math.round(85 * finalScale);
+          const stampHeight = Math.round(85 * finalScale);
+
+          if (stampType === 'sugar') {
+            stampsHtml += `
+              <div class="stamp-container" style="display: inline-block; width: ${stampWidth}px; height: ${stampHeight}px; margin: 0 ${Math.round(3 * compScale)}mm; vertical-align: top;">
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" style="width: 100% !important; height: 100% !important; display: block; direction: rtl;">
+                  <circle cx="50" cy="50" r="46" fill="#e1251b" />
+                  <circle cx="50" cy="50" r="28" fill="#ffffff" />
+                  <path id="sugar-path-top-pdf-${idx}" d="M 12 50 A 38 38 0 0 1 88 50" fill="none" />
+                  <path id="sugar-path-bottom-pdf-${idx}" d="M 88 50 A 38 38 0 0 1 12 50" fill="none" />
+                  <text fill="#ffffff" font-size="12" font-weight="900" letter-spacing="0.5">
+                    <textPath href="#sugar-path-top-pdf-${idx}" startOffset="50%" text-anchor="middle">סוכר</textPath>
+                  </text>
+                  <text fill="#ffffff" font-size="9" font-weight="900" letter-spacing="0.2">
+                    <textPath href="#sugar-path-bottom-pdf-${idx}" startOffset="50%" text-anchor="middle">בכמות גבוהה</textPath>
+                  </text>
+                  <path d="M 36,44 L 64,44" stroke="#e1251b" stroke-width="2.5" />
+                  <path d="M 40,44 Q 50,62 60,44" fill="#e1251b" opacity="0.15" />
+                  <circle cx="45" cy="40" r="1" fill="#e1251b" />
+                  <circle cx="50" cy="39" r="1.5" fill="#e1251b" />
+                  <circle cx="55" cy="40" r="1" fill="#e1251b" />
+                </svg>
+              </div>
+            `;
+          }
+          if (stampType === 'sodium') {
+            stampsHtml += `
+              <div class="stamp-container" style="display: inline-block; width: ${stampWidth}px; height: ${stampHeight}px; margin: 0 ${Math.round(3 * compScale)}mm; vertical-align: top;">
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" style="width: 100% !important; height: 100% !important; display: block; direction: rtl;">
+                  <circle cx="50" cy="50" r="46" fill="#e1251b" />
+                  <circle cx="50" cy="50" r="28" fill="#ffffff" />
+                  <path id="sodium-path-top-pdf-${idx}" d="M 12 50 A 38 38 0 0 1 88 50" fill="none" />
+                  <path id="sodium-path-bottom-pdf-${idx}" d="M 88 50 A 38 38 0 0 1 12 50" fill="none" />
+                  <text fill="#ffffff" font-size="12" font-weight="900" letter-spacing="0.5">
+                    <textPath href="#sodium-path-top-pdf-${idx}" startOffset="50%" text-anchor="middle">נתרן</textPath>
+                  </text>
+                  <text fill="#ffffff" font-size="9" font-weight="900" letter-spacing="0.2">
+                    <textPath href="#sodium-path-bottom-pdf-${idx}" startOffset="50%" text-anchor="middle">בכמות גבוהה</textPath>
+                  </text>
+                  <path d="M 42,42 L 46,42 Q 50,38 54,42 L 58,42 L 61,64 Q 61,67 58,67 L 42,67 Q 39,67 39,64 Z" fill="none" stroke="#e1251b" stroke-width="2.5" />
+                  <path d="M 44,42 C 44,38 56,38 56,42 Z" fill="#e1251b" />
+                  <circle cx="47" cy="40" r="1.2" fill="#ffffff" />
+                  <circle cx="50" cy="39" r="1.2" fill="#ffffff" />
+                  <circle cx="53" cy="40" r="1.2" fill="#ffffff" />
+                  <line x1="45" y1="46" x2="45" y2="63" stroke="#e1251b" stroke-width="2" stroke-linecap="round" />
+                  <line x1="50" y1="46" x2="50" y2="63" stroke="#e1251b" stroke-width="2" stroke-linecap="round" />
+                  <line x1="55" y1="46" x2="55" y2="63" stroke="#e1251b" stroke-width="2" stroke-linecap="round" />
+                </svg>
+              </div>
+            `;
+          }
+          if (stampType === 'satFat') {
+            stampsHtml += `
+              <div class="stamp-container" style="display: inline-block; width: ${stampWidth}px; height: ${stampHeight}px; margin: 0 ${Math.round(3 * compScale)}mm; vertical-align: top;">
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" style="width: 100% !important; height: 100% !important; display: block; direction: rtl;">
+                  <circle cx="50" cy="50" r="46" fill="#e1251b" />
+                  <circle cx="50" cy="50" r="28" fill="#ffffff" />
+                  <path id="fat-path-top-pdf-${idx}" d="M 12 50 A 38 38 0 0 1 88 50" fill="none" />
+                  <path id="fat-path-bottom-pdf-${idx}" d="M 88 50 A 38 38 0 0 1 12 50" fill="none" />
+                  <text fill="#ffffff" font-size="11" font-weight="900" letter-spacing="0.2">
+                    <textPath href="#fat-path-top-pdf-${idx}" startOffset="50%" text-anchor="middle">שומן רווי</textPath>
+                  </text>
+                  <text fill="#ffffff" font-size="9" font-weight="900" letter-spacing="0.2">
+                    <textPath href="#fat-path-bottom-pdf-${idx}" startOffset="50%" text-anchor="middle">בכמות גבוהה</textPath>
+                  </text>
+                  <path d="M 32,65 Q 50,65 68,65" stroke="#e1251b" stroke-width="3" stroke-linecap="round" />
+                  <rect x="36" y="50" width="28" height="11" rx="2" fill="none" stroke="#e1251b" stroke-width="2.5" />
+                  <path d="M 40,54 L 72,40 C 74,39 76,41 76,43 C 76,45 74,47 72,48 L 46,57 Z" fill="#e1251b" stroke="#ffffff" stroke-width="0.5" />
+                </svg>
+              </div>
+            `;
+          }
+          if (stampType === 'green') {
+            stampsHtml += `
+              <div class="stamp-container" style="display: inline-block; width: ${stampWidth}px; height: ${stampHeight}px; margin: 0 ${Math.round(3 * compScale)}mm; vertical-align: top;">
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" style="width: 100% !important; height: 100% !important; display: block; direction: rtl;">
+                  <circle cx="50" cy="50" r="46" fill="#008a45" />
+                  <circle cx="50" cy="50" r="28" fill="#ffffff" />
+                  <path id="green-path-top-pdf-${idx}" d="M 12 50 A 38 38 0 0 1 88 50" fill="none" />
+                  <text fill="#ffffff" font-size="11" font-weight="900" letter-spacing="0.2">
+                    <textPath href="#green-path-top-pdf-${idx}" startOffset="50%" text-anchor="middle">אפשר לקנות</textPath>
+                  </text>
+                  <path d="M 40 50 L 47 57 L 62 42" stroke="#008a45" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+                </svg>
+              </div>
+            `;
+          }
+        });
+        stampsHtml += `</div>`;
+      }
+
+      let datesBlock = '';
+      if (isPrintExpirationEnabled) {
+        const prodDate = productionDate ? new Date(productionDate) : new Date();
+        const addDays = (date: Date, days: number) => {
+          const result = new Date(date);
+          result.setDate(result.getDate() + days);
+          return result.toLocaleDateString('he-IL');
+        };
+
+        const hasUseBy = useByDays && useByDays > 0;
+        const hasBestBefore = bestBeforeDays && bestBeforeDays > 0;
+
+        const shelfLifeKeywords = ['קירור', 'הקפאה', 'יבש', 'מוצל', 'פתיחה', 'תאריך', 'תוקף', 'אחסון', 'טמפרטורה', 'סגור'];
+        let shelfLifeDeclarations = selectedDeclarations
+          .map(id => declarations?.find(d => d.id === id)?.text || id)
+          .filter(text => shelfLifeKeywords.some(kw => text.includes(kw)));
+
+        if (shelfLifeAfterOpeningDays && shelfLifeAfterOpeningDays > 0) {
+          const openingText = `מומלץ לצרוך בתוך ${shelfLifeAfterOpeningDays} ימים מהפתיחה`;
+          if (!shelfLifeDeclarations.includes(openingText)) shelfLifeDeclarations.push(openingText);
+        }
+
+        const uniqueDecs = Array.from(new Set(shelfLifeDeclarations));
+        const conditionText = uniqueDecs.length > 0 ? `<div style="margin-top: ${1.5 * compScale}mm; color: #475569; font-size: ${Math.max(7.5, Math.round(9 * compScale))}pt;"><strong>אחסון / התנאים:</strong> ${uniqueDecs.join(', ')}</div>` : '';
+
+        const dateLines = [];
+        dateLines.push(`תאריך ייצור: <strong>${isDateOmitedWithImprintText ? 'מוטבע על גבי האריזה / مطبوع على العبوة' : prodDate.toLocaleDateString('he-IL')}</strong>`);
+        
+        if (isDateOmitedWithImprintText) {
+          if (hasBestBefore) {
+            dateLines.push(`עדיף להשתמש לפני: <strong>התאריך מוטבע על גבי האריזה / مطبوع על העבוة</strong>`);
+          } else if (hasUseBy) {
+            dateLines.push(`לשימוש עד: <strong>התאריך מוטבע על גבי האריזה / مطبوع על העבוة</strong>`);
+          }
+        } else {
+          if (hasUseBy) {
+            dateLines.push(`לשימוש עד / صالح للاستخدام حتى: <strong style="text-decoration: underline;">${addDays(prodDate, useByDays)}</strong>`);
+          } else if (hasBestBefore) {
+            dateLines.push(`עדיף להשתמש לפני / يفضل استخدامه قبل: <strong style="text-decoration: underline;">${addDays(prodDate, bestBeforeDays)}</strong>`);
+          }
+        }
+
+        datesBlock = `
+          <div>
+            <strong style="color: #000; font-size: ${Math.max(8, Math.round(9.5 * compScale))}pt; border-bottom: 2px solid #000; display: inline-block; padding-bottom: ${0.5 * compScale}mm; margin-bottom: ${1.5 * compScale}mm;">תאריכים ותנאי אחסון:</strong>
+            <div style="color: #111; font-size: ${Math.max(7.5, Math.round(9 * compScale))}pt; line-height: 1.4;">${dateLines.join('<br>')}</div>
+            ${conditionText}
+          </div>
+        `;
+      }
+
+      let manufacturersLines = '';
+      if (isPrintEntitiesEnabled && entities && entities.length > 0) {
+        const eLines = entities.map(entity => {
+          let roleText = 'יצרן:';
+          if (entity.role === 'manufacturer') roleText = 'מיוצר ע"י:';
+          if (entity.role === 'importer') roleText = 'יבואן:';
+          if (entity.role === 'distributor') roleText = 'משווק ע"י:';
+
+          const nameValue = entity.nameHe || entity.name || 'שם פירמה';
+          const addrValue = entity.addressHe || entity.address || 'כתובת';
+          return `<strong>${roleText}</strong> ${nameValue}, ${addrValue}`;
+        }).join('<br>');
+
+        manufacturersLines = `
+          <div style="margin-top: ${2.5 * compScale}mm; border-top: 1px dashed #cbd5e1; padding-top: ${2 * compScale}mm;">
+            <strong style="color: #000; font-size: ${Math.max(8, Math.round(9.5 * compScale))}pt; border-bottom: 2px solid #000; display: inline-block; padding-bottom: ${0.5 * compScale}mm; margin-bottom: ${1.5 * compScale}mm;">מידע על יצרן/כתובת:</strong>
+            <div style="color: #111; font-size: ${Math.max(7.5, Math.round(9 * compScale))}pt; line-height: 1.35;">${eLines}</div>
+          </div>
+        `;
+      }
+
+      let kosherHtml = '';
+      let typeTextHe = '';
+      if (kosherType === 'parve') typeTextHe = 'כשר פרווה / حلال';
+      if (kosherType === 'dairy') typeTextHe = 'כשר חלבי / حلال ألبان';
+      if (kosherType === 'meat') typeTextHe = 'כשר בשרי / حلال لحوم';
+      
+      const hasCerts = kosherCertifications && kosherCertifications.length > 0;
+      const hasType = !!kosherType;
+      
+      if (isPrintKosherEnabled && (hasCerts || hasType)) {
+        let kosherDesc = typeTextHe ? `<span style="font-weight: 950; font-size: ${Math.max(8, Math.round(9.5 * compScale))}pt; background-color: #f1f5f9; padding: 1px 6px; border: 1px solid #cbd5e1; border-radius: 4px; display: inline-block; margin-bottom: ${1 * compScale}mm;">${typeTextHe}</span>` : '';
+        if (hasCerts) {
+          kosherDesc += `<div style="font-size: ${Math.max(7.5, Math.round(9 * compScale))}pt; color: #334155; font-style: italic;">בהשגחת: ${kosherCertifications.join(', ')}</div>`;
+        }
+        kosherHtml = `
+          <div>
+            <strong style="color: #0369a1; font-size: ${Math.max(8, Math.round(9.5 * compScale))}pt; border-bottom: 2px solid #0369a1; display: inline-block; padding-bottom: ${0.5 * compScale}mm; margin-bottom: ${1.5 * compScale}mm;">כשרות / الرקابة الشرعية:</strong>
+            <div style="margin-top: 0.5mm;">${kosherDesc}</div>
+          </div>
+        `;
+      }
+
+      let declarationsBlock = '';
+      if (isPrintDeclarationsEnabled && selectedDeclarations && selectedDeclarations.length > 0) {
+        const warningKeywords = ['אזהרה', 'חנק', 'סכנה', 'تحذير'];
+        const kosherKeywords = ['כשר', 'חלבי', 'פרווה', 'בשרי', 'רבנות', 'בד"צ', 'חוג', 'השגחת', 'מהדרין'];
+        const shelfLifeKeywords = ['קירור', 'הקפאה', 'יבש', 'מוצל', 'פתיחה', 'תאריך', 'תוקף', 'אחסון', 'טמפרטורה', 'סגור'];
+
+        const warningsList: string[] = [];
+        const configDeclarationsList: string[] = [];
+
+        selectedDeclarations.forEach(id => {
+          const decl = declarations?.find(d => d.id === id);
+          let text = decl?.text || id;
+          
+          const CHOKING_HAZARD_HE = 'אזהרה: סכנת חנק לילדים מתחת לגיל 5';
+          const CHOKING_HAZARD_AR = 'تحذير: خطر الاختناق للأطفال دون سن 5 سنوات';
+          
+          if (text === CHOKING_HAZARD_HE) {
+            text = `${text} / ${CHOKING_HAZARD_AR}`;
+          }
+
+          if (warningKeywords.some(kw => text.includes(kw))) {
+            warningsList.push(text);
+          } else if (!kosherKeywords.some(kw => text.includes(kw)) && !shelfLifeKeywords.some(kw => text.includes(kw))) {
+            configDeclarationsList.push(text);
+          }
+        });
+
+        let chokingWarningBox = '';
+        if (warningsList.length > 0) {
+          chokingWarningBox = `
+            <div style="border: 2px solid #e1251b; padding: ${1.5 * compScale}mm; margin-bottom: ${2 * compScale}mm; text-align: center; font-weight: 900; font-size: ${Math.max(7.5, Math.round(9 * compScale))}pt; background-color: #fef2f2; color: #e1251b; border-radius: 4px; line-height: 1.3;">
+              ⚠️ אזהרה: ${warningsList.join(', ')}
+            </div>
+          `;
+        }
+
+        let declarationLines = '';
+        if (configDeclarationsList.length > 0) {
+          declarationLines = configDeclarationsList.map(text => `• ${text}`).join('<br>');
+        }
+
+        if (chokingWarningBox || declarationLines) {
+          declarationsBlock = `
+            <div style="${kosherHtml ? `margin-top: ${3.5 * compScale}mm;` : ''}">
+              <strong style="color: #000; font-size: ${Math.max(8, Math.round(9.5 * compScale))}pt; border-bottom: 2px solid #000; display: inline-block; padding-bottom: ${0.5 * compScale}mm; margin-bottom: ${1.5 * compScale}mm;">הצהרות סימון חובה:</strong>
+              ${chokingWarningBox}
+              ${declarationLines ? `<div style="color: #111; font-size: ${Math.max(7.5, Math.round(9 * compScale))}pt; line-height: 1.35;">${declarationLines}</div>` : ''}
+            </div>
+          `;
+        }
+      }
+
+      let preparationInstructionsHtml = '';
+      if (isPrintPreparationInstructionsEnabled && recipeDescription && recipeDescription.trim()) {
+        preparationInstructionsHtml = `
+          <div style="border-top: 1px dashed #cbd5e1; padding-top: ${2.5 * compScale}mm; margin-top: ${3.5 * compScale}mm; font-size: ${Math.max(7.5, Math.round(9 * compScale))}pt; line-height: 1.45; text-align: right; color: #1e293b; margin-bottom: ${3.5 * compScale}mm;">
+            <strong>הוראות הכנה:</strong> ${recipeDescription}
+          </div>
+        `;
+      }
+
+      // Create temporary layout container exactly matching dimensions (210mm x 297mm)
       const container = document.createElement('div');
-      container.setAttribute('id', 'pdf-export-container');
+      container.setAttribute('id', 'pdf-export-container-a4');
       container.style.position = 'absolute';
       container.style.left = '-9999px';
       container.style.top = '0';
-      container.style.width = finalWidth;
-      container.style.padding = '15mm';
-      container.style.background = 'white';
-      container.style.fontFamily = 'Arial, sans-serif';
+      container.style.width = '210mm';
+      container.style.height = '297mm';
+      container.style.background = '#ffffff';
       container.style.boxSizing = 'border-box';
       container.style.direction = 'rtl';
-      container.style.border = '2mm solid black';
+      container.style.margin = '0';
+      container.style.padding = '0';
+      container.style.border = 'none';
       
-      // Inject styles manually for html2canvas
       const style = document.createElement('style');
       style.innerHTML = `
-        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;700;900&display=swap');
+        @import url('https://fonts.googleapis.com/css2?family=Assistant:wght@400;600;700;800&family=Rubik:wght@400;500;700;900&display=swap');
         
-        * { 
-          box-sizing: border-box !important;
-          font-family: 'Arial', sans-serif !important;
+        @page { 
+          size: A4 portrait; 
+          margin: 0; 
         }
         
-        .pdf-header { 
-          text-align: center !important; 
-          margin-bottom: 8mm !important; 
-          border-bottom: 5px solid black !important; 
-          padding-bottom: 5mm !important; 
-        }
-        
-        .pdf-title { 
-          font-weight: 900 !important; 
-          font-size: 24pt !important; 
-          margin-bottom: 2mm !important;
-          color: black !important;
-          letter-spacing: -1px !important;
-        }
-        
-        .pdf-subtitle { 
-          font-size: 11pt !important; 
-          color: #444 !important; 
-          font-weight: bold !important; 
-          text-transform: uppercase !important;
-          letter-spacing: 2px !important;
-        }
-        
-        .pdf-table { 
-          width: 100% !important; 
-          border-collapse: collapse !important; 
-          background-color: white !important; 
-          margin-bottom: 10mm !important;
-          table-layout: fixed !important;
-        }
-        
-        .pdf-th, .pdf-td { 
-          border-bottom: 1px solid #ddd !important; 
-          padding: 12px 8px !important; 
-          text-align: right !important; 
-          font-size: 11pt !important; 
-          background-color: white !important; 
-          color: black !important; 
-          line-height: 1.4 !important;
-        }
-        
-        .pdf-th { 
-          font-weight: 900 !important; 
-          background-color: #f8fafc !important;
-          border-bottom: 3px solid black !important;
-        }
-        
-        .pdf-row-bold { font-weight: 900 !important; color: #000 !important; }
-        .pdf-row-child { background-color: #fafaf9 !important; }
-        .pdf-row-child .pdf-td { padding-right: 25px !important; color: #444 !important; }
-        
-        .pdf-serving-col { text-align: center !important; border-left: 1px solid #f1f5f9 !important; }
-        .pdf-serving-val { font-weight: 900 !important; font-size: 12pt !important; }
-        .pdf-unit { font-size: 8pt !important; color: #666 !important; font-weight: bold !important; margin-top: 2px !important; }
-        
-        .pdf-section { margin-top: 8mm !important; border-top: 1px solid #eee !important; padding-top: 5mm !important; }
-        .pdf-section-title { font-weight: 900 !important; font-size: 10pt !important; color: #999 !important; text-transform: uppercase !important; letter-spacing: 2px !important; margin-bottom: 3mm !important; }
-        .pdf-section-content { font-size: 10pt !important; line-height: 1.6 !important; color: black !important; background: #fafafa !important; padding: 15px !important; border-radius: 10px !important; border: 1px solid #f0f0f0 !important; }
-        
-        .pdf-footer { 
-          font-size: 9pt !important; 
-          font-style: italic !important; 
-          margin-top: 10mm !important; 
-          padding-top: 5mm !important; 
-          border-top: 1px dashed #ccc !important;
-          color: #666 !important;
-          text-align: center !important;
+        body {
+          margin: 0 !important;
+          padding: 0 !important;
+          background-color: #ffffff;
         }
 
-        .ar-text { color: #888 !important; font-size: 9pt !important; font-weight: normal !important; }
+        * { 
+          box-sizing: border-box !important; 
+        }
+        
+        .pdf-label-container {
+          background: white;
+          border: 8px double #000000;
+          padding: ${9 * compScale}mm ${12 * compScale}mm; /* Highly optimized padding to fit everything on a single elegant page! */
+          width: 210mm;
+          height: 297mm;
+          box-sizing: border-box;
+          font-size: ${9.5 * compScale}pt;
+          line-height: 1.35;
+          font-family: 'Rubik', 'Assistant', sans-serif !important;
+          display: table;
+          table-layout: fixed;
+          overflow: hidden;
+        }
+
+        .pdf-title-section {
+          width: 100%;
+          border-bottom: 4px solid #000000;
+          padding-bottom: ${3 * compScale}mm;
+          margin-bottom: ${4 * compScale}mm;
+          text-align: center;
+        }
+        
+        .pdf-product-title {
+          font-weight: 900;
+          font-size: ${Math.max(13, Math.round(20 * compScale))}pt;
+          margin: 0;
+          color: #000000;
+          line-height: 1.25;
+        }
+        
+        .pdf-product-title-ar {
+          font-family: 'Assistant', sans-serif;
+          font-weight: 700;
+          font-size: ${Math.max(10, Math.round(15 * compScale))}pt;
+          color: #475569;
+          margin-top: ${1.5 * compScale}mm;
+          margin-bottom: 0;
+          line-height: 1.25;
+        }
+        
+        .pdf-net-weight {
+          font-weight: 700;
+          font-size: ${Math.max(8.5, Math.round(11.5 * compScale))}pt;
+          color: #334155;
+          margin-top: ${2.5 * compScale}mm;
+        }
+        
+        .pdf-nutrition-table {
+          width: 100%;
+          border-collapse: collapse;
+          border: 3px solid #000000;
+          margin-bottom: ${4 * compScale}mm;
+        }
+        
+        .pdf-col-component { width: 44%; }
+        .pdf-col-val { text-align: center !important; }
+        
+        .pdf-stamp-container {
+          display: inline-block;
+          margin: 0 ${Math.round(3 * compScale)}mm;
+          vertical-align: top;
+        }
+        
+        .pdf-stamp-container svg {
+          width: 100% !important;
+          height: 100% !important;
+          display: block;
+        }
       `;
       container.appendChild(style);
+
+      const printableHtml = `
+        <div class="pdf-label-container">
+          <div style="display: table-row; height: auto;">
+            <div style="display: table-cell; padding-bottom: ${4 * compScale}mm; vertical-align: top;">
+              <div class="pdf-title-section">
+                <h1 class="pdf-product-title">${recipeName || 'ללא שם'}</h1>
+                ${isArabicEnabled && arabicName ? `<h2 class="pdf-product-title-ar">${arabicName}</h2>` : ''}
+                <div class="pdf-net-weight">
+                  תכולה נטו / المحتوى الصافي: ${netWeight || totalWeight} ${isLiquid ? 'מ"ל' : 'גרם'}
+                </div>
+              </div>
+              
+              ${ingredientsAndAllergensBox}
+              
+              ${preparationInstructionsHtml}
+              
+              ${isPrintLabelEnabled ? `
+              <table class="pdf-nutrition-table">
+                <thead>
+                  <tr>
+                    <th class="pdf-col-component" style="border-bottom: 3px solid #000000; padding: ${Math.max(3.5, Math.round(6 * compScale))}px ${Math.max(4.5, Math.round(8 * compScale))}px; font-size: ${Math.max(8, Math.round(9.5 * compScale))}pt; font-weight: 900; text-align: right; background-color: #f1f5f9; line-height: 1.3;">
+                      <div>סימון תזונתי</div>
+                      ${isArabicEnabled ? `<div style="font-size: ${Math.max(7, Math.round(8 * compScale))}pt; color: #475569; font-weight: normal; font-family: 'Assistant', sans-serif; margin-top: 1px;">بطاقة المعلومات الغذائية</div>` : ''}
+                    </th>
+                    ${nutritionHeaders}
+                  </tr>
+                </thead>
+                <tbody>
+                  ${rowsHtml}
+                </tbody>
+              </table>
+              ` : ''}
+            </div>
+          </div>
+          
+          <div style="display: table-row; height: 1%;">
+            <div style="display: table-cell; vertical-align: bottom;">
+              ${stampsHtml}
+              
+              <table style="width: 100%; border-collapse: collapse; margin-top: ${4 * compScale}mm; border-top: 3.5px solid #000; padding-top: ${3 * compScale}mm; table-layout: fixed;">
+                <tr>
+                  <!-- Right Column (Dates, Storage, Manufacturers) -->
+                  <td style="width: 50%; vertical-align: top; padding-left: ${5 * compScale}mm; border: none; text-align: right; font-size: ${Math.max(7.5, Math.round(9 * compScale))}pt; line-height: 1.45;">
+                    ${datesBlock}
+                    ${manufacturersLines}
+                  </td>
+                  <!-- Left Column (Kosher, Declarations) -->
+                  <td style="width: 50%; vertical-align: top; padding-right: ${5 * compScale}mm; border-right: 2px solid #000000; border-left: none; border-top: none; border-bottom: none; text-align: right; font-size: ${Math.max(7.5, Math.round(9 * compScale))}pt; line-height: 1.45;">
+                    ${kosherHtml}
+                    ${declarationsBlock}
+                  </td>
+                </tr>
+              </table>
+              
+              <div class="pdf-footer-section" style="text-align: center; font-size: ${Math.max(7, Math.round(8.5 * compScale))}pt; color: #334155; border-top: 1.5px dashed #cbd5e1; padding-top: ${3.5 * compScale}mm; margin-top: ${4.5 * compScale}mm; font-weight: bold;">
+                תווית מזון תקנית בהתאמה לחוקי משרד הבריאות
+                ${isArabicEnabled ? `<span class="ar-subtext" style="font-size: ${Math.max(6.5, Math.round(8 * compScale))}pt; color: #64748b; display: block; margin-top: 1mm; font-weight: normal;">ملصق غذائي متوافق مع لوائح وزارة الصحة</span>` : ''}
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
       
-      const content = document.createElement('div');
-      content.innerHTML = printContent.innerHTML;
-      container.appendChild(content);
-
-      // Deep sanitize to prevent oklch errors and force colors
-      const sanitize = (el: HTMLElement) => {
-        // Remove ALL tailwind classes that might use oklch
-        // Only keep our strictly defined pdf classes
-        if (el.className) {
-          const classes = el.className.split(' ');
-          const safeClasses = classes.filter(c => 
-            c.startsWith('pdf-') || 
-            c === 'ar-text' || 
-            c.includes('nutrient-row')
-          );
-          el.className = safeClasses.join(' ');
-        }
-
-        // Clear inline styles that might have oklch or oklab
-        const inlineStyle = el.getAttribute('style');
-        if (inlineStyle && (inlineStyle.includes('oklch') || inlineStyle.includes('oklab'))) {
-          el.style.color = 'black';
-          el.style.backgroundColor = 'white';
-        }
-
-        Array.from(el.children).forEach(child => sanitize(child as HTMLElement));
-      };
-
+      const renderWrapper = document.createElement('div');
+      renderWrapper.innerHTML = printableHtml;
+      container.appendChild(renderWrapper);
+      
       document.body.appendChild(container);
-      sanitize(container);
+      
+      const html2canvas = (await import('html2canvas')).default;
+      const { jsPDF } = await import('jspdf');
 
       const canvas = await html2canvas(container, {
-        scale: 2,
+        scale: 3, // Premium high-density print factor
         useCORS: true,
         logging: false,
         backgroundColor: '#ffffff',
         onclone: (clonedDoc) => {
-          const el = clonedDoc.getElementById('pdf-export-container');
-          if (el) el.style.left = '0';
+          const elem = clonedDoc.getElementById('pdf-export-container-a4');
+          if (elem) {
+            elem.style.left = '0';
+          }
 
           // Comprehensive override of oklch-based Tailwind base vars so computed styles fallback safely
           const styleOverride = clonedDoc.createElement('style');
@@ -3116,7 +3724,7 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
           `;
           clonedDoc.head.appendChild(styleOverride);
 
-          // Deep clean all stylesheets
+          // Deep clean all stylesheets found in document
           const styles = clonedDoc.querySelectorAll('style');
           styles.forEach(s => {
             if (s.textContent?.includes('oklch') || s.textContent?.includes('oklab')) {
@@ -3128,15 +3736,16 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
 
           // Inline styles scan & sanitize
           const elementsWithInlineStyle = clonedDoc.querySelectorAll('[style]');
-          elementsWithInlineStyle.forEach(innerEl => {
-            const styleAttr = innerEl.getAttribute('style') || '';
+          elementsWithInlineStyle.forEach(el => {
+            const styleAttr = el.getAttribute('style') || '';
             if (styleAttr.includes('oklch') || styleAttr.includes('oklab')) {
-              innerEl.setAttribute('style', styleAttr
+              el.setAttribute('style', styleAttr
                 .replace(/oklch\s*\([^)]+\)/g, '#1e293b')
                 .replace(/oklab\s*\([^)]+\)/g, '#1e293b'));
             }
           });
 
+          // Also remove external stylesheet link references that might contain css modules or inline variables with oklch
           const links = clonedDoc.getElementsByTagName('link');
           for (let i = links.length - 1; i >= 0; i--) {
             const l = links[i];
@@ -3147,26 +3756,790 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
         }
       });
 
-      const imgData = canvas.toDataURL('image/jpeg', 0.95);
-      
-      const wPts = parseFloat(finalWidth) * 2.83465;
-      const hPts = (canvas.height * wPts) / canvas.width; // Maintain aspect ratio based on content
+      const imgData = canvas.toDataURL('image/jpeg', 1.0);
       
       const pdf = new jsPDF({
-        orientation: wPts > hPts ? 'l' : 'p',
-        unit: 'pt',
-        format: [wPts, hPts]
+        orientation: 'p',
+        unit: 'mm',
+        format: 'a4'
       });
 
-      pdf.addImage(imgData, 'JPEG', 0, 0, wPts, hPts);
-      pdf.save(`תווית__1-1_${Date.now()}.pdf`);
+      pdf.addImage(imgData, 'JPEG', 0, 0, 210, 297);
+      pdf.save(`תווית_רגולטורית_${recipeName || 'מדבקה'}_${Date.now()}.pdf`);
 
       document.body.removeChild(container);
-    } catch (error) {
-      console.error('Error generating PDF:', error);
+    } catch (fallbackError) {
+      console.error('Fallback PDF generation failed:', fallbackError);
     } finally {
       setIsSaving(false);
     }
+  };
+
+  const getPrintDataJson = () => {
+    const labelIngredients = ingredients.filter(ing => ing.showOnLabel !== false);
+    const processedGroups: { 
+      id: string; 
+      text: string; 
+      isAllergen: boolean; 
+      weight: number; 
+      isAdditiveGroup: boolean;
+      role?: string;
+    }[] = [];
+
+    const additiveGroups: Record<string, any[]> = {};
+    
+    labelIngredients.forEach(ing => {
+      if (ing.isAdditive) {
+        const role = ing.technologicalRole || 'תוסף מזון';
+        if (!additiveGroups[role]) {
+          additiveGroups[role] = [];
+        }
+        additiveGroups[role].push(ing);
+      } else {
+        const isAllergen = Object.values(allergenUsage).some((usage: any) => {
+          if (!usage || !usage.contains) return false;
+          if (typeof usage.contains.has === 'function') {
+            return usage.contains.has(ing.nameHe);
+          }
+          if (typeof usage.contains.includes === 'function') {
+            return usage.contains.includes(ing.nameHe);
+          }
+          return false;
+        });
+        const needsQid = isIngredientInProductName ? isIngredientInProductName(ing.nameHe) : false;
+        const qidBase = netWeight && netWeight > 0 ? netWeight : totalWeight;
+        const qidPct = Math.round((ing.weight / (qidBase || 1)) * 100);
+        const qidValue = needsQid ? ` (${qidPct}%)` : '';
+        
+        let subText = '';
+        if (ing.subIngredients && ing.subIngredients.length > 0) {
+          subText = ` (${ing.subIngredients.map(s => s.nameHe).join(', ')})`;
+        }
+        
+        processedGroups.push({
+          id: ing.instanceId,
+          text: `${ing.nameHe}${qidValue}${subText}`,
+          isAllergen,
+          weight: ing.weight,
+          isAdditiveGroup: false
+        });
+      }
+    });
+
+    Object.entries(additiveGroups).forEach(([role, group], idx) => {
+      const names = group.map(ing => {
+        const cleanName = ing.nameHe.includes(' - ') ? ing.nameHe.split(' - ')[1] : ing.nameHe;
+        const eNum = ing.eNumber ? ` ${ing.eNumber}` : '';
+        return `${cleanName}${eNum}`;
+      }).join(', ');
+      
+      const isAnyAllergen = group.some(ing => Object.values(allergenUsage).some((usage: any) => {
+        if (!usage || !usage.contains) return false;
+        if (typeof usage.contains.has === 'function') {
+          return usage.contains.has(ing.nameHe);
+        }
+        if (typeof usage.contains.includes === 'function') {
+          return usage.contains.includes(ing.nameHe);
+        }
+        return false;
+      }));
+      const combinedWeight = group.reduce((sum, ing) => sum + ing.weight, 0);
+      
+      processedGroups.push({
+        id: `additive-group-${idx}`,
+        text: `${role} (${names})`,
+        isAllergen: isAnyAllergen,
+        weight: combinedWeight,
+        isAdditiveGroup: true,
+        role
+      });
+    });
+
+    const displayItemsForJson = [...processedGroups].sort((a, b) => b.weight - a.weight);
+
+    const cleanContains = resolveLabelAllergenIds(containsAllergens, recipeName || '');
+    const cleanMayContain = resolveLabelAllergenIds(mayContainAllergens, recipeName || '');
+
+    const containsAllergensNames = cleanContains.map(id => getAllergenDisplayNameHe(id, allergens));
+    const mayContainAllergensNames = cleanMayContain.map(id => getAllergenDisplayNameHe(id, allergens));
+
+    const containsAllergensNamesAr = cleanContains.map(id => getAllergenDisplayNameAr(id, allergens));
+    const mayContainAllergensNamesAr = cleanMayContain.map(id => getAllergenDisplayNameAr(id, allergens));
+
+    const prodDate = productionDate ? new Date(productionDate) : new Date();
+    const hasUseBy = useByDays && useByDays > 0;
+    const hasBestBefore = bestBeforeDays && bestBeforeDays > 0;
+    const addDays = (date: Date, days: number) => {
+      const result = new Date(date);
+      result.setDate(result.getDate() + days);
+      return result.toLocaleDateString('he-IL');
+    };
+
+    const formattedUseByStr = hasUseBy ? addDays(prodDate, useByDays) : null;
+    const formattedBestBeforeStr = hasBestBefore ? addDays(prodDate, bestBeforeDays) : null;
+
+    const showGreen = fopGreenSelected;
+    const stampList: string[] = [];
+    if (isPrintFopEnabled) {
+      if (showSugar) stampList.push('sugar');
+      if (showSodium) stampList.push('sodium');
+      if (showSatFat) stampList.push('satFat');
+      if (showGreen) stampList.push('green');
+    }
+
+    const svgStamps = stampList.map((stampType) => {
+      if (stampType === 'sugar') {
+        return {
+          type: 'sugar',
+          labelHe: 'סוכר בכמות גבוהה',
+          svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" style="direction: rtl;">
+            <circle cx="50" cy="50" r="46" fill="#e1251b" />
+            <circle cx="50" cy="50" r="28" fill="#ffffff" />
+            <path id="sugar-path-top-json" d="M 12 50 A 38 38 0 0 1 88 50" fill="none" />
+            <path id="sugar-path-bottom-json" d="M 88 50 A 38 38 0 0 1 12 50" fill="none" />
+            <text fill="#ffffff" font-size="12" font-weight="900" letter-spacing="0.5">
+              <textPath href="#sugar-path-top-json" startOffset="50%" text-anchor="middle">סוכר</textPath>
+            </text>
+            <text fill="#ffffff" font-size="9" font-weight="900" letter-spacing="0.2">
+              <textPath href="#sugar-path-bottom-json" startOffset="50%" text-anchor="middle">בכמות גבוהה</textPath>
+            </text>
+            <path d="M 36,44 L 64,44" stroke="#e1251b" stroke-width="2.5" />
+            <path d="M 40,44 Q 50,62 60,44" fill="#e1251b" opacity="0.15" />
+            <circle cx="45" cy="40" r="1" fill="#e1251b" />
+            <circle cx="50" cy="39" r="1.5" fill="#e1251b" />
+            <circle cx="55" cy="40" r="1" fill="#e1251b" />
+          </svg>`
+        };
+      }
+      if (stampType === 'sodium') {
+        return {
+          type: 'sodium',
+          labelHe: 'נתרן בכמות גבוהה',
+          svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" style="direction: rtl;">
+            <circle cx="50" cy="50" r="46" fill="#e1251b" />
+            <circle cx="50" cy="50" r="28" fill="#ffffff" />
+            <path id="sodium-path-top-json" d="M 12 50 A 38 38 0 0 1 88 50" fill="none" />
+            <path id="sodium-path-bottom-json" d="M 88 50 A 38 38 0 0 1 12 50" fill="none" />
+            <text fill="#ffffff" font-size="12" font-weight="900" letter-spacing="0.5">
+              <textPath href="#sodium-path-top-json" startOffset="50%" text-anchor="middle">נתרן</textPath>
+            </text>
+            <text fill="#ffffff" font-size="9" font-weight="900" letter-spacing="0.2">
+              <textPath href="#sodium-path-bottom-json" startOffset="50%" text-anchor="middle">בכמות גבוהה</textPath>
+            </text>
+            <path d="M 42,42 L 46,42 Q 50,38 54,42 L 58,42 L 61,64 Q 61,67 58,67 L 42,67 Q 39,67 39,64 Z" fill="none" stroke="#e1251b" stroke-width="2.5" />
+            <path d="M 44,42 C 44,38 56,38 56,42 Z" fill="#e1251b" />
+            <circle cx="47" cy="40" r="1.2" fill="#ffffff" />
+            <circle cx="50" cy="39" r="1.2" fill="#ffffff" />
+            <circle cx="53" cy="40" r="1.2" fill="#ffffff" />
+            <line x1="45" y1="46" x2="45" y2="63" stroke="#e1251b" stroke-width="2" stroke-linecap="round" />
+            <line x1="50" y1="46" x2="50" y2="63" stroke="#e1251b" stroke-width="2" stroke-linecap="round" />
+            <line x1="55" y1="46" x2="55" y2="63" stroke="#e1251b" stroke-width="2" stroke-linecap="round" />
+          </svg>`
+        };
+      }
+      if (stampType === 'satFat') {
+        return {
+          type: 'satFat',
+          labelHe: 'שומן רווי בכמות גבוהה',
+          svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" style="direction: rtl;">
+            <circle cx="50" cy="50" r="46" fill="#e1251b" />
+            <circle cx="50" cy="50" r="28" fill="#ffffff" />
+            <path id="fat-path-top-json" d="M 12 50 A 38 38 0 0 1 88 50" fill="none" />
+            <path id="fat-path-bottom-json" d="M 88 50 A 38 38 0 0 1 12 50" fill="none" />
+            <text fill="#ffffff" font-size="11" font-weight="900" letter-spacing="0.2">
+              <textPath href="#fat-path-top-json" startOffset="50%" text-anchor="middle">שומן רווי</textPath>
+            </text>
+            <text fill="#ffffff" font-size="9" font-weight="900" letter-spacing="0.2">
+              <textPath href="#fat-path-bottom-json" startOffset="50%" text-anchor="middle">בכמות גבוהה</textPath>
+            </text>
+            <path d="M 32,65 Q 50,65 68,65" stroke="#e1251b" stroke-width="3" stroke-linecap="round" />
+            <rect x="36" y="50" width="28" height="11" rx="2" fill="none" stroke="#e1251b" stroke-width="2.5" />
+            <path d="M 40,54 L 72,40 C 74,39 76,41 76,43 C 76,45 74,47 72,48 L 46,57 Z" fill="#e1251b" stroke="#ffffff" stroke-width="0.5" />
+          </svg>`
+        };
+      }
+      if (stampType === 'green') {
+        return {
+          type: 'green',
+          labelHe: 'תו איכות ירוק',
+          svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" style="direction: rtl;">
+            <circle cx="50" cy="50" r="46" fill="#008a45" />
+            <circle cx="50" cy="50" r="28" fill="#ffffff" />
+            <path id="green-path-top-json" d="M 12 50 A 38 38 0 0 1 88 50" fill="none" />
+            <text fill="#ffffff" font-size="11" font-weight="900" letter-spacing="0.2">
+              <textPath href="#green-path-top-json" startOffset="50%" text-anchor="middle">אפשר לקנות</textPath>
+            </text>
+            <path d="M 40 50 L 47 57 L 62 42" stroke="#008a45" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+          </svg>`
+        };
+      }
+      return null;
+    }).filter(Boolean);
+
+    const filteredDeclarations = selectedDeclarations.map(id => {
+      const decl = declarations?.find(d => d.id === id);
+      return decl?.text || id;
+    });
+
+    const activeKosherTypeLabel = kosherType === 'parve' ? 'כשר פרווה / حلال' :
+                                  kosherType === 'dairy' ? 'כשר חלבי / حلال ألبان' :
+                                  kosherType === 'meat' ? 'כשר בשרי / חلال لحומ' : '';
+
+    return {
+      product: {
+        recipeName: recipeName || '',
+        arabicName: arabicName || '',
+        netWeight: netWeight || totalWeight,
+        netWeightUnit: isLiquid ? 'מ"ל' : "ג'",
+        isLiquid,
+        isArabicEnabled
+      },
+      exportMeta: {
+        isStandardCompliant: true,
+        compliesToIsraelMinistryOfHealth: true,
+        timestamp: new Date().toISOString()
+      },
+      printConfiguration: {
+        isPrintIngredientsEnabled,
+        isPrintLabelEnabled,
+        isPrintFopEnabled,
+        isPrintAllergensEnabled,
+        isPrintDeclarationsEnabled,
+        isPrintExpirationEnabled,
+        isPrintKosherEnabled,
+        isPrintEntitiesEnabled,
+        isPrintPreparationInstructionsEnabled
+      },
+      nutritionLabelValues: allDisplayItems.map(req => {
+        const itemHe = req.item_he;
+        const unitHe = translateUnit(req.unit);
+        const values = displayServingSizes.map(colItem => {
+          const sz = typeof colItem === 'number' ? 100 : colItem.size;
+          const lbl = typeof colItem === 'number' ? 'ל-100 גרם' : colItem.label;
+          return {
+            servingLabel: lbl,
+            servingSize: sz,
+            value: getLabelValue(req as LabelRequirement, sz) || '0'
+          };
+        });
+        const nutrient = ALL_NUTRIENTS.find(n => n.labelHe === itemHe);
+        return {
+          itemHe,
+          itemAr: nutrient?.labelAr || '',
+          unitHe,
+          isChild: !!req.is_child,
+          servingValues: values
+        };
+      }),
+      ingredientsAndAllergens: {
+        rawIngredientsCount: ingredients.length,
+        labelIngredients: displayItemsForJson.map(item => ({
+          displayName: item.text,
+          weight: item.weight,
+          isAllergen: item.isAllergen,
+          isAdditive: item.isAdditiveGroup
+        })),
+        allergens: {
+          containsHe: containsAllergensNames.filter(Boolean),
+          containsAr: containsAllergensNamesAr.filter(Boolean),
+          mayContainHe: mayContainAllergensNames.filter(Boolean),
+          mayContainAr: mayContainAllergensNamesAr.filter(Boolean)
+        }
+      },
+      datesAndInstructions: {
+        productionDate,
+        isDateOmitedWithImprintText,
+        useByDays: useByDays || null,
+        bestBeforeDays: bestBeforeDays || null,
+        useByDateStr: formattedUseByStr,
+        bestBeforeDateStr: formattedBestBeforeStr,
+        shelfLifeAfterOpeningDays: shelfLifeAfterOpeningDays || null,
+        preparationInstructions: recipeDescription || ''
+      },
+      kosherAndBusiness: {
+        kosherType: kosherType,
+        kosherTypeLabelHe: activeKosherTypeLabel,
+        kosherCertifications,
+        entities: entities.map(e => ({
+          roleHe: e.role === 'manufacturer' ? 'מיוצר ע"י' : e.role === 'importer' ? 'יבואן' : e.role === 'distributor' ? 'משווק ע"י' : 'עסק',
+          name: e.nameHe || e.name,
+          address: e.addressHe || e.address
+        }))
+      },
+      declarationsHe: filteredDeclarations,
+      stamps: svgStamps
+    };
+  };
+
+  const handleDownloadJSON = () => {
+    const jsonStr = JSON.stringify(getPrintDataJson(), null, 2);
+    const blob = new Blob([jsonStr], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `נתוני_הדפסה_תווית_${recipeName || 'חדשה'}_${Date.now()}.json`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleDownloadHTML = () => {
+    const printData = getPrintDataJson();
+    const { recipeName, isArabicEnabled, arabicName, netWeight, isLiquid } = printData.product;
+
+    // Warn/stamps row construction
+    let stampsHtml = '';
+    if (printData.printConfiguration.isPrintFopEnabled && printData.stamps && printData.stamps.length > 0) {
+      stampsHtml = `
+        <div class="stamps-row" style="text-align: center; margin-top: 3.5mm; margin-bottom: 5mm; display: flex; justify-content: center; gap: 4mm; flex-wrap: nowrap; align-items: center; width: 100%;">
+          ${printData.stamps.map(stamp => `
+            <div class="stamp-container" style="display: inline-block; width: 78px; height: 78px; margin: 0 1.5mm; vertical-align: middle;">
+              ${stamp.svg}
+            </div>
+          `).join('')}
+        </div>
+      `;
+    }
+
+    // Ingredients & allergens box construction
+    let ingredientsAndAllergensBox = '';
+    const hasIngredientsToPrint = printData.printConfiguration.isPrintIngredientsEnabled && printData.ingredientsAndAllergens.labelIngredients.length > 0;
+    
+    const ingredientsHtmlString = printData.ingredientsAndAllergens.labelIngredients.map((item, idx) => {
+      return `<span style="font-weight: ${item.isAllergen ? 'bold' : 'normal'}">${item.displayName}</span>${idx < printData.ingredientsAndAllergens.labelIngredients.length - 1 ? ', ' : '.'}`;
+    }).join('');
+
+    let allergensHtml = '';
+    const hasAllergensToPrint = printData.printConfiguration.isPrintAllergensEnabled && 
+      (printData.ingredientsAndAllergens.allergens.containsHe.length > 0 || printData.ingredientsAndAllergens.allergens.mayContainHe.length > 0);
+
+    if (hasAllergensToPrint) {
+      const parts = [];
+      const containsHe = printData.ingredientsAndAllergens.allergens.containsHe.join(', ');
+      const containsAr = printData.ingredientsAndAllergens.allergens.containsAr.join(', ');
+      const mayContainHe = printData.ingredientsAndAllergens.allergens.mayContainHe.join(', ');
+      const mayContainAr = printData.ingredientsAndAllergens.allergens.mayContainAr.join(', ');
+
+      if (printData.ingredientsAndAllergens.allergens.containsHe.length > 0) {
+        if (printData.product.isArabicEnabled && containsAr) {
+          parts.push(`<strong>מכיל / يحتوي على:</strong> <span style="font-weight: bold;">${containsHe} / ${containsAr}</span>`);
+        } else {
+          parts.push(`<strong>מכיל:</strong> <span style="font-weight: bold;">${containsHe}</span>`);
+        }
+      }
+      if (printData.ingredientsAndAllergens.allergens.mayContainHe.length > 0) {
+        if (printData.product.isArabicEnabled && mayContainAr) {
+          parts.push(`<strong>עלול להכיל / قد يحتوي على:</strong> ${mayContainHe} / ${mayContainAr}`);
+        } else {
+          parts.push(`<strong>עלול להכיל:</strong> ${mayContainHe}`);
+        }
+      }
+      if (parts.length > 0) {
+        allergensHtml = parts.join('<br>');
+      }
+    }
+
+    if (hasIngredientsToPrint || hasAllergensToPrint) {
+      ingredientsAndAllergensBox = `
+        <div class="ingredients-container" style="border: 1.5px solid #000; padding: 2.5mm 3.5mm; border-radius: 4px; margin-bottom: 3.5mm; font-size: 9pt; line-height: 1.35; background-color: #fafafa; word-break: break-all;">
+          ${hasIngredientsToPrint ? `
+          <div style="margin-bottom: ${hasAllergensToPrint ? '1.5mm' : '0'}; text-align: right;">
+            <strong>רכיבים:</strong> ${ingredientsHtmlString}
+          </div>
+          ` : ''}
+          ${hasAllergensToPrint && allergensHtml ? `
+          <div style="${hasIngredientsToPrint ? 'border-top: 1.5px solid #eaeaea; padding-top: 1.5mm; margin-top: 1.5mm;' : ''} color: #e1251b; text-align: right;">
+            ${allergensHtml}
+          </div>
+          ` : ''}
+        </div>
+      `;
+    }
+
+    // Preparation instructions
+    let preparationInstructionsHtml = '';
+    if (printData.printConfiguration.isPrintPreparationInstructionsEnabled && printData.datesAndInstructions.preparationInstructions.trim()) {
+      preparationInstructionsHtml = `
+        <div class="preparation-instructions" style="border: 1.5px dashed #cbd5e1; padding: 2.5mm 3.5mm; border-radius: 4px; margin-bottom: 3.5mm; font-size: 9pt; line-height: 1.45; text-align: right; color: #1e293b; background-color: #f8fafc; word-break: break-all;">
+          <strong>הוראות הכנה:</strong> ${printData.datesAndInstructions.preparationInstructions}
+        </div>
+      `;
+    }
+
+    // Nutrition values table construction
+    let nutritionTableHtml = '';
+    if (printData.printConfiguration.isPrintLabelEnabled && printData.nutritionLabelValues && printData.nutritionLabelValues.length > 0) {
+      const colWidthPct = Math.round(56 / printData.nutritionLabelValues[0].servingValues.length);
+      const nutritionHeaders = printData.nutritionLabelValues[0].servingValues.map((colItem) => {
+        const label = colItem.servingLabel;
+        const labelAr = label === 'ל-100 גרם' ? 'لكل ١００ غرام' : '';
+        return `
+          <th class="col-val" style="width: ${colWidthPct}%; border-bottom: 3px solid #000000; border-right: 1px solid #ddd; padding: 5px 6px; font-size: 9.5pt; font-weight: 950; text-align: center; background-color: #f1f5f9; line-height: 1.3;">
+            <div>${label}</div>
+            ${printData.product.isArabicEnabled && labelAr ? `<div style="font-size: 8pt; color: #475569; font-weight: normal; font-family: 'Assistant', sans-serif; margin-top: 1px;">${labelAr}</div>` : ''}
+          </th>
+        `;
+      }).join('');
+
+      const rowsHtml = (printData.nutritionLabelValues as any[]).map((row: any) => {
+        let namePrefix = '';
+        if (row.isChild) {
+          const itemHeStr = String(row.itemHe);
+          const prefix = itemHeStr.includes('סוכרים') || itemHeStr.includes('חומצות שומן') ? 'מתוכן:' : 'מתוכם:';
+          const prefixAr = 'منها:';
+          namePrefix = `<span style="font-weight: bold; color: #000; margin-left: 4px;">${prefix}</span>`;
+          if (printData.product.isArabicEnabled) {
+            namePrefix += `<span style="font-size: 8pt; color: #555; font-weight: bold; margin-left: 4px;">(${prefixAr})</span> `;
+          }
+        }
+
+        const colNameStyle = row.isChild ? 'padding-right: 20px; font-weight: normal;' : 'font-weight: bold; font-size: 9.5pt;';
+        
+        const cellValues = row.servingValues.map((colItem) => {
+          const isBold = colItem.servingLabel === 'ל-100 גרם';
+          return `<td class="col-val" style="border-bottom: 1px solid #ddd; border-right: 1px solid #ddd; padding: 4px 6px; font-size: 9pt; text-align: center; ${isBold ? 'font-weight: bold; background-color: #fafafa;' : ''}">${colItem.value}</td>`;
+        }).join('');
+
+        return `
+          <tr style="${row.isChild ? 'background-color: #fafaf9;' : 'background-color: #ffffff;'}">
+            <td style="border-bottom: 1px solid #ddd; padding: 4px 6px; font-size: 9pt; text-align: right; line-height: 1.3; ${colNameStyle}">
+              <div style="display: block;">
+                ${namePrefix}
+                <span>${row.itemHe}${row.unitHe ? ` (${row.unitHe})` : ''}</span>
+              </div>
+              ${printData.product.isArabicEnabled && row.itemAr ? `
+              <div style="font-size: 8pt; color: #555; font-family: 'Assistant', sans-serif; margin-top: 1px; line-height: 1.15; font-weight: normal;">
+                ${row.itemAr}
+              </div>
+              ` : ''}
+            </td>
+            ${cellValues}
+          </tr>
+        `;
+      }).join('');
+
+      nutritionTableHtml = `
+        <table class="nutrition-table" style="width: 100%; border-collapse: collapse; border: 3px solid #000000; margin-bottom: 4mm;">
+          <thead>
+            <tr>
+              <th class="col-component" style="width: 44%; border-bottom: 3px solid #000000; padding: 6px 8px; font-size: 9.5pt; font-weight: 900; text-align: right; background-color: #f1f5f9; line-height: 1.3;">
+                <div>סימון תזונתי</div>
+                ${printData.product.isArabicEnabled ? `<div style="font-size: 8pt; color: #475569; font-weight: normal; font-family: 'Assistant', sans-serif; margin-top: 1px;">بطاقة المعلومات الغذائية</div>` : ''}
+              </th>
+              ${nutritionHeaders}
+            </tr>
+          </thead>
+          <tbody>
+            ${rowsHtml}
+          </tbody>
+        </table>
+      `;
+    }
+
+    // Bottom block contents
+    let datesBlock = '';
+    if (printData.printConfiguration.isPrintExpirationEnabled) {
+      const dateLines = [];
+      dateLines.push(`תאריך ייצור: <strong>${printData.datesAndInstructions.isDateOmitedWithImprintText ? 'מוטבע על גבי האריזה / مطبوع على العبوة' : new Date(printData.datesAndInstructions.productionDate).toLocaleDateString('he-IL')}</strong>`);
+      
+      if (printData.datesAndInstructions.isDateOmitedWithImprintText) {
+        if (printData.datesAndInstructions.bestBeforeDays) {
+          dateLines.push(`עדיף להשתמש לפני: <strong>התאריך מוטבע על גבי האריזה / مطبوع على העבוة</strong>`);
+        } else if (printData.datesAndInstructions.useByDays) {
+          dateLines.push(`לשימוש עד: <strong>התאריך מוטבע על גבי האריזה / مطبوع על העבוة</strong>`);
+        }
+      } else {
+        if (printData.datesAndInstructions.useByDateStr) {
+          dateLines.push(`לשימוש עד / صالح للاستخدام حتى: <strong style="text-decoration: underline;">${printData.datesAndInstructions.useByDateStr}</strong>`);
+        } else if (printData.datesAndInstructions.bestBeforeDateStr) {
+          dateLines.push(`עדיף להשתמש לפני / יفضل استخدامه قبل: <strong style="text-decoration: underline;">${printData.datesAndInstructions.bestBeforeDateStr}</strong>`);
+        }
+      }
+
+      let storageConditionsText = '';
+      const shelfLifeKeywords = ['קירור', 'הקפאה', 'יבש', 'מוצל', 'פתיחה', 'תאריך', 'תוקף', 'אחסון', 'טמפרטורה', 'סגור'];
+      const matchingDecs = printData.declarationsHe.filter(text => shelfLifeKeywords.some(kw => text.includes(kw)));
+      
+      if (printData.datesAndInstructions.shelfLifeAfterOpeningDays) {
+        const openingText = `מומלץ לצרוך בתוך ${printData.datesAndInstructions.shelfLifeAfterOpeningDays} ימים מהפתיחה`;
+        if (!matchingDecs.includes(openingText)) matchingDecs.push(openingText);
+      }
+      
+      const uniqueDecs = Array.from(new Set(matchingDecs));
+      if (uniqueDecs.length > 0) {
+        storageConditionsText = `<div style="margin-top: 1.5mm; color: #475569;"><strong>אחסון / התנאים:</strong> ${uniqueDecs.join(', ')}</div>`;
+      }
+
+      datesBlock = `
+        <div>
+          <strong style="color: #000; font-size: 9.5pt; border-bottom: 2px solid #000; display: inline-block; padding-bottom: 0.5mm; margin-bottom: 1.5mm;">תאריכים ותנאי אחסון:</strong>
+          <div style="color: #111; font-size: 9pt; line-height: 1.4; text-align: right;">${dateLines.join('<br>')}</div>
+          ${storageConditionsText}
+        </div>
+      `;
+    }
+
+    let manufacturersLines = '';
+    if (printData.printConfiguration.isPrintEntitiesEnabled && printData.kosherAndBusiness.entities.length > 0) {
+      const eLines = printData.kosherAndBusiness.entities.map(entity => {
+        return `<strong>${entity.roleHe}:</strong> ${entity.name}, ${entity.address}`;
+      }).join('<br>');
+
+      manufacturersLines = `
+        <div style="margin-top: 2.5mm; border-top: 1px dashed #cbd5e1; padding-top: 2mm; text-align: right;">
+          <strong style="color: #000; font-size: 9.5pt; border-bottom: 2px solid #000; display: inline-block; padding-bottom: 0.5mm; margin-bottom: 1.5mm;">מידע על יצרן/כתובת:</strong>
+          <div style="color: #111; font-size: 9pt; line-height: 1.35;">${eLines}</div>
+        </div>
+      `;
+    }
+
+    let kosherHtml = '';
+    if (printData.printConfiguration.isPrintKosherEnabled && (printData.kosherAndBusiness.kosherCertifications.length > 0 || printData.kosherAndBusiness.kosherTypeLabelHe)) {
+      let kosherDesc = printData.kosherAndBusiness.kosherTypeLabelHe ? `<span style="font-weight: 950; font-size: 9.5pt; background-color: #f1f5f9; padding: 1px 6px; border: 1px solid #cbd5e1; border-radius: 4px; display: inline-block; margin-bottom: 1mm;">${printData.kosherAndBusiness.kosherTypeLabelHe}</span>` : '';
+      if (printData.kosherAndBusiness.kosherCertifications.length > 0) {
+        kosherDesc += `<div style="font-size: 9pt; color: #334155; font-style: italic;">בהשגחת: ${printData.kosherAndBusiness.kosherCertifications.join(', ')}</div>`;
+      }
+      kosherHtml = `
+        <div style="text-align: right;">
+          <strong style="color: #0369a1; font-size: 9.5pt; border-bottom: 2px solid #0369a1; display: inline-block; padding-bottom: 0.5mm; margin-bottom: 1.5mm;">כשרות / הרגולציה:</strong>
+          <div style="margin-top: 0.5mm;">${kosherDesc}</div>
+        </div>
+      `;
+    }
+
+    let declarationsBlock = '';
+    if (printData.printConfiguration.isPrintDeclarationsEnabled && printData.declarationsHe.length > 0) {
+      const warningKeywords = ['אזהרה', 'חנק', 'סכנה', 'تحذير'];
+      const kosherKeywords = ['כשר', 'חלבי', 'פרווה', 'בשרי', 'רבנות', 'בד"צ', 'חוג', 'השגחת', 'מהדרין'];
+      const shelfLifeKeywords = ['קירור', 'הקפאה', 'יבש', 'מוצל', 'פתיחה', 'תאריך', 'תוקף', 'אחסון', 'טמפרטורה', 'סגור'];
+
+      const warningsList: string[] = [];
+      const configDeclarationsList: string[] = [];
+
+      printData.declarationsHe.forEach(text => {
+        if (warningKeywords.some(kw => text.includes(kw))) {
+          warningsList.push(text);
+        } else if (!kosherKeywords.some(kw => text.includes(kw)) && !shelfLifeKeywords.some(kw => text.includes(kw))) {
+          configDeclarationsList.push(text);
+        }
+      });
+
+      let chokingWarningBox = '';
+      if (warningsList.length > 0) {
+        chokingWarningBox = `
+          <div style="border: 2px solid #e1251b; padding: 1.5mm; margin-bottom: 2mm; text-align: center; font-weight: 900; font-size: 9pt; background-color: #fef2f2; color: #e1251b; border-radius: 4px; line-height: 1.3;">
+            ⚠️ אזהרה: ${warningsList.join(', ')}
+          </div>
+        `;
+      }
+
+      let declarationLines = '';
+      if (configDeclarationsList.length > 0) {
+        declarationLines = configDeclarationsList.map(text => `• ${text}`).join('<br>');
+      }
+
+      if (chokingWarningBox || declarationLines) {
+        declarationsBlock = `
+          <div style="${kosherHtml ? 'margin-top: 3.5mm;' : ''} text-align: right;">
+            <strong style="color: #000; font-size: 9.5pt; border-bottom: 2px solid #000; display: inline-block; padding-bottom: 0.5mm; margin-bottom: 1.5mm;">הצהרות סימון חובה:</strong>
+            ${chokingWarningBox}
+            ${declarationLines ? `<div style="color: #111; font-size: 9pt; line-height: 1.35;">${declarationLines}</div>` : ''}
+          </div>
+        `;
+      }
+    }
+
+    const htmlPayload = `<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>תווית - ${printData.product.recipeName || 'ללא שם'}</title>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Assistant:wght@400;600;700;800&family=Rubik:wght@400;500;700;900&display=swap');
+    
+    @page { 
+      size: A4 portrait; 
+      margin: 0; 
+    }
+    
+    * { 
+      box-sizing: border-box !important; 
+    }
+    
+    body {
+      font-family: 'Rubik', 'Assistant', sans-serif;
+      direction: rtl;
+      padding: 0;
+      margin: 0;
+      background-color: #ffffff;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      width: 210mm;
+      height: 297mm;
+      box-sizing: border-box;
+    }
+    
+    .label-container {
+      background: white;
+      border: 8px double #000000; /* Elite compliance border */
+      padding: 12mm 15mm;
+      width: 100%;
+      height: 100%;
+      box-sizing: border-box;
+      page-break-inside: avoid !important;
+      font-size: 9.5pt;
+      line-height: 1.4;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      overflow: hidden;
+    }
+    
+    .title-section {
+      width: 100%;
+      border-bottom: 4px solid #000000;
+      padding-bottom: 3mm;
+      margin-bottom: 4mm;
+      text-align: center;
+    }
+    
+    .product-title {
+      font-weight: 900;
+      font-size: 20pt;
+      margin: 0;
+      color: #000000;
+      line-height: 1.25;
+    }
+    
+    .product-title-ar {
+      font-family: 'Assistant', sans-serif;
+      font-weight: 700;
+      font-size: 15pt;
+      color: #475569;
+      margin-top: 1.5mm;
+      margin-bottom: 0;
+      line-height: 1.25;
+    }
+    
+    .net-weight {
+      font-weight: 700;
+      font-size: 11.5pt;
+      color: #334155;
+      margin-top: 2.5mm;
+    }
+    
+    .nutrition-table {
+      width: 100%;
+      border-collapse: collapse;
+      border: 3px solid #000000;
+      margin-bottom: 4mm;
+    }
+    
+    .col-component { width: 44%; }
+    .col-val { text-align: center !important; }
+    
+    .stamp-container {
+      display: inline-block;
+      width: 85px;
+      height: 85px;
+      margin: 0 3mm;
+      vertical-align: top;
+    }
+    
+    .stamp-container svg {
+      width: 100% !important;
+      height: 100% !important;
+      display: block;
+    }
+  </style>
+</head>
+<body>
+  <div class="label-container">
+    <div>
+      <div class="title-section">
+        <h1 class="product-title">${recipeName || 'ללא שם'}</h1>
+        ${isArabicEnabled && arabicName ? `<h2 class="product-title-ar">${arabicName}</h2>` : ''}
+        <div class="net-weight">
+          תכולה נטו / المحتوى الصافي: ${netWeight || totalWeight} ${isLiquid ? 'מ"ל' : 'גרם'}
+        </div>
+      </div>
+      
+      ${ingredientsAndAllergensBox}
+      
+      ${preparationInstructionsHtml}
+      
+      ${nutritionTableHtml}
+    </div>
+    
+    <div>
+      ${stampsHtml}
+      
+      <table style="width: 100%; border-collapse: collapse; margin-top: 4mm; border-top: 3.5px solid #000; padding-top: 3mm; table-layout: fixed;">
+        <tr>
+          <!-- Right Column (Dates, Storage, Manufacturers) -->
+          <td style="width: 50%; vertical-align: top; padding-left: 5mm; border: none; text-align: right; font-size: 9pt; line-height: 1.45;">
+            ${datesBlock}
+            ${manufacturersLines}
+          </td>
+          <!-- Left Column (Kosher, Declarations) -->
+          <td style="width: 50%; vertical-align: top; padding-right: 5mm; border-right: 2px solid #000000; border-left: none; border-top: none; border-bottom: none; text-align: right; font-size: 9pt; line-height: 1.45;">
+            ${kosherHtml}
+            ${declarationsBlock}
+          </td>
+        </tr>
+      </table>
+      
+      <div class="footer-section" style="text-align: center; font-size: 8.5pt; color: #334155; border-top: 1.5px dashed #cbd5e1; padding-top: 3.5mm; margin-top: 4.5mm; font-weight: bold;">
+        תווית מזון תקנית בהתאמה לחוקי משרד הבריאות
+        ${isArabicEnabled ? `<span class="ar-subtext" style="font-size: 8pt; color: #64748b; display: block; margin-top: 1mm; font-weight: normal;">ملصق غذائي متوافق مع لوائح وزارة الصحة</span>` : ''}
+      </div>
+    </div>
+  </div>
+
+  <!-- Embedded Premium Regulatory JSON Data & Exporter Utility -->
+  <script id="label-print-data" type="application/json">
+    ${JSON.stringify(getPrintDataJson(), null, 2)}
+  </script>
+
+  <div id="developer-tools" style="position: fixed; bottom: 15px; left: 15px; right: 15px; background: #0f172a; border: 1.5px solid #334155; color: #e2e8f0; padding: 12px 18px; border-radius: 12px; font-family: system-ui, -apple-system, sans-serif; font-size: 11px; z-index: 10000; box-shadow: 0 10px 25px -5px rgba(0,0,0,0.3); display: flex; align-items: center; justify-content: space-between; gap: 15px; direction: rtl; text-align: right;">
+    <div>
+      <span style="font-weight: 800; color: #10b981; font-size: 12px; display: block; margin-bottom: 2px;">נתוני הדפסה מלאים מוטמעים בהצלחה! ✅</span>
+      <span style="color: #94a3b8;">קובץ ה-HTML מכיל תגית script עם מבנה ה-JSON המלא של התווית והמדבקות בפורמט וקטורי (SVG).</span>
+    </div>
+    <button onclick="downloadEmbeddedJson()" style="background: #10b981; color: white; border: none; padding: 8px 16px; border-radius: 8px; cursor: pointer; font-weight: bold; font-size: 12px; transition: all 0.2s; white-space: nowrap;">הורד קובץ נתוני JSON 📂</button>
+  </div>
+
+  <script>
+    function downloadEmbeddedJson() {
+      const raw = document.getElementById("label-print-data").textContent;
+      const blob = new Blob([raw], { type: "application/json;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "נתוני_הדפסה_תווית_${recipeName || 'מדבקה'}.json";
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }
+  </script>
+</body>
+</html>`;
+
+    const blob = new Blob([htmlPayload], { type: 'text/html;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `תווית_מזון_${recipeName || 'חדשה'}_${Date.now()}.html`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   };
 
   const translateUnit = (unit: string) => {
@@ -3216,484 +4589,6 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
             </div>
           </div>
 
-          <div className="flex flex-col gap-6 w-full lg:w-auto font-sans">
-            {/* Packaging Specification Section */}
-            <div className="bg-stone-50/50 p-6 rounded-3xl border border-stone-200/50 shadow-inner">
-              <div className="flex flex-col gap-4">
-                <div className="flex items-center justify-between mb-2">
-                  <div className="flex items-center gap-2">
-                    <Maximize2 className="w-4 h-4 text-emerald-600" />
-                    <h5 className="text-xs font-black text-stone-900 uppercase tracking-widest">הגדר את גודל המדבקה באריזה</h5>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={handleAiRecommend}
-                      disabled={isAiRecommending || !recipeName}
-                      className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 text-white rounded-xl text-[10px] font-black uppercase tracking-widest hover:scale-105 active:scale-95 transition-all shadow-lg shadow-emerald-100 disabled:opacity-50 disabled:scale-100"
-                      title={!recipeName ? "נדרש שם מוצר להמלצת AI" : "המלצת AI לגודל מדבקה באריזה"}
-                    >
-                      {isAiRecommending ? <Loader2 className="w-3 h-3 animate-spin" /> : <Sparkles className="w-3 h-3" />}
-                      המלצת AI
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowPackagingRules(!showPackagingRules)}
-                      className={`p-2 rounded-xl border transition-all ${
-                        showPackagingRules 
-                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200' 
-                          : 'text-stone-400 hover:text-stone-600 border-stone-200 bg-white hover:bg-stone-50'
-                      }`}
-                      title="הסבר על כללי המלצת ה-AI לגודל המדבקה באריזה"
-                    >
-                      <Eye className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-
-                <AnimatePresence>
-                  {showPackagingRules && (
-                    <motion.div
-                      initial={{ opacity: 0, height: 0 }}
-                      animate={{ opacity: 1, height: 'auto' }}
-                      exit={{ opacity: 0, height: 0 }}
-                      className="overflow-hidden"
-                    >
-                      <div className="bg-emerald-50/40 border border-emerald-100/60 p-4 rounded-2xl text-right">
-                        <h6 className="text-[11px] font-black text-emerald-800 mb-1.5 flex items-center gap-1.5">
-                          <Eye className="w-3.5 h-3.5" />
-                          כללי המלצת AI להגדרת גודל המדבקה באריזה:
-                        </h6>
-                        <ul className="text-[10px] text-emerald-700/90 leading-relaxed font-semibold list-disc list-inside space-y-1">
-                          <li><strong className="text-emerald-900">גזירת גודל מדבקה ותקן סימון:</strong> ה-AI מנתח את מוצר המזון ואומד את שמידות המדבקה ושטח הפנים הנדרש עבור הצגת המידע לפי תקן 1145 לגבי גובה האותיות בעברית של שם המוצר.</li>
-                          <li><strong className="text-emerald-950">גובה אות מינימלי חוקי (font-size):</strong> מעבר לרמת שטח תווית מסוים, נדרש גובה אותיות של לפחות 1.5-4 מ"מ על מנת לשמור על קריאות מלאה ותאימות מלאה לדרישות התקן.</li>
-                        </ul>
-                      </div>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="flex flex-col gap-1.5">
-                    <label className="text-[10px] font-black text-stone-400 uppercase tracking-widest block font-sans">רוחב המדבקה (מ"מ)</label>
-                    <input 
-                      type="number" 
-                      value={flatDims.width || ''} 
-                      onChange={(e) => setFlatDims({ ...flatDims, width: parseFloat(e.target.value) || 0 })}
-                      className="w-full px-4 py-3 bg-white border border-stone-200 rounded-xl text-sm font-bold text-stone-700 focus:ring-2 focus:ring-emerald-500 outline-none transition-all font-sans"
-                      placeholder="0"
-                    />
-                  </div>
-                  <div className="flex flex-col gap-1.5">
-                    <label className="text-[10px] font-black text-stone-400 uppercase tracking-widest block font-sans">גובה המדבקה (מ"מ)</label>
-                    <input 
-                      type="number" 
-                      value={flatDims.height || ''} 
-                      onChange={(e) => setFlatDims({ ...flatDims, height: parseFloat(e.target.value) || 0 })}
-                      className="w-full px-4 py-3 bg-white border border-stone-200 rounded-xl text-sm font-bold text-stone-700 focus:ring-2 focus:ring-emerald-500 outline-none transition-all"
-                      placeholder="0"
-                    />
-                  </div>
-                </div>
-
-                {/* Surface Area Display */}
-                <div className="flex items-center justify-between gap-3 pt-2 border-t border-stone-200/50 mt-2">
-                  <div className="flex items-center gap-2 italic">
-                    <span className="text-[10px] font-bold text-stone-400 uppercase">שטח המדבקה המחושב:</span>
-                    <span className="text-sm font-black text-emerald-600 tabular-nums">
-                      {(() => {
-                        const areaMm2 = flatDims.width * flatDims.height;
-                        const areaCm2 = areaMm2 / 100;
-                        return `${areaCm2.toFixed(1)} סמ"ר`;
-                      })()}
-                    </span>
-                  </div>
-                </div>
-
-                {/* export actions */}
-                <div className="grid grid-cols-2 gap-3 mt-4 pt-4 border-t border-stone-200/50">
-                  <button
-                    type="button"
-                    onClick={handleExportSimulationPDF}
-                    disabled={isSaving}
-                    className="flex items-center justify-center gap-2 px-3 py-2.5 bg-stone-900 hover:bg-stone-850 text-white rounded-xl font-black text-[10px] md:text-xs shadow-md shadow-stone-200/50 transition-all hover:scale-[1.02] active:scale-95 disabled:opacity-50 transform"
-                    title="שמור את המדבקה בגודל וקנה המידה המדוייק כפי שמוגדר בסימולציה הנוכחית בפורמט PDF"
-                  >
-                    {isSaving ? (
-                      <>
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        <span>מייצא...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Download className="w-3.5 h-3.5 animate-bounce text-emerald-400" />
-                        <span>הורד מדבקה (PDF) 📥</span>
-                      </>
-                    )}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleDownloadSVG}
-                    className="flex flex-row items-center justify-center gap-2 px-3 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl font-black text-[10px] md:text-xs shadow-md shadow-emerald-100 transition-all hover:scale-[1.02] active:scale-95 transform"
-                    title="שמור והורד את המדבקה כקובץ וקטורי SVG איכותי קריספ"
-                  >
-                    <Download className="w-3.5 h-3.5 animate-bounce text-emerald-200" />
-                    <span>הורד מדבקה (SVG) 📥</span>
-                  </button>
-                </div>
-
-                {/* 1:1 Sticker Preview Desk with Rulers & Drag-to-Resize */}
-                <div className="mt-4 space-y-3" dir="rtl">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-black text-stone-500 uppercase">תצוגת סימולציית מדבקה (Rulers & Scale)</span>
-                    <div className="flex items-center gap-1 bg-white border border-stone-200 rounded-xl p-1 shadow-sm">
-                      <button
-                        type="button"
-                        onClick={() => setPxPerMm(1.0)}
-                        className={`px-2 py-1 text-[9px] font-black rounded-lg transition-all ${
-                          pxPerMm === 1.0 ? 'bg-stone-900 text-white' : 'text-stone-500 hover:bg-stone-50'
-                        }`}
-                        title="DPI נמוך / חצי גודל"
-                      >
-                        1.0x
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setPxPerMm(2.0)}
-                        className={`px-2 py-1 text-[9px] font-black rounded-lg transition-all ${
-                          pxPerMm === 2.0 ? 'bg-stone-900 text-white' : 'text-stone-500 hover:bg-stone-50'
-                        }`}
-                        title="ברירת מחדל"
-                      >
-                        2.0x
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setPxPerMm(3.0)}
-                        className={`px-2 py-1 text-[9px] font-black rounded-lg transition-all ${
-                          pxPerMm === 3.0 ? 'bg-stone-900 text-white' : 'text-stone-500 hover:bg-stone-50'
-                        }`}
-                        title="תצוגה מוגדלת"
-                      >
-                        3.0x
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setPxPerMm(3.78)}
-                        className={`px-2 py-1 text-[9px] font-black rounded-lg transition-all ${
-                          pxPerMm === 3.78 ? 'bg-[#008a45] text-white shadow-sm' : 'text-stone-500 hover:bg-stone-50'
-                        }`}
-                        title="קנה מידה 1:1 פיזי מקורב"
-                      >
-                        גודל אמיתי 1:1
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* The Cutting Mat / Blueprint Area */}
-                  <div 
-                    className="relative w-full overflow-auto bg-[#1b251d] border-2 border-[#161c18] rounded-2xl shadow-inner select-none p-2 shrink-0 flex items-start justify-start animate-fade-in"
-                    style={{ 
-                      minHeight: '340px',
-                      backgroundImage: 'radial-gradient(#293a2c 1.5px, transparent 1.5px)',
-                      backgroundSize: '15px 15px',
-                    }}
-                  >
-                    {/* Horizontal Ruler on Mat top */}
-                    <div className="sticky top-0 left-0 right-0 h-9 border-b-2 border-stone-800 bg-stone-950 flex items-center z-30 select-none overflow-hidden text-white">
-                      <div className="w-10 shrink-0 text-[10px] font-mono font-black text-amber-400 border-r-2 border-stone-800 h-full flex items-center justify-center bg-stone-900 font-sans">mm</div>
-                      <div className="relative flex-1 h-full">
-                        {Array.from({ length: 61 }).map((_, idx) => {
-                          const mmVal = idx * 5;
-                          const leftPos = mmVal * pxPerMm;
-                          const isMajor = mmVal % 50 === 0;
-                          const isMedium = mmVal % 10 === 0 && !isMajor;
-                          return (
-                            <div 
-                              key={`ruler-h-${idx}`} 
-                              className="absolute bottom-0 flex flex-col items-center"
-                              style={{ left: `${leftPos}px` }}
-                            >
-                              <div 
-                                className={`${isMajor ? 'bg-amber-400 w-[2px]' : isMedium ? 'bg-stone-300 w-[1px]' : 'bg-stone-600 w-[1px]'}`} 
-                                style={{ height: isMajor ? '12px' : isMedium ? '8px' : '5px' }} 
-                              />
-                              {(isMedium || isMajor) && (
-                                <span className={`text-[9px] font-mono font-bold leading-none absolute bottom-4.5 ${isMajor ? 'text-amber-400 font-black' : 'text-stone-300'}`}>
-                                  {mmVal}
-                                </span>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    {/* Vertical Ruler on Mat left */}
-                    <div className="sticky left-0 top-0 bottom-0 w-10 border-r-2 border-stone-800 bg-stone-950 flex flex-col items-center z-30 select-none overflow-hidden text-white">
-                      <div className="h-9 shrink-0 w-full border-b-2 border-stone-800 flex items-center justify-center text-[10px] font-mono font-black text-amber-400 bg-stone-900 font-sans">mm</div>
-                      <div className="relative flex-1 w-full text-right" style={{ minHeight: '300px' }}>
-                        {Array.from({ length: 61 }).map((_, idx) => {
-                          const mmVal = idx * 5;
-                          const topPos = mmVal * pxPerMm;
-                          const isMajor = mmVal % 50 === 0;
-                          const isMedium = mmVal % 10 === 0 && !isMajor;
-                          return (
-                            <div 
-                              key={`ruler-v-${idx}`} 
-                              className="absolute left-0 right-0 flex items-center justify-end"
-                              style={{ top: `${topPos}px` }}
-                            >
-                              {(isMedium || isMajor) && (
-                                <span className={`text-[9px] font-mono font-bold leading-none absolute right-4.5 ${isMajor ? 'text-amber-400 font-black' : 'text-stone-300'}`}>
-                                  {mmVal}
-                                </span>
-                              )}
-                              <div 
-                                className={`${isMajor ? 'bg-amber-400 h-[2px]' : isMedium ? 'bg-stone-300 h-[1px]' : 'bg-stone-600 h-[1px]'}`} 
-                                style={{ width: isMajor ? '12px' : isMedium ? '8px' : '5px' }} 
-                              />
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    {/* Content Desk Area */}
-                    <div className="relative flex-1 p-6" style={{ minWidth: `${(flatDims.width || 120) * pxPerMm + 40}px`, minHeight: `${(flatDims.height || 120) * pxPerMm + 40}px` }}>
-                      {/* The Sticker Label Representation */}
-                      <div 
-                        id="sticker-simulation-box"
-                        className={`relative bg-white text-stone-900 border border-stone-300 rounded-sm shadow-2xl transition-shadow flex flex-col justify-between overflow-hidden cursor-default ${isResizing ? 'ring-2 ring-emerald-500/50 shadow-emerald-950/10' : ''}`}
-                        style={{ 
-                          width: `${(flatDims.width || 80) * pxPerMm}px`, 
-                          height: `${(flatDims.height || 60) * pxPerMm}px`,
-                        }}
-                      >
-                        {/* Interactive rulers inside the sticker to clearly outline current size */}
-                        <div className="absolute top-1 left-2 right-2 flex items-center justify-between text-[8px] font-bold text-stone-400 select-none pointer-events-none border-b border-stone-100 pb-0.5 animate-pulse z-30" dir="ltr">
-                          <span>W: {flatDims.width} mm</span>
-                          <span>H: {flatDims.height} mm</span>
-                        </div>
-
-                        {/* Actual preview label content scaled to physical millimeters bounds */}
-                        {(() => {
-                          const stickerScaleFactor = Math.max(0.15, pxPerMm / 3.8);
-                          return (
-                            <div 
-                              className="text-right font-sans select-text pointer-events-auto overflow-y-auto overflow-x-hidden p-3 pt-6 w-full h-full flex flex-col justify-start pb-8 custom-sticker-scrollbar"
-                              style={{ 
-                                fontSize: `${12 * stickerScaleFactor}px`,
-                                lineHeight: '1.4',
-                                direction: 'rtl',
-                              }}
-                            >
-                              {/* Product name & metadata header */}
-                              <div 
-                                className="text-center pb-2 border-b-2 border-black" 
-                                style={{ 
-                                  borderBottomWidth: `${2 * stickerScaleFactor}px`, 
-                                  marginBottom: `${10 * stickerScaleFactor}px` 
-                                }}
-                              >
-                                <h3 className="font-black text-stone-950 leading-normal" style={{ fontSize: `${20 * stickerScaleFactor}px` }}>
-                                  {recipeName || "שם מוצר"}
-                                </h3>
-                                {isArabicEnabled && arabicName && (
-                                  <h4 className="text-stone-500 font-bold" style={{ fontSize: `${12 * stickerScaleFactor}px`, marginTop: `${1 * stickerScaleFactor}px` }} dir="rtl">
-                                    {arabicName}
-                                  </h4>
-                                )}
-                                <div className="font-bold text-stone-600 tracking-tight" style={{ fontSize: `${11 * stickerScaleFactor}px`, marginTop: `${3 * stickerScaleFactor}px` }}>
-                                  תכולה נטו: {netWeight || totalWeight} {isLiquid ? 'מ"ל' : 'גרם'}
-                                </div>
-                              </div>
-
-                              {/* Ingredients list & Allergens list */}
-                              <div style={{ display: 'flex', flexDirection: 'column', gap: `${8 * stickerScaleFactor}px`, marginBottom: `${8 * stickerScaleFactor}px` }}>
-                                {renderIngredientsList(false, stickerScaleFactor)}
-                                {renderAllergensList(false, stickerScaleFactor)}
-                              </div>
-
-                              {/* Nutrition facts table */}
-                              {isPrintLabelEnabled && (
-                                <div 
-                                  className="bg-white overflow-hidden border border-black"
-                                  style={{ 
-                                    borderRadius: `${6 * stickerScaleFactor}px`,
-                                    borderWidth: `${1 * stickerScaleFactor}px`,
-                                    marginBottom: `${12 * stickerScaleFactor}px`,
-                                    marginTop: `${8 * stickerScaleFactor}px`
-                                  }}
-                                >
-                                  <table 
-                                    className="w-full border-collapse" 
-                                    dir="rtl"
-                                    style={{ fontSize: `${10 * stickerScaleFactor}px` }}
-                                  >
-                                    <thead>
-                                      <tr style={{ borderBottom: `${2 * stickerScaleFactor}px solid black` }}>
-                                        <th 
-                                          key="sticker-table-hdr-main" 
-                                          className="text-right font-black bg-stone-50/50"
-                                          style={{ padding: `${5 * stickerScaleFactor}px ${6 * stickerScaleFactor}px` }}
-                                        >
-                                          <div className="flex flex-col">
-                                            <span>סימון תזונתי</span>
-                                            {isArabicEnabled && <span style={{ fontSize: `${7 * stickerScaleFactor}px`, color: '#666', fontWeight: 'normal' }}>بطاقة المعلومات الغذائية</span>}
-                                          </div>
-                                        </th>
-                                        {displayServingSizes.map((item, sIdx) => {
-                                          return (
-                                            <th 
-                                              key={`sticker-serving-head-${item.id || sIdx}-${sIdx}`} 
-                                              className="text-center font-black"
-                                              style={{ 
-                                                padding: `${5 * stickerScaleFactor}px ${6 * stickerScaleFactor}px`,
-                                                borderLeft: `${1 * stickerScaleFactor}px solid rgba(0,0,0,0.1)`,
-                                                fontSize: `${8.5 * stickerScaleFactor}px`
-                                              }}
-                                            >
-                                              <span className="whitespace-pre-line">{item.label}</span>
-                                            </th>
-                                          );
-                                        })}
-                                      </tr>
-                                    </thead>
-                                    <tbody>
-                                      {allDisplayItems.map((req, rIdx) => {
-                                        const unitHe = translateUnit(req.unit);
-                                        const val100 = getLabelValue(req as LabelRequirement, 100);
-                                        
-                                        if (val100 === null) return null;
-
-                                        const nutrient = ALL_NUTRIENTS.find(n => n.labelHe === req.item_he);
-                                        const labelAr = nutrient?.labelAr;
-
-                                        return (
-                                          <tr 
-                                            key={`sticker-row-${req.item_he}-${req.unit}-${rIdx}`} 
-                                            style={{ 
-                                              borderBottom: `${1 * stickerScaleFactor}px solid rgba(0,0,0,0.1)`,
-                                              fontWeight: req.is_child ? 'normal' : 'bold',
-                                            }}
-                                          >
-                                            <td 
-                                              style={{ 
-                                                padding: `${4 * stickerScaleFactor}px ${6 * stickerScaleFactor}px`,
-                                                paddingRight: req.is_child ? `${16 * stickerScaleFactor}px` : `${6 * stickerScaleFactor}px`,
-                                              }}
-                                            >
-                                              <div className="flex items-center justify-between gap-1">
-                                                <div className="flex flex-col">
-                                                  {(() => {
-                                                    if (req.is_child) {
-                                                      const idx_in_all = allDisplayItems.findIndex(item => item.item_he === req.item_he);
-                                                      const prevItems = allDisplayItems.slice(0, idx_in_all).reverse();
-                                                      const parent = prevItems.find(item => !item.is_child);
-                                                      const isFirstChild = !prevItems[0]?.is_child;
-                                                      
-                                                      if (isFirstChild && parent) {
-                                                        const parentName = String(parent.item_he);
-                                                        const prefix = parentName.includes('פחמימות') ? 'מתוכן:' : 'מתוכם:';
-                                                        const prefixAr = 'منها:';
-                                                        return (
-                                                          <div className="flex items-center gap-1 mb-0.5">
-                                                            <span className="font-black text-stone-950" style={{ fontSize: `${9 * stickerScaleFactor}px` }}>{prefix}</span>
-                                                            {isArabicEnabled && <span className="font-bold text-stone-500" style={{ fontSize: `${9 * stickerScaleFactor}px` }}>{prefixAr}</span>}
-                                                          </div>
-                                                        );
-                                                      }
-                                                    }
-                                                    return null;
-                                                  })()}
-                                                  <span>
-                                                    {String(req.item_he).includes(`(${unitHe})`) ? String(req.item_he) : `${req.item_he}${unitHe ? ` (${unitHe})` : ''}`}
-                                                  </span>
-                                                </div>
-                                                {isArabicEnabled && labelAr && (
-                                                  <span className="text-stone-400 font-bold whitespace-nowrap" dir="rtl" style={{ fontSize: `${7.5 * stickerScaleFactor}px` }}>
-                                                    {labelAr} {nutrient?.unitAr ? `(${nutrient.unitAr})` : ''}
-                                                  </span>
-                                                )}
-                                              </div>
-                                            </td>
-                                            {displayServingSizes.map((item, sIdx) => {
-                                              return (
-                                                <td 
-                                                  key={`sticker-val-${item.id || sIdx}-${sIdx}`} 
-                                                  className="text-center whitespace-nowrap"
-                                                  style={{ 
-                                                    padding: `${4 * stickerScaleFactor}px ${6 * stickerScaleFactor}px`,
-                                                    borderLeft: `${1 * stickerScaleFactor}px solid rgba(0,0,0,0.05)`,
-                                                  }} 
-                                                  dir="ltr"
-                                                >
-                                                  <span>{getLabelValue(req as LabelRequirement, item.size) || '-'}</span>
-                                                </td>
-                                              );
-                                            })}
-                                          </tr>
-                                        );
-                                      })}
-                                    </tbody>
-                                  </table>
-                                  {renderFopStamps(true, stickerScaleFactor)}
-                                </div>
-                              )}
-
-                              {/* Regulation stamps & certifications */}
-                              <div style={{ display: 'flex', flexDirection: 'column', gap: `${8 * stickerScaleFactor}px`, marginTop: `${8 * stickerScaleFactor}px` }}>
-                                {renderKosherInfo(false, stickerScaleFactor)}
-                                {renderManufacturerInfo(false, stickerScaleFactor)}
-                                {renderShelfLifeLabelBlock(false, stickerScaleFactor)}
-                                {renderCategorizedDeclarations(false, stickerScaleFactor)}
-                              </div>
-
-                              {/* Disclaimer/Footer */}
-                              <div 
-                                className="border-t border-black text-center mt-3 pt-2 text-stone-500 italic"
-                                style={{ 
-                                  borderTopWidth: `${1 * stickerScaleFactor}px`,
-                                  marginTop: `${12 * stickerScaleFactor}px`,
-                                  paddingTop: `${6 * stickerScaleFactor}px`,
-                                  fontSize: `${7.5 * stickerScaleFactor}px`
-                                }}
-                              >
-                                * הערכים המחושבים עשויים להשתנות בהתאם לתהליך הייצור ויחסי הנוזלים במוצר המוגמר.
-                              </div>
-                            </div>
-                          );
-                        })()}
-
-                        {/* Drag and drop Resize handles */}
-                        <div 
-                          className="absolute bottom-0 right-0 w-6 h-6 cursor-se-resize flex items-end justify-end p-1 select-none group/handle z-30"
-                          onMouseDown={startResize}
-                          onTouchStart={startResize}
-                          title="גרור כדי להגדיל או להקטין את המדבקה"
-                        >
-                          <div className="w-3.5 h-3.5 text-stone-400 group-hover/handle:text-emerald-600 transition-colors flex items-center justify-center">
-                            <Maximize2 className="w-3 h-3 rotate-45 transform" />
-                          </div>
-                        </div>
-
-                        {/* Dimensions tag */}
-                        <div className="absolute bottom-1 left-2 pointer-events-none font-bold text-stone-600 text-[9px] bg-stone-50 px-1.5 py-0.5 rounded border border-stone-100 shadow-inner select-none flex items-center gap-1 z-30">
-                          <span className="tabular-nums">{flatDims.width || 80}x{flatDims.height || 60} מ"מ</span>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  <p className="text-[10px] text-stone-400 italic leading-relaxed text-right">
-                    💡 <strong>הוראות שימוש:</strong> ניתן לשנות את גודל המדבקה על ידי הזנת ערכים בשדות הרוחב והגובה למעלה, או על ידי <strong>גרירת הפינה הימנית-תחתונה</strong> של המדבקה ישירות בסימולטור. כפתורי הזום מאפשרים להציג את המדבקה בגודלה האמיתי (1:1 מקורב) או להקטינה לצורך התאמה למסך.
-                  </p>
-                </div>
-              </div>
-            </div>
-          </div>
         </div>
       </div>
 
@@ -3856,6 +4751,33 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
             </div>
           </div>
 
+          {/* Preparation Instructions Preview */}
+          {recipeDescription && recipeDescription.trim() && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <FileText className="w-4 h-4 text-stone-400" />
+                  <h5 className="text-[11px] font-black text-stone-600 uppercase tracking-widest">הדפסת הוראות הכנה</h5>
+                </div>
+                <label className="flex items-center gap-2 cursor-pointer group">
+                  <div className="relative">
+                    <input 
+                      type="checkbox" 
+                      checked={isPrintPreparationInstructionsEnabled} 
+                      onChange={(e) => setIsPrintPreparationInstructionsEnabled?.(e.target.checked)}
+                      className="sr-only peer"
+                    />
+                    <div className="w-8 h-4.5 bg-stone-100 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-0.5 after:left-[2px] after:bg-white after:rounded-full after:h-3.5 after:w-3.5 after:transition-all peer-checked:bg-emerald-600 shadow-inner"></div>
+                  </div>
+                  <span className="text-[10px] font-black text-stone-400 uppercase tracking-tighter">פעיל להדפסה</span>
+                </label>
+              </div>
+              <div className={`bg-stone-50/50 p-5 rounded-2xl border border-stone-100 shadow-sm transition-all ${!isPrintPreparationInstructionsEnabled ? 'opacity-40 grayscale' : ''}`}>
+                {renderPreparationInstructions()}
+              </div>
+            </div>
+          )}
+
           {/* Allergens List Preview */}
           <div className="space-y-4">
             <div className="flex items-center justify-between">
@@ -3983,6 +4905,33 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
             <div className={`bg-stone-50/50 p-5 rounded-2xl border border-stone-100 shadow-sm transition-all min-h-[80px] flex items-center ${!isPrintEntitiesEnabled ? 'opacity-40 grayscale' : ''}`}>
                <p className="text-[11px] font-bold text-stone-500 italic leading-relaxed">
                  {isPrintEntitiesEnabled ? 'פרטי יצרן/משווק/ארץ ייצור יצורפו להדפסה' : 'פרטי עסק לא יודפסו'}
+               </p>
+            </div>
+          </div>
+
+          {/* FOP Stickers Print Toggle */}
+          <div className="space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-stone-400" />
+                <h5 className="text-[11px] font-black text-stone-600 uppercase tracking-widest">הדפסת סמלים אדומים וירוקים</h5>
+              </div>
+              <label className="flex items-center gap-2 cursor-pointer group">
+                <div className="relative">
+                  <input 
+                    type="checkbox" 
+                    checked={isPrintFopEnabled} 
+                    onChange={(e) => setIsPrintFopEnabled?.(e.target.checked)}
+                    className="sr-only peer"
+                  />
+                  <div className="w-8 h-4.5 bg-stone-100 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-0.5 after:left-[2px] after:bg-white after:rounded-full after:h-3.5 after:w-3.5 after:transition-all peer-checked:bg-emerald-600 shadow-inner"></div>
+                </div>
+                <span className="text-[10px] font-black text-stone-400 uppercase tracking-tighter">פעיל להדפסה</span>
+              </label>
+            </div>
+            <div className={`bg-stone-50/50 p-5 rounded-2xl border border-stone-100 shadow-sm transition-all min-h-[80px] flex items-center ${!isPrintFopEnabled ? 'opacity-40 grayscale' : ''}`}>
+               <p className="text-[11px] font-bold text-stone-500 italic leading-relaxed">
+                 {isPrintFopEnabled ? 'סמלי בריאות אדומים וירוקים יצורפו להדפסה (אם המתכון חורג או אם סומן ידנית)' : 'סמלי בריאות אדומים וירוקים לא יודפסו'}
                </p>
             </div>
           </div>
@@ -4519,6 +5468,29 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
                           <FileCode className="w-4.5 h-4.5" />
                           <span>תצוגת SVG וקטורית להורדה</span>
                         </button>
+
+                        {viewMode === 'html' && (
+                          <div className="flex items-center">
+                            {isSaving ? (
+                              <span className="flex items-center gap-2 text-stone-400 font-bold text-sm">
+                                <Loader2 className="w-4 h-4 animate-spin text-emerald-600" />
+                                <span>מייצר קובץ PDF...</span>
+                              </span>
+                            ) : (
+                              <a
+                                href="#"
+                                onClick={(e) => {
+                                  e.preventDefault();
+                                  handleDownloadPDF();
+                                }}
+                                className="text-emerald-600 hover:text-emerald-700 font-extrabold text-sm underline flex items-center gap-1.5 transition-all"
+                              >
+                                <Download className="w-4 h-4 text-emerald-600 animate-bounce" />
+                                <span>קישור ישיר להורדת קובץ ה-PDF המובנה 📥</span>
+                              </a>
+                            )}
+                          </div>
+                        )}
                       </div>
 
                       {/* Sizing controls bar for dynamic zoom */}
@@ -4618,6 +5590,7 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
 
                                 <div style={{ display: 'flex', flexDirection: 'column', gap: `${16 * zoomLevel}px`, marginBottom: `${16 * zoomLevel}px` }}>
                                    {renderIngredientsList(false, zoomLevel)}
+                                   {renderPreparationInstructions(false, zoomLevel)}
                                    {renderAllergensList(false, zoomLevel)}
                                 </div>
                                    
@@ -4768,6 +5741,34 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
                                   {renderManufacturerInfo(false, zoomLevel)}
                                   {renderShelfLifeLabelBlock(false, zoomLevel)}
                                   {renderCategorizedDeclarations(false, zoomLevel)}
+                                </div>
+
+                                {/* Convert HTML view to PDF download action bar */}
+                                <div className="mt-8 pt-6 border-t border-stone-100 flex flex-col items-center justify-center gap-4 no-print text-center">
+                                  {isSaving ? (
+                                    <div className="flex items-center gap-2 text-stone-500 font-extrabold text-sm sm:text-base">
+                                      <Loader2 className="w-5 h-5 animate-spin text-emerald-600" />
+                                      <span>מייצר קובץ PDF מובנה...</span>
+                                    </div>
+                                  ) : (
+                                    <div className="flex flex-col items-center gap-2">
+                                      <a
+                                        href="#"
+                                        onClick={(e) => {
+                                          e.preventDefault();
+                                          handleDownloadPDF();
+                                        }}
+                                        className="text-emerald-600 hover:text-emerald-700 font-black text-sm sm:text-base underline flex items-center gap-2 transition-all"
+                                      >
+                                        <Download className="w-5 h-5 animate-bounce text-emerald-600" />
+                                        <span>קישור ישיר להורדת קובץ ה-PDF המובנה 📥</span>
+                                      </a>
+                                      <div className="flex flex-col text-center mt-1">
+                                        <span className="text-stone-850 text-sm font-black">מעבד וממיר את התבנית המלאה ל-PDF ללא שוליים מיותרים</span>
+                                        <span className="text-stone-400 text-xs font-bold mt-0.5">קובץ ה-PDF יישמר בתיקיית ההורדות ללא כפתורי הדפסה או תצוגה מפריעים בקובץ.</span>
+                                      </div>
+                                    </div>
+                                  )}
                                 </div>
                               </>
                             )}
@@ -4973,7 +5974,10 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
                       </p>
                     </div>
 
+                    {renderFopStamps(false, 1)}
+
                     {renderIngredientsList(false, 1)}
+                    {renderPreparationInstructions(false, 1)}
                     {renderAllergensList(false, 1)}
 
                     <div className="overflow-x-auto no-scrollbar border border-stone-100 rounded-2xl">
@@ -5075,14 +6079,79 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
                       {renderCategorizedDeclarations(false, 1)}
                     </div>
                     
-                    <div className="w-full">
+                    <div className="flex flex-col gap-3 w-full animate-fade-in">
                       <button 
-                        onClick={() => setIsZoomed(true)}
-                        className="w-full py-4 bg-emerald-600 text-white rounded-2xl font-black text-sm flex items-center justify-center gap-3 hover:bg-emerald-700 transition-all shadow-lg shadow-emerald-100"
+                        type="button"
+                        onClick={handleDownloadHTML}
+                        className="py-4 bg-stone-900 text-white rounded-2xl font-black text-sm flex items-center justify-center gap-3 hover:bg-stone-850 transition-all shadow-lg active:scale-95"
                       >
-                        פתיחה במסך מלא לעריכה והדפסה
-                        <Maximize2 className="w-5 h-5" />
+                        <FileCode className="w-5 h-5 text-emerald-400" />
+                        <span>שמור כקובץ HTML 🌐</span>
                       </button>
+
+                      <button 
+                        type="button"
+                        onClick={() => setShowJsonViewer(!showJsonViewer)}
+                        className={`py-3 px-4 rounded-xl font-bold text-xs flex items-center justify-center gap-2 border transition-all active:scale-95 ${showJsonViewer ? 'bg-amber-50 border-amber-300 text-amber-700' : 'bg-stone-100 hover:bg-stone-200 border-stone-200 text-stone-700'}`}
+                      >
+                        <Database className="w-4 h-4 text-emerald-600 animate-pulse" />
+                        <span>{showJsonViewer ? 'הסתר נתוני הדפסה (JSON) 📂' : 'הצג נתוני הדפסה מלאים כ-JSON 📂'}</span>
+                      </button>
+
+                      {showJsonViewer && (
+                        <div className="bg-stone-950 border border-stone-800 rounded-2xl p-4 text-white text-right space-y-3 transition-all animate-fade-in">
+                          <div className="flex items-center justify-between border-b border-stone-850 pb-2">
+                            <span className="text-[10px] font-bold text-stone-500 uppercase tracking-wider">נתוני הדפסה בפורמט JSON תקני</span>
+                            <div className="flex gap-2">
+                              <button 
+                                type="button"
+                                onClick={() => {
+                                  try {
+                                    navigator.clipboard.writeText(JSON.stringify(getPrintDataJson(), null, 2));
+                                    setJsonCopySuccess(true);
+                                    setTimeout(() => setJsonCopySuccess(false), 2000);
+                                  } catch (e) {
+                                    console.error("Clipboard copy failed:", e);
+                                  }
+                                }}
+                                className="bg-stone-800 hover:bg-stone-700 text-white px-2.5 py-1 text-[11px] font-bold rounded-lg flex items-center gap-1 transition-all"
+                              >
+                                <span>{jsonCopySuccess ? 'הועתק! ✓' : 'העתק 📋'}</span>
+                              </button>
+                            </div>
+                          </div>
+                          <p className="text-[11px] text-stone-400 font-bold leading-relaxed">
+                            קובץ JSON זה מכיל את כל נתוני המותג, הרכיבים, סימון האזהרה והאלרגנים, ערכי הטבלה, תנאי אחסון, כתובות היצרנים, והצהרות חובה כולל קוד ה-SVG של המדבקות.
+                          </p>
+                          <pre dir="ltr" className="font-mono text-[10px] text-teal-400 bg-black/50 p-3 rounded-xl max-h-[180px] overflow-auto select-all text-left border border-white/5">
+                            {JSON.stringify(getPrintDataJson(), null, 2)}
+                          </pre>
+                        </div>
+                      )}
+                      
+                      <div className="pt-2 border-t border-stone-100 flex flex-col items-center gap-1.5 text-center">
+                        {isSaving ? (
+                          <div className="flex items-center gap-2 text-stone-500 font-extrabold text-sm">
+                            <Loader2 className="w-5 h-5 animate-spin text-emerald-600" />
+                            <span>מייצר קובץ PDF...</span>
+                          </div>
+                        ) : (
+                          <>
+                            <a
+                              href="#"
+                              onClick={(e) => {
+                                e.preventDefault();
+                                handleDownloadPDF();
+                              }}
+                              className="text-emerald-600 hover:text-emerald-700 font-black text-sm underline flex items-center gap-1.5 transition-all"
+                            >
+                              <Download className="w-4 h-4 text-emerald-600 animate-bounce" />
+                              <span>קישור ישיר להורדת קובץ ה-PDF המובנה 📥</span>
+                            </a>
+                            <span className="text-stone-400 text-[10px] font-bold">הורדה ישירה ללא פתיחת דיאלוג הדפסה של הדפדפן</span>
+                          </>
+                        )}
+                      </div>
                     </div>
                   </div>
                 ) : (
@@ -5091,7 +6160,7 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
                     <div className="flex items-center justify-between border-b-2 border-black pb-3">
                       <div className="flex items-center gap-2">
                         <div className="w-8 h-8 bg-emerald-500 rounded-lg flex items-center justify-center text-white">
-                          <Maximize2 className="w-4 h-4" />
+                          <ChevronDown className="w-4 h-4" />
                         </div>
                       </div>
                       <ChevronUp className="w-5 h-5 text-stone-300 group-hover:text-emerald-500 group-hover:-translate-y-1 transition-all" />
@@ -5124,10 +6193,22 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
                       })}
                     </div>
 
+                    {/* Active print details in short view too */}
+                    <div className="space-y-4 border-t border-stone-100 pt-4">
+                      {renderFopStamps(false, 1)}
+                      {renderIngredientsList(false, 1)}
+                      {renderPreparationInstructions(false, 1)}
+                      {renderAllergensList(false, 1)}
+                      {renderKosherInfo(false, 1)}
+                      {renderManufacturerInfo(false, 1)}
+                      {renderShelfLifeLabelBlock(false, 1)}
+                      {renderCategorizedDeclarations(false, 1)}
+                    </div>
+
                     <div className="pt-4 border-t border-stone-100">
                       <button className="w-full py-3 bg-stone-900 text-white rounded-xl text-xs font-black flex items-center justify-center gap-2 group-hover:bg-emerald-600 transition-colors">
                         צפה בתווית המלאה
-                        <Maximize2 className="w-3 h-3" />
+                        <ChevronDown className="w-3.5 h-3.5 animate-bounce" />
                       </button>
                     </div>
                   </div>

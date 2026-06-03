@@ -5,6 +5,8 @@ import { fileURLToPath } from "url";
 import { GoogleGenAI, Type } from "@google/genai";
 import dotenv from "dotenv";
 import moduleLib from "module";
+import fs from "fs";
+import { exec } from "child_process";
 
 dotenv.config();
 
@@ -85,6 +87,8 @@ async function retryWithBackoff<T>(fn: () => Promise<T>, maxRetries = 3): Promis
 // Pure JS Database Mock for Serverless/Vercel environments without native compile flags
 class MockDatabase {
   private data: any[] = [];
+  private markingData: any[] = [];
+  private markingIdCounter: number = 1;
   
   constructor(dbPath: string) {
     console.log(`[MockDatabase] Active - Using pure JS in-memory database for: ${dbPath}`);
@@ -93,6 +97,9 @@ class MockDatabase {
   exec(sql: string) {
     if (sql.includes("DELETE FROM label_font_standards")) {
       this.data = [];
+    }
+    if (sql.includes("DELETE FROM minimal_nutrition_marking_values")) {
+      this.markingData = [];
     }
     return this;
   }
@@ -165,8 +172,70 @@ class MockDatabase {
       };
     }
 
+    if (lowerSql.includes("select count(*) as count from minimal_nutrition_marking_values")) {
+      return {
+        get: (...args: any[]) => {
+          const name = args[0];
+          if (name) {
+            const hasName = self.markingData.some(r => r.nutrient_name === name);
+            return { count: hasName ? 1 : 0 };
+          }
+          return { count: self.markingData.length };
+        }
+      };
+    }
+    
+    if (lowerSql.includes("insert into minimal_nutrition_marking_values")) {
+      return {
+        run: (...args: any[]) => {
+          const [nutrient_name, minimal_marking_value] = args;
+          const id = self.markingIdCounter++;
+          self.markingData.push({
+            id,
+            nutrient_name,
+            minimal_marking_value
+          });
+          return { changes: 1, lastInsertRowid: id };
+        }
+      };
+    }
+    
+    if (lowerSql.includes("select * from minimal_nutrition_marking_values")) {
+      return {
+        all: () => {
+          return [...self.markingData];
+        }
+      };
+    }
+    
+    if (lowerSql.includes("update minimal_nutrition_marking_values")) {
+      return {
+        run: (...args: any[]) => {
+          const [nutrient_name, minimal_marking_value, id] = args;
+          const record = self.markingData.find(r => r.id === Number(id));
+          if (record) {
+            record.nutrient_name = nutrient_name;
+            record.minimal_marking_value = minimal_marking_value;
+          }
+          return { changes: record ? 1 : 0 };
+        }
+      };
+    }
+    
+    if (lowerSql.includes("delete from minimal_nutrition_marking_values")) {
+      return {
+        run: (...args: any[]) => {
+          const [id] = args;
+          const prevLen = self.markingData.length;
+          self.markingData = self.markingData.filter(r => r.id !== Number(id));
+          return { changes: prevLen - self.markingData.length };
+        }
+      };
+    }
+
     return {
       run: () => ({ changes: 0 }),
+      get: () => null,
       all: () => []
     };
   }
@@ -249,6 +318,71 @@ const sqliteTransaction = db.transaction((data: any) => {
 });
 sqliteTransaction(standards);
 
+// Create minimal_nutrition_marking_values table as requested
+db.exec(`
+    CREATE TABLE IF NOT EXISTS minimal_nutrition_marking_values (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        nutrient_name TEXT NOT NULL,
+        minimal_marking_value TEXT NOT NULL
+    );
+`);
+
+// Seed or update the table with default standard values securely if they aren't already set
+try {
+  console.log("[Database] Seed synchronization for minimal_nutrition_marking_values...");
+  const seedValues = [
+      ["סך השומנים", "0.5 גרם"],
+      ["חומצות שומן רוויות", "0.1 גרם (או פחות מ-0.1)"],
+      ["חומצות שומן טראנס", "0.5 גרם (או פחות מ-0.5)"],
+      ["כולסטרול", "2.5 מ״ג"],
+      ["נתרן", "5 מ״ג"],
+      ["סך הפחמימות", "0.5 גרם"],
+      ["סוכרים", "0.5 גרם"],
+      ["חלבונים", "0.5 גרם"],
+      ["סיבים תזונתיים", "0.5 גרם (כאשר מצהירים)"],
+      ["רב-כהליים (פוליאולים)", "0.5 גרם"],
+      ["ויטמין A", "100 מק״ג שווי-רטינול"],
+      ["ויטמין D", "0.5 מק״ג כולקלציפרול"],
+      ["ויטמין E", "1 מ״ג שווי-אלפא-טוקופרול"],
+      ["ויטמין K", "8 מק״ג"],
+      ["תיאמין", "0.2 מ״ג"],
+      ["ריבופלאבין", "0.2 מ״ג"],
+      ["ניאצין", "2 מ״ג שווי-חומצה ניקוטינית"],
+      ["ויטמין B6", "0.2 מ״ג"],
+      ["חומצה פולית", "20 מק״ג"],
+      ["ויטמין B12", "0.2 מק״ג"],
+      ["ויטמין C", "6 מ״ג חומצה אסקורבית"],
+      ["ביוטין", "10 מק״ג"],
+      ["חומצה פנטותנית", "0.7 מ״ג"],
+      ["סידן", "80 מ״ג"],
+      ["זרחן", "80 מ״ג"],
+      ["מגנזיום", "35 מ״ג"],
+      ["יוד", "14 מק״ג"],
+      ["ברזל", "1 מ״ג"],
+      ["אבץ", "1.5 מ״ג"],
+      ["סלניום", "7 מק״ג"],
+      ["אשלגן", "200 מ״ג"]
+  ];
+  
+  const checkStmt = db.prepare("SELECT COUNT(*) as count FROM minimal_nutrition_marking_values WHERE nutrient_name = ?");
+  const insertMarking = db.prepare(`
+      INSERT INTO minimal_nutrition_marking_values (nutrient_name, minimal_marking_value)
+      VALUES (?, ?)
+  `);
+
+  const seedTransaction = db.transaction((data: any) => {
+      for (const row of data) {
+          const res = checkStmt.get(row[0]) as { count: number } | null;
+          if (!res || res.count === 0) {
+              insertMarking.run(...row);
+          }
+      }
+  });
+  seedTransaction(seedValues);
+} catch (err: any) {
+  console.error("Failed to seed minimal_nutrition_marking_values table:", err.message);
+}
+
 // API Routes
 app.use(express.json());
 
@@ -292,6 +426,64 @@ app.get("/api/font-standards", (req, res) => {
               id
           );
           
+          res.json({ success: true });
+      } catch (error) {
+          res.status(500).json({ error: (error as Error).message });
+      }
+  });
+
+  // Minimal Nutrition Marking Values API Routes
+  app.get("/api/minimal-marking-values", (req, res) => {
+      try {
+          const values = db.prepare("SELECT * FROM minimal_nutrition_marking_values").all();
+          res.json(values);
+      } catch (error) {
+          res.status(500).json({ error: (error as Error).message });
+      }
+  });
+
+  app.post("/api/minimal-marking-values", (req, res) => {
+      try {
+          const { nutrient_name, minimal_marking_value } = req.body;
+          if (!nutrient_name || !minimal_marking_value) {
+              return res.status(400).json({ error: "Missing required fields: nutrient_name, minimal_marking_value" });
+          }
+          const result = db.prepare(`
+              INSERT INTO minimal_nutrition_marking_values (nutrient_name, minimal_marking_value)
+              VALUES (?, ?)
+          `).run(nutrient_name, minimal_marking_value);
+          res.json({ success: true, id: result.lastInsertRowid });
+      } catch (error) {
+          res.status(500).json({ error: (error as Error).message });
+      }
+  });
+
+  app.put("/api/minimal-marking-values/:id", (req, res) => {
+      try {
+          const { id } = req.params;
+          const { nutrient_name, minimal_marking_value } = req.body;
+          if (!nutrient_name || !minimal_marking_value) {
+              return res.status(400).json({ error: "Missing required fields: nutrient_name, minimal_marking_value" });
+          }
+          db.prepare(`
+              UPDATE minimal_nutrition_marking_values 
+              SET nutrient_name = ?, 
+                  minimal_marking_value = ? 
+              WHERE id = ?
+          `).run(nutrient_name, minimal_marking_value, id);
+          res.json({ success: true });
+      } catch (error) {
+          res.status(500).json({ error: (error as Error).message });
+      }
+  });
+
+  app.delete("/api/minimal-marking-values/:id", (req, res) => {
+      try {
+          const { id } = req.params;
+          db.prepare(`
+              DELETE FROM minimal_nutrition_marking_values 
+              WHERE id = ?
+          `).run(id);
           res.json({ success: true });
       } catch (error) {
           res.status(500).json({ error: (error as Error).message });
@@ -469,6 +661,15 @@ app.get("/api/font-standards", (req, res) => {
       console.error("[Gemini Packaging Error]:", error);
       res.status(error.status || 500).json({ error: error.message });
     }
+  });
+
+  app.post("/api/convert-html-to-pdf", async (req, res) => {
+    // Graceful client-side rendering indicator to prevent server command/installation warnings
+    res.status(200).json({
+      success: false,
+      message: "Please use direct client-side high-fidelity PDF generation.",
+      fallback: true
+    });
   });
 
 async function startServer() {

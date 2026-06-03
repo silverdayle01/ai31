@@ -14,9 +14,60 @@ import {
   ShieldCheck, 
   Layers,
   Copy,
-  Code
+  Code,
+  Plus,
+  Trash2,
+  AlertTriangle,
+  Info
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
+import { ANNEX_II_ALLERGENS } from '../constants/allergens';
+
+export interface RiskSource {
+  id: string;
+  type: string; // 'production_env' | 'supplier' | 'manufacturer' | 'production_line'
+  description: string;
+  allergenIds: string[];
+}
+
+export interface AllergenWorkspace {
+  id: string;
+  name: string;
+  riskSources: RiskSource[];
+}
+
+const DEFAULT_WORKSPACES: AllergenWorkspace[] = [
+  {
+    id: 'ws-1',
+    name: 'סביבת ייצור אומנותית (שוקולד וחלב)',
+    riskSources: [
+      {
+        id: 'rs-1-1',
+        type: 'production_env',
+        description: 'סביבת ייצור משותפת - קו חלבי',
+        allergenIds: ['7', '8'] // חלב, אגוזים
+      },
+      {
+        id: 'rs-1-2',
+        type: 'supplier',
+        description: 'ספק חיצוני ללציטין סויה',
+        allergenIds: ['6'] // סויה
+      }
+    ]
+  },
+  {
+    id: 'ws-2',
+    name: 'קו מאפים ב\' (ללא גלוטן)',
+    riskSources: [
+      {
+        id: 'rs-2-1',
+        type: 'production_line',
+        description: 'תנור שומשום קהה',
+        allergenIds: ['11'] // שומשום
+      }
+    ]
+  }
+];
 
 interface SaaSSettingsProps {
   isAdmin: boolean;
@@ -30,7 +81,7 @@ export const SaaSSettings: React.FC<SaaSSettingsProps> = ({
   userRecipesCount
 }) => {
   // Tabs for the settings panel
-  const [activeSubTab, setActiveSubTab] = useState<'profile' | 'subscription' | 'preferences'>('profile');
+  const [activeSubTab, setActiveSubTab] = useState<'profile' | 'subscription' | 'preferences' | 'workspaces'>('profile');
   
   // Organization settings states (persisted to localStorage)
   const [orgName, setOrgName] = useState(() => localStorage.getItem('saas_org_name') || 'מעבדת פיתוח מזון NutriLabs');
@@ -45,6 +96,22 @@ export const SaaSSettings: React.FC<SaaSSettingsProps> = ({
   const [defaultLang, setDefaultLang] = useState(() => localStorage.getItem('saas_default_lang') || 'he');
   const [aiOnLoad, setAiOnLoad] = useState(() => localStorage.getItem('saas_ai_onload') === 'false' ? false : true);
   const [pdfHeader, setPdfHeader] = useState(() => localStorage.getItem('saas_pdf_header') || 'חוות דעת טכנולוגית רגולטורית מוסמכת');
+
+  // Workspaces for Allergen risk management
+  const [workspaces, setWorkspaces] = useState<AllergenWorkspace[]>(() => {
+    const saved = localStorage.getItem('saas_workspaces');
+    if (saved) {
+      try {
+        return JSON.parse(saved);
+      } catch (e) {
+        console.error('Failed to parse saas_workspaces', e);
+      }
+    }
+    return DEFAULT_WORKSPACES;
+  });
+  const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>(() => {
+    return localStorage.getItem('saas_active_workspace_id') || 'ws-1';
+  });
 
   // Integrations / Developer API state
   const [apiKey, setApiKey] = useState(() => localStorage.getItem('saas_api_key') || 'nutri_live_9f884a22c0e74b39a31bc9b2ff922af8');
@@ -75,6 +142,10 @@ export const SaaSSettings: React.FC<SaaSSettingsProps> = ({
       
       localStorage.setItem('saas_api_key', apiKey);
       localStorage.setItem('saas_webhook_url', webhookUrl);
+
+      // Save workspaces configuration
+      localStorage.setItem('saas_workspaces', JSON.stringify(workspaces));
+      localStorage.setItem('saas_active_workspace_id', activeWorkspaceId);
 
       // Trigger a storage event so other open components update if needed
       window.dispatchEvent(new Event('storage'));
@@ -161,6 +232,7 @@ export const SaaSSettings: React.FC<SaaSSettingsProps> = ({
           { id: 'profile', label: 'פרופיל עסק ומותג', icon: Building },
           { id: 'subscription', label: 'פרטי מינוי ושימוש', icon: CreditCard },
           { id: 'preferences', label: 'ברירות מחדל רגולטוריות', icon: Settings2 },
+          { id: 'workspaces', label: 'אלרגנים לפי סביבת עבודה', icon: Layers },
         ].map(sub => (
           <button
             key={sub.id}
@@ -553,6 +625,216 @@ export const SaaSSettings: React.FC<SaaSSettingsProps> = ({
                     }`}
                   />
                 </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {activeSubTab === 'workspaces' && (
+          <div className="space-y-8 animate-fade-in text-right">
+            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+              <div>
+                <h3 className="text-xl font-black text-stone-900 flex items-center gap-2">
+                  <Layers className="w-5 h-5 text-indigo-600" />
+                  ניהול אלרגנים מסוג “עלול להכיל” לפי סביבת עבודה
+                </h3>
+                <p className="text-xs text-stone-400 font-medium mt-1">
+                  הגדר סביבות עבודה שונות והגדר את רשימת האלרגנים הנדרשים ב-"עלול להכיל" לפי ספקי חומרי גלם, יצרנים או קווי ייצור.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const newWs: AllergenWorkspace = {
+                    id: 'ws-' + Date.now(),
+                    name: 'סביבת עבודה חדשה',
+                    riskSources: []
+                  };
+                  setWorkspaces([...workspaces, newWs]);
+                }}
+                className="flex items-center gap-2 px-4 py-2 border border-dashed border-indigo-300 hover:border-indigo-500 rounded-xl font-bold text-indigo-600 hover:bg-indigo-50 text-xs transition-all"
+              >
+                <Plus className="w-4 h-4" />
+                הוסף סביבת עבודה
+              </button>
+            </div>
+
+            {/* Workspaces List and Active Workspace configuration */}
+            <div className="space-y-6">
+              {workspaces.map((ws, wsIndex) => {
+                const isActive = activeWorkspaceId === ws.id;
+                return (
+                  <div key={ws.id} className={`border rounded-[1.8rem] p-6 transition-all ${isActive ? 'bg-indigo-50/20 border-indigo-250 ring-1 ring-indigo-150' : 'bg-stone-50/30 border-stone-200'}`}>
+                    <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-stone-100 pb-4 mb-6">
+                      <div className="flex items-center gap-3 w-full sm:w-auto">
+                        <input
+                          type="text"
+                          value={ws.name}
+                          onChange={(e) => {
+                            const updated = [...workspaces];
+                            updated[wsIndex].name = e.target.value;
+                            setWorkspaces(updated);
+                          }}
+                          className="font-black text-stone-800 text-lg bg-transparent hover:bg-stone-100/50 focus:bg-white px-2 py-1 rounded-lg border border-transparent focus:border-stone-250 outline-none w-full sm:w-80 transition-all font-sans"
+                          placeholder="שם סביבת העבודה"
+                        />
+                        {isActive ? (
+                          <span className="shrink-0 inline-flex items-center gap-1 bg-indigo-100 border border-indigo-200 text-indigo-750 text-[10px] font-black px-2.5 py-0.5 rounded-full">
+                            <Check className="w-3 h-3" />
+                            סביבה פעילה
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setActiveWorkspaceId(ws.id)}
+                            className="shrink-0 text-stone-400 hover:text-indigo-650 text-xs font-bold px-2 py-1 hover:bg-indigo-50 rounded-lg transition-all"
+                          >
+                            הפוך לפעילה
+                          </button>
+                        )}
+                      </div>
+                      
+                      <div className="flex gap-2 self-end sm:self-auto">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const updatedRisk: RiskSource = {
+                              id: 'rs-' + Date.now() + '-' + Math.random().toString(36).substring(2, 6),
+                              type: 'production_env',
+                              description: 'מקור סיכון חדש',
+                              allergenIds: []
+                            };
+                            const updated = [...workspaces];
+                            updated[wsIndex].riskSources = [...(updated[wsIndex].riskSources || []), updatedRisk];
+                            setWorkspaces(updated);
+                          }}
+                          className="flex items-center gap-1.5 text-xs font-bold text-stone-650 hover:text-indigo-650 px-3 py-1.5 bg-white hover:bg-stone-50 border border-stone-200 rounded-lg transition-all shadow-sm"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          הוסף סיכון רלוונטי
+                        </button>
+                        
+                        {workspaces.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (isActive) {
+                                const remaining = workspaces.filter(w => w.id !== ws.id);
+                                setActiveWorkspaceId(remaining[0].id);
+                              }
+                              setWorkspaces(workspaces.filter(w => w.id !== ws.id));
+                            }}
+                            className="text-stone-400 hover:text-red-650 p-2 hover:bg-red-50 rounded-lg transition-all"
+                            title="מחק סביבה זו"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Risk sources list for this workspace */}
+                    {(!ws.riskSources || ws.riskSources.length === 0) ? (
+                      <div className="py-8 text-center text-stone-400 border border-dashed border-stone-200 rounded-2xl bg-white/50 text-xs font-semibold">
+                        אין מקורות סיכון מוגדרים בסביבה זו. לחץ על כפתור "הוסף סיכון רלוונטי" כדי להתחיל.
+                      </div>
+                    ) : (
+                      <div className="space-y-4">
+                        {ws.riskSources.map((rs, rsIndex) => (
+                          <div key={rs.id} className="bg-white/90 border border-stone-200 p-4 rounded-2xl shadow-sm relative space-y-4">
+                            <div className="flex flex-col md:flex-row items-start md:items-center gap-4">
+                              <div className="space-y-1 shrink-0 w-full md:w-56">
+                                <label className="text-[10px] font-black text-stone-400 uppercase tracking-widest block mb-1">סוג מקור הסיכון</label>
+                                <select
+                                  value={rs.type}
+                                  onChange={(e) => {
+                                    const updated = [...workspaces];
+                                    updated[wsIndex].riskSources[rsIndex].type = e.target.value;
+                                    setWorkspaces(updated);
+                                  }}
+                                  className="w-full bg-stone-50 border border-stone-200 rounded-xl px-3 py-2 text-xs font-bold text-stone-800 focus:bg-white outline-none focus:ring-1 focus:ring-indigo-500 transition-all font-sans"
+                                >
+                                  <option value="production_env">סביבת ייצור</option>
+                                  <option value="supplier">ספק</option>
+                                  <option value="manufacturer">יצרן</option>
+                                  <option value="production_line">קו ייצור / מפעל</option>
+                                </select>
+                              </div>
+
+                              <div className="space-y-1 w-full flex-grow">
+                                <label className="text-[10px] font-black text-stone-400 uppercase tracking-widest block mb-1">תיאור מקור הסיכון (שם יצרן, ספק או קו)</label>
+                                <input
+                                  type="text"
+                                  value={rs.description}
+                                  onChange={(e) => {
+                                    const updated = [...workspaces];
+                                    updated[wsIndex].riskSources[rsIndex].description = e.target.value;
+                                    setWorkspaces(updated);
+                                  }}
+                                  className="w-full px-3 py-2 bg-stone-50 border border-stone-200 rounded-xl font-semibold text-stone-800 focus:bg-white text-xs outline-none focus:ring-1 focus:ring-indigo-500 transition-all font-sans"
+                                  placeholder="לדוגמה: קו אריזת שוקולדים, ספק אבקת סויה חיצוני"
+                                />
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const updated = [...workspaces];
+                                  updated[wsIndex].riskSources = updated[wsIndex].riskSources.filter(item => item.id !== rs.id);
+                                  setWorkspaces(updated);
+                                }}
+                                className="text-stone-450 hover:text-red-500 p-2 hover:bg-stone-50 rounded-xl transition-all self-end md:self-center shrink-0"
+                                title="מחק מקור סיכון"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+
+                            {/* Allergens selector for this risk source */}
+                            <div className="space-y-2 border-t border-stone-100 pt-3">
+                              <span className="text-[10px] font-black text-stone-405 uppercase tracking-widest block mb-1">בחר אלרגנים מסוג "עלול להכיל" המשויכים לסיכון זה:</span>
+                              <div className="flex flex-wrap gap-1.5">
+                                {ANNEX_II_ALLERGENS.map(allergen => {
+                                  const allergenId = allergen.id!;
+                                  const isSelected = rs.allergenIds.includes(allergenId);
+                                  return (
+                                    <button
+                                      key={allergenId}
+                                      type="button"
+                                      onClick={() => {
+                                        const updated = [...workspaces];
+                                        const nextIds = isSelected 
+                                          ? rs.allergenIds.filter(id => id !== allergenId)
+                                          : [...rs.allergenIds, allergenId];
+                                        updated[wsIndex].riskSources[rsIndex].allergenIds = nextIds;
+                                        setWorkspaces(updated);
+                                      }}
+                                      className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-all ${
+                                        isSelected 
+                                          ? 'bg-indigo-600 border-indigo-650 text-white shadow-sm font-bold'
+                                          : 'bg-stone-50 border-stone-200 text-stone-600 hover:bg-stone-100'
+                                      }`}
+                                    >
+                                      {allergen.name_he}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="p-5 bg-indigo-50 border border-indigo-100 rounded-2xl flex items-start gap-4 shadow-sm">
+              <Info className="w-5 h-5 text-indigo-600 shrink-0 mt-0.5" />
+              <div className="text-xs text-indigo-700 font-semibold leading-relaxed space-y-1 font-sans">
+                <span className="block font-black text-stone-900">הסבר טכנולוגי רגולטורי לניהול סיכון בסביבות העבודה:</span>
+                <span>כל האלרגנים שיוגדרו ברשימת ה-“עלול להכיל” לפי סביבת העבודה הפעילה ייטענו אוטומטית בצורה חכמה ומאובטחת לכל מתכון חדש במערכת. ניתן בהמשך לערוך או להשמיט אותם ידנית בכל מתכון ספציפי לפי הצורך.</span>
               </div>
             </div>
           </div>

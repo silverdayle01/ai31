@@ -83,6 +83,8 @@ import {
   Unlock,
   Sparkles,
   ShieldAlert,
+  Activity,
+  ListOrdered,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { GoogleGenAI, Type, ThinkingLevel } from "@google/genai";
@@ -115,6 +117,7 @@ import { FoodCategoriesManager } from './components/FoodCategoriesManager';
 import { AllergenManager } from './components/AllergenManager';
 import { DeclarationManager } from './components/DeclarationManager';
 import { FontMaintenance } from './components/FontMaintenance';
+import { MinimalMarkingMaintenance } from './components/MinimalMarkingMaintenance';
 import { SaaSSettings } from './components/SaaSSettings';
 import { ANNEX_II_ALLERGENS, INITIAL_ALLERGEN_KEYWORDS } from './constants/allergens';
 import cookingFactorsJson from './constants/cooking_factors.json';
@@ -885,6 +888,38 @@ function App() {
     return true; // read or write
   };
 
+  const getRecipeUserDisplay = (recipe: Recipe) => {
+    // Try to find the user in the loaded users list first
+    const foundUser = users.find(u => u.uid === recipe.userId || u.id === recipe.userId);
+    if (foundUser) {
+      return {
+        displayName: foundUser.displayName || 'משתמש',
+        email: foundUser.email
+      };
+    }
+    
+    // Fallback to fields on the recipe if present
+    if (recipe.creatorName || recipe.creatorEmail) {
+      return {
+        displayName: recipe.creatorName || 'משתמש',
+        email: recipe.creatorEmail || ''
+      };
+    }
+    
+    // Fallback to logged in user if it's their own recipe
+    if (user && recipe.userId === user.uid) {
+      return {
+        displayName: user.displayName || currentUserProfile?.displayName || 'אני',
+        email: user.email || ''
+      };
+    }
+    
+    return {
+      displayName: 'משתמש מערכת',
+      email: ''
+    };
+  };
+
   const [isAuthReady, setIsAuthReady] = useState(false);
   const [foods, setFoods] = useState<Food[]>(() => {
     const cached = localStorage.getItem('cached_foods');
@@ -937,7 +972,7 @@ function App() {
   const [isLoading, setIsLoading] = useState(true);
   const [foodToDelete, setFoodToDelete] = useState<Food | null>(null);
   const [activeTab, setActiveTab] = useState<AppTab>('dashboard');
-  const [maintenanceTab, setMaintenanceTab] = useState<'cooking_factors' | 'food_additives' | 'allergens' | 'food_categories' | 'declarations' | 'font_standards'>('cooking_factors');
+  const [maintenanceTab, setMaintenanceTab] = useState<'cooking_factors' | 'food_additives' | 'allergens' | 'food_categories' | 'declarations' | 'font_standards' | 'minimal_marking'>('cooking_factors');
   const [recipes, setRecipes] = useState<Recipe[]>(() => {
     const cached = localStorage.getItem('cached_recipes');
     if (cached) {
@@ -1539,10 +1574,13 @@ function App() {
         });
       } else if (targetUserId) {
         // Copy to specific user
+        const targetUser = users.find(u => u.id === targetUserId || u.uid === targetUserId);
         const { id, createdAt, updatedAt, ...rest } = recipe;
         await addDoc(collection(db, 'recipes'), {
           ...rest,
           userId: targetUserId,
+          creatorName: targetUser?.displayName || rest.creatorName || 'משתמש',
+          creatorEmail: targetUser?.email || rest.creatorEmail || '',
           originalAuthorId: user?.uid,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
@@ -1562,7 +1600,13 @@ function App() {
   const handleSaveRecipe = async (recipe: Recipe) => {
     try {
       const { id, ...recipeData } = recipe;
-      const cleanedData = cleanFirestoreData(recipeData);
+      const enrichedRecipeData = {
+        ...recipeData,
+        creatorName: recipeData.creatorName || user?.displayName || currentUserProfile?.displayName || 'משתמש',
+        creatorEmail: recipeData.creatorEmail || user?.email || currentUserProfile?.email || '',
+        userId: recipeData.userId || user?.uid,
+      };
+      const cleanedData = cleanFirestoreData(enrichedRecipeData);
       
       if (id) {
         await updateDoc(doc(db, 'recipes', id), { ...cleanedData, updatedAt: serverTimestamp() });
@@ -1879,8 +1923,14 @@ function App() {
     if (isAdmin) {
       // Admins see all recipes
       q = query(collection(db, 'recipes'), orderBy('updatedAt', 'desc'));
+    } else if (currentUserPermissions.recipes === 'write') {
+      // If regular user has write permission, show ONLY their own recipes (including copied ones since they have userId = user.uid)
+      q = query(
+        collection(db, 'recipes'),
+        where('userId', '==', user.uid)
+      );
     } else {
-      // Regular users see only their own OR public ones OR specifically shared with them
+      // Regular users (read-only or none) see their own OR public ones OR specifically shared with them
       q = query(
         collection(db, 'recipes'), 
         or(
@@ -1941,7 +1991,7 @@ function App() {
     });
 
     return () => unsubscribe();
-  }, [isAuthReady, user, isAdmin]);
+  }, [isAuthReady, user, isAdmin, currentUserPermissions.recipes]);
 
   // --- Seeding Cooking Factors ---
   useEffect(() => {
@@ -3910,9 +3960,121 @@ function App() {
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
         <div className="lg:col-span-2 bg-white rounded-3xl border border-stone-100 shadow-sm p-8">
-          <h3 className="text-xl font-black text-stone-900 mb-6">פעילות אחרונה</h3>
+          <h3 className="text-xl font-black text-stone-900 mb-6">פעילות אחרונה במערכת</h3>
           <div className="space-y-4">
-             {recipes.slice(0, 5).map((recipe, idx) => (
+             {(() => {
+               const getTimestamp = (val: any) => {
+                 if (!val) return new Date(0);
+                 if (typeof val === 'object' && val.toDate) {
+                   try {
+                     return val.toDate();
+                   } catch {
+                     return new Date(0);
+                   }
+                 }
+                 try {
+                   return new Date(val);
+                 } catch {
+                   return new Date(0);
+                 }
+               };
+
+               const getUserInfo = (userId: string | null | undefined) => {
+                 if (!userId) return { name: 'מערכת', role: 'מנהל' };
+                 if (userId === user?.uid) {
+                   return {
+                     name: user.displayName || user.email || 'משתמש',
+                     role: isAdmin ? 'מנהל' : 'משתמש'
+                   };
+                 }
+                 const found = users.find(u => u.id === userId || u.uid === userId);
+                 if (found) {
+                   return {
+                     name: found.displayName || found.email || 'משתמש',
+                     role: found.role === 'admin' ? 'מנהל' : 'משתמש'
+                   };
+                 }
+                 return { name: 'משתמש', role: 'משתמש' };
+               };
+
+               const recipeActs = recipes.map(recipe => ({
+                 type: 'recipe',
+                 id: recipe.id,
+                 name: recipe.name,
+                 timestamp: getTimestamp(recipe.updatedAt),
+                 userId: recipe.userId,
+                 data: recipe
+               }));
+
+               const foodActs = foods.filter(f => f.source === 'USER' || f.userId).map(food => ({
+                 type: 'food',
+                 id: food.id,
+                 name: food.nameHe || food.nameEn || 'רכיב ללא שם',
+                 timestamp: getTimestamp(food.lastSyncedAt || food.publicationDate),
+                 userId: food.userId,
+                 data: food
+               }));
+
+               const combined = [...recipeActs, ...foodActs]
+                 .sort((a, b) => b.timestamp.getTime() - a.timestamp.getTime())
+                 .slice(0, 5);
+
+               if (combined.length === 0) {
+                 return <p className="text-stone-400 text-sm font-medium italic">אין פריטים להצגה...</p>;
+               }
+
+               return combined.map((act) => {
+                 const userInfo = getUserInfo(act.userId);
+                 const formattedDate = act.timestamp.toLocaleDateString('he-IL', {
+                   hour: '2-digit',
+                   minute: '2-digit'
+                 });
+
+                 return (
+                   <div 
+                     key={`${act.type}-${act.id}-${act.timestamp.getTime()}`} 
+                     className="flex items-center justify-between p-4 bg-stone-50 rounded-2xl hover:bg-stone-100 transition-all cursor-pointer group"
+                     onClick={() => {
+                       if (act.type === 'food') {
+                         openModal(act.data);
+                       } else {
+                         openRecipeEditor(act.data);
+                       }
+                     }}
+                   >
+                     <div className="flex items-center gap-4">
+                       <div className={`w-10 h-10 rounded-xl flex items-center justify-center border shrink-0 ${
+                         act.type === 'food' 
+                           ? 'bg-purple-50 text-purple-600 border-purple-100' 
+                           : 'bg-blue-50 text-blue-600 border-blue-100'
+                       }`}>
+                         {act.type === 'food' ? <Database className="w-5 h-5" /> : <FileText className="w-5 h-5" />}
+                       </div>
+                       <div>
+                         <div className="flex items-center gap-2 flex-wrap">
+                           <p className="text-sm font-bold text-stone-900 leading-none">{act.name}</p>
+                           <span className={`text-[9px] font-black px-1.5 py-0.5 rounded leading-none ${
+                             act.type === 'food'
+                               ? 'bg-purple-100 text-purple-800'
+                               : 'bg-blue-100 text-blue-800'
+                           }`}>
+                             {act.type === 'food' ? 'רכיב' : 'מתכון'}
+                           </span>
+                         </div>
+                         <p className="text-[10px] text-stone-500 mt-1 font-medium">
+                           {act.type === 'food' ? 'רכיב חדש נוסף למאגר המזון' : 'עודכן/נוצר מתכון קולינרי'} • על ידי <strong>{userInfo.name}</strong> ({userInfo.role})
+                         </p>
+                       </div>
+                     </div>
+                     <div className="flex items-center gap-2">
+                       <span className="text-[10px] text-stone-450 font-bold font-mono whitespace-nowrap">{formattedDate}</span>
+                       <ChevronLeft className="w-4 h-4 text-stone-300 group-hover:text-blue-500 transition-colors shrink-0" />
+                     </div>
+                   </div>
+                 );
+               });
+             })()}
+             {false && ([] as any).map((recipe: any, idx: number) => (
                <div key={`recent-recipe-${recipe.id || 'no-id'}-${idx}`} className="flex items-center justify-between p-4 bg-stone-50 rounded-2xl hover:bg-stone-100 transition-all cursor-pointer group" onClick={() => {
                  openRecipeEditor(recipe);
                }}>
@@ -4584,6 +4746,33 @@ function App() {
                               {food.brand}
                             </div>
                           )}
+
+                          {/* Card Allergens */}
+                          {((food.containsAllergens && food.containsAllergens.length > 0) || 
+                            (food.mayContainAllergens && food.mayContainAllergens.length > 0)) && (
+                            <div className="flex flex-col gap-1 mt-2.5">
+                              {food.containsAllergens && food.containsAllergens.length > 0 && (
+                                <div className="flex flex-wrap items-center gap-1">
+                                  <span className="text-[10px] font-black text-red-700 shrink-0">מכיל:</span>
+                                  {food.containsAllergens.map(id => (
+                                    <span key={`card-contains-${id}`} className="px-2 py-0.5 bg-red-50 text-red-700 border border-red-100 rounded-md text-[9px] font-black leading-tight max-w-full truncate">
+                                      {allergens.find(a => a.id === id)?.name_he || id}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                              {food.mayContainAllergens && food.mayContainAllergens.length > 0 && (
+                                <div className="flex flex-wrap items-center gap-1">
+                                  <span className="text-[10px] font-black text-amber-700 shrink-0">עלול להכיל:</span>
+                                  {food.mayContainAllergens.map(id => (
+                                    <span key={`card-may-${id}`} className="px-2 py-0.5 bg-amber-50 text-amber-700 border border-amber-100 rounded-md text-[9px] font-black leading-tight max-w-full truncate">
+                                      {allergens.find(a => a.id === id)?.name_he || id}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          )}
                         </div>
 
                         <div className="grid grid-cols-2 gap-4 pt-6 border-t border-stone-100">
@@ -4664,6 +4853,31 @@ function App() {
                                 <div className="text-[10px] text-stone-400 font-bold uppercase">{food.nameEn}</div>
                                 {food.barcode && (
                                   <div className="text-[9px] text-stone-400 mt-0.5 font-mono">Barcode: {food.barcode}</div>
+                                )}
+                                {((food.containsAllergens && food.containsAllergens.length > 0) || 
+                                  (food.mayContainAllergens && food.mayContainAllergens.length > 0)) && (
+                                  <div className="flex flex-col gap-1 mt-1.5">
+                                    {food.containsAllergens && food.containsAllergens.length > 0 && (
+                                      <div className="flex flex-wrap items-center gap-1">
+                                        <span className="text-[9px] font-black text-red-700 shrink-0">מכיל:</span>
+                                        {food.containsAllergens.map(id => (
+                                          <span key={`table-contains-${id}`} className="px-1.5 py-0.5 bg-red-50 text-red-700 border border-red-100 rounded text-[9px] font-bold leading-tight">
+                                            {allergens.find(a => a.id === id)?.name_he || id}
+                                          </span>
+                                        ))}
+                                      </div>
+                                    )}
+                                    {food.mayContainAllergens && food.mayContainAllergens.length > 0 && (
+                                      <div className="flex flex-wrap items-center gap-1">
+                                        <span className="text-[9px] font-black text-amber-700 shrink-0">עלול להכיל:</span>
+                                        {food.mayContainAllergens.map(id => (
+                                          <span key={`table-may-${id}`} className="px-1.5 py-0.5 bg-amber-50 text-amber-700 border border-amber-100 rounded text-[9px] font-bold leading-tight">
+                                            {allergens.find(a => a.id === id)?.name_he || id}
+                                          </span>
+                                        ))}
+                                      </div>
+                                    )}
+                                  </div>
                                 )}
                               </td>
                               <td className="px-6 py-4">
@@ -4934,6 +5148,20 @@ function App() {
                                 </span>
                               )}
                             </div>
+                            {(() => {
+                              const recipeUser = getRecipeUserDisplay(recipe);
+                              return (
+                                <div className="flex items-center gap-2 mt-1 px-2.5 py-1.5 bg-stone-50 border border-stone-100 rounded-xl w-fit shrink-0">
+                                  <UserIcon className="w-3 h-3 text-stone-400 shrink-0" />
+                                  <div className="flex flex-col text-right leading-none font-sans">
+                                    <span className="text-[10px] font-bold text-stone-700">{recipeUser.displayName}</span>
+                                    {recipeUser.email && (
+                                      <span className="text-[8px] text-stone-400 mt-0.5 font-bold" dir="ltr">{recipeUser.email}</span>
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            })()}
                           </div>
                           <div className="flex items-center gap-3 text-stone-400 font-black text-[11px] uppercase tracking-widest">
                             <span className={`inline-flex items-center px-3 py-1.5 rounded-full font-black whitespace-nowrap leading-tight ${
@@ -5095,6 +5323,7 @@ function App() {
                           <ArrowUpDown className="w-3 h-3" />
                         </div>
                       </th>
+                      <th className="p-6 text-xs font-black text-stone-400 uppercase">יוצר / משתמש</th>
                       <th className="p-6 text-xs font-black text-stone-400 uppercase">רכיבים עיקריים</th>
                       <th className="p-6 text-xs font-black text-stone-400 uppercase cursor-pointer hover:bg-stone-100 transition-colors" onClick={() => toggleRecipeSort('status')}>
                         <div className="flex items-center gap-2">
@@ -5151,6 +5380,22 @@ function App() {
                               </span>
                             )}
                           </div>
+                        </td>
+                        <td className="p-6">
+                          {(() => {
+                            const recipeUser = getRecipeUserDisplay(recipe);
+                            return (
+                              <div className="flex items-center gap-2 text-stone-600">
+                                <UserIcon className="w-4 h-4 text-stone-400 shrink-0" />
+                                <div className="flex flex-col text-right font-sans">
+                                  <span className="text-sm font-semibold text-stone-850 leading-tight">{recipeUser.displayName}</span>
+                                  {recipeUser.email && (
+                                    <span className="text-[10px] font-bold text-stone-400 mt-0.5" dir="ltr">{recipeUser.email}</span>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })()}
                         </td>
                         <td className="p-6">
                           <div className="flex flex-wrap gap-1 max-w-[200px]">
@@ -5247,6 +5492,7 @@ function App() {
                 { id: 'food_categories', label: 'קטגוריות מזון', icon: Filter },
                 { id: 'declarations', label: 'הצהרות וסימונים', icon: FileText },
                 { id: 'font_standards', label: 'תקני גודל גופן', icon: Ruler },
+                { id: 'minimal_marking', label: 'סימון מזערי', icon: ListOrdered },
               ].map(sub => (
                 <button
                   key={sub.id}
@@ -5285,6 +5531,7 @@ function App() {
               {maintenanceTab === 'food_categories' && <FoodCategoriesManager isOpen={true} onClose={() => {}} readOnly={!hasPermission('maintenance', 'write')} />}
               {maintenanceTab === 'declarations' && <DeclarationManager readOnly={!hasPermission('maintenance', 'write')} />}
               {maintenanceTab === 'font_standards' && <FontMaintenance />}
+              {maintenanceTab === 'minimal_marking' && <MinimalMarkingMaintenance />}
             </div>
           </div>
         )}
@@ -6655,8 +6902,8 @@ function App() {
                                     className="w-full px-4 py-3 bg-white border border-stone-200 rounded-xl focus:border-amber-500 focus:ring-4 focus:ring-amber-500/5 outline-none transition-all font-bold text-stone-800 cursor-pointer"
                                   >
                                     <option value="">-- בחר משתמש --</option>
-                                    {users.filter(u => u.uid !== user?.uid).map(u => (
-                                      <option key={u.uid} value={u.uid}>
+                                    {users.filter(u => (u.uid || u.id) !== user?.uid).map(u => (
+                                      <option key={u.uid || u.id} value={u.uid || u.id}>
                                         {u.displayName || u.email} ({u.email})
                                       </option>
                                     ))}
@@ -7032,6 +7279,51 @@ function App() {
                             </div>
                           </div>
                         )}
+
+                        {/* Allergens Display block */}
+                        <div className="space-y-3 bg-stone-50 border border-stone-100 p-5 rounded-[1.5rem] mt-4">
+                          <h4 className="text-xs font-black text-stone-500 uppercase tracking-widest flex items-center gap-1.5">
+                            <AlertTriangle className="w-3.5 h-3.5 text-stone-400 animate-pulse" />
+                            רגישויות ואלרגנים של הרכיב
+                          </h4>
+                          {((editingFood?.containsAllergens && editingFood.containsAllergens.length > 0) || 
+                            (editingFood?.mayContainAllergens && editingFood.mayContainAllergens.length > 0)) ? (
+                            <div className="space-y-2.5">
+                              {editingFood.containsAllergens && editingFood.containsAllergens.length > 0 && (
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="text-[11px] font-black text-red-700 shrink-0">מכיל:</span>
+                                  <div className="flex flex-wrap gap-1">
+                                    {editingFood.containsAllergens.map(id => {
+                                      const resolved = allergens.find(a => a.id === id);
+                                      return (
+                                        <span key={`view-contains-${id}`} className="px-2.5 py-1 bg-red-50 text-red-700 border border-red-150/60 rounded-lg text-xs font-black whitespace-nowrap">
+                                          {resolved?.name_he || id}
+                                        </span>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              )}
+                              {editingFood.mayContainAllergens && editingFood.mayContainAllergens.length > 0 && (
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="text-[11px] font-black text-amber-700 shrink-0">עלול להכיל:</span>
+                                  <div className="flex flex-wrap gap-1">
+                                    {editingFood.mayContainAllergens.map(id => {
+                                      const resolved = allergens.find(a => a.id === id);
+                                      return (
+                                        <span key={`view-may-${id}`} className="px-2.5 py-1 bg-amber-50 text-amber-700 border border-amber-150/60 rounded-lg text-xs font-black whitespace-nowrap">
+                                          {resolved?.name_he || id}
+                                        </span>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            <p className="text-xs text-stone-400 font-black">לא סומנו אלרגנים עבור רכיב זה</p>
+                          )}
+                        </div>
                       </div>
 
                       <div className="bg-gradient-to-br from-emerald-800 to-emerald-950 rounded-[2rem] p-8 text-white shadow-2xl relative overflow-hidden">
