@@ -338,7 +338,7 @@ export const renderSvgLabelFromProps = (props: SvgLabelGeneratorProps) => {
     // SECTION 3: Preparation Instructions
     const showPrepInstructions = isPrintPreparationInstructionsEnabled && recipeDescription && recipeDescription.trim().length > 0;
     if (showPrepInstructions) {
-      const prepInstructionsTextCombined = 'הוראות הכנה: ' + recipeDescription;
+      const prepInstructionsTextCombined = 'הוראות שימוש: ' + recipeDescription;
       const prepFontSize = 12 * scale;
       const prepSpacing = 16 * scale;
       const prepInstructionsLines = localWrapText(prepInstructionsTextCombined, prepFontSize);

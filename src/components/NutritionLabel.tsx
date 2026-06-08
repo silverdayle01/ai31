@@ -845,7 +845,7 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
           lineHeight: '1.5'
         }}
       >
-        <span className="font-bold">הוראות הכנה: </span>
+        <span className="font-bold">הוראות שימוש: </span>
         <span>{recipeDescription}</span>
       </div>
     );
@@ -3516,7 +3516,7 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
       if (isPrintPreparationInstructionsEnabled && recipeDescription && recipeDescription.trim()) {
         preparationInstructionsHtml = `
           <div style="border-top: 1px dashed #cbd5e1; padding-top: ${2.5 * compScale}mm; margin-top: ${3.5 * compScale}mm; font-size: ${Math.max(7.5, Math.round(9 * compScale))}pt; line-height: 1.45; text-align: right; color: #1e293b; margin-bottom: ${3.5 * compScale}mm;">
-            <strong>הוראות הכנה:</strong> ${recipeDescription}
+            <strong>הוראות שימוש:</strong> ${recipeDescription}
           </div>
         `;
       }
@@ -4162,7 +4162,7 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
     if (printData.printConfiguration.isPrintPreparationInstructionsEnabled && printData.datesAndInstructions.preparationInstructions.trim()) {
       preparationInstructionsHtml = `
         <div class="preparation-instructions" style="border: 1.5px dashed #cbd5e1; padding: 2.5mm 3.5mm; border-radius: 4px; margin-bottom: 3.5mm; font-size: 9pt; line-height: 1.45; text-align: right; color: #1e293b; background-color: #f8fafc; word-break: break-all;">
-          <strong>הוראות הכנה:</strong> ${printData.datesAndInstructions.preparationInstructions}
+          <strong>הוראות שימוש:</strong> ${printData.datesAndInstructions.preparationInstructions}
         </div>
       `;
     }
@@ -4561,18 +4561,18 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
   return (
     <div className="flex flex-col gap-6 sm:gap-8 w-full max-w-full transition-all duration-500 mx-auto px-2 sm:px-6" dir="rtl">
       {/* Label Management Center */}
-      <div className="bg-white rounded-3xl sm:rounded-[3rem] border border-stone-200 shadow-xl shadow-stone-100/50 overflow-hidden">
-        <div className="px-4 py-8 sm:px-12 sm:py-12 border-b border-stone-100 flex flex-col lg:flex-row items-center justify-between gap-6 sm:gap-8 bg-gradient-to-br from-stone-50/50 to-white">
+      <div className="bg-[#002f5c] text-white rounded-3xl sm:rounded-[3rem] border border-blue-900 shadow-xl shadow-blue-900/10 overflow-hidden">
+        <div className="px-4 py-8 sm:px-12 sm:py-12 border-b border-blue-950 flex flex-col lg:flex-row items-center justify-between gap-6 sm:gap-8 bg-gradient-to-br from-[#002f5c] to-blue-950">
           <div className="flex flex-col items-center text-center lg:flex-row lg:text-right gap-4 sm:gap-8">
-            <div className="w-16 h-16 sm:w-24 sm:h-24 bg-stone-900 rounded-2xl sm:rounded-3xl flex items-center justify-center text-white shadow-2xl shadow-stone-200 shrink-0 transform -rotate-3">
-              <FileText className="w-8 h-8 sm:w-12 sm:h-12" />
+            <div className="w-16 h-16 sm:w-24 sm:h-24 bg-white/10 border border-white/20 rounded-2xl sm:rounded-3xl flex items-center justify-center text-white shadow-2xl shrink-0 transform -rotate-3">
+              <FileText className="w-8 h-8 sm:w-12 sm:h-12 text-blue-200" />
             </div>
             <div className="space-y-1 sm:space-y-2">
-              <h4 className="text-xl sm:text-3xl font-black text-stone-900 tracking-tighter leading-tight">ניהול בנית תווית</h4>
+              <h4 className="text-xl sm:text-3xl font-black text-white tracking-tighter leading-tight">ניהול בנית תווית</h4>
               <div className="flex flex-col sm:flex-row items-center lg:items-start gap-2 sm:gap-4">
-                <p className="text-[9px] sm:text-sm text-stone-400 font-bold uppercase tracking-wider sm:tracking-[0.2em]">התאמת תצוגה וייצוא תווית 1:1 (PDF)</p>
+                <p className="text-[9px] sm:text-sm text-blue-200 font-bold uppercase tracking-wider sm:tracking-[0.2em]">התאמת תצוגה וייצוא תווית 1:1 (PDF)</p>
                 <div className="flex items-center gap-4">
-                  <label className="flex items-center gap-2 bg-stone-100 px-3 py-1.5 rounded-full cursor-pointer hover:bg-stone-200 transition-colors">
+                  <label className="flex items-center gap-2 bg-white/15 hover:bg-white/25 border border-white/10 px-3 py-1.5 rounded-full cursor-pointer transition-colors">
                     <input 
                       type="checkbox" 
                       checked={isArabicEnabled} 
@@ -4582,7 +4582,7 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
                       }}
                       className="w-4 h-4 accent-emerald-600 rounded cursor-pointer"
                     />
-                    <span className="text-[10px] font-black text-stone-600 uppercase">תרגום לערבית</span>
+                    <span className="text-[10px] font-black text-white uppercase">תרגום לערבית</span>
                   </label>
                 </div>
               </div>
@@ -4757,7 +4757,7 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <FileText className="w-4 h-4 text-stone-400" />
-                  <h5 className="text-[11px] font-black text-stone-600 uppercase tracking-widest">הדפסת הוראות הכנה</h5>
+                  <h5 className="text-[11px] font-black text-stone-600 uppercase tracking-widest">הדפסת הוראות שימוש</h5>
                 </div>
                 <label className="flex items-center gap-2 cursor-pointer group">
                   <div className="relative">

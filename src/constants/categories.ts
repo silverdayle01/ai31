@@ -49,6 +49,18 @@ export const USDA_CATEGORY_MAP: Record<string, string> = {
 export const getCategoryHebrew = (enCategory: string | null | undefined): string => {
   if (!enCategory) return 'אחר';
   
+  if (enCategory.includes(',')) {
+    return enCategory
+      .split(',')
+      .map(part => {
+        const trimmed = part.trim();
+        const normalizedId = normalizeCategory(trimmed);
+        const standard = CATEGORIES.find(c => c.id === normalizedId);
+        return standard ? standard.he : trimmed;
+      })
+      .join(', ');
+  }
+  
   const normalizedId = normalizeCategory(enCategory);
   const standard = CATEGORIES.find(c => c.id === normalizedId);
   

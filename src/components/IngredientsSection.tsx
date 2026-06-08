@@ -1,0 +1,1334 @@
+import React, { useMemo } from 'react';
+import { motion, AnimatePresence } from 'motion/react';
+import { 
+  Plus, Search, X, SlidersHorizontal, ChevronDown, List, LayoutGrid, Minimize2, Maximize2, 
+  ArrowUpDown, ChefHat, Trash2, ChevronUp, ChevronDown as ChevronDownIcon, Scale, Play,
+  CircleAlert, CircleCheck, AlertTriangle, AlertCircle, Eye, Info
+} from 'lucide-react';
+import { Food, RecipeIngredient, CookingFactor, FoodAdditive, AllergenMaster, SubIngredient } from '../types';
+import { MANDATORY_NUTRIENTS } from '../constants/nutrients';
+import { CATEGORIES, getCategoryHebrew as getStandardCategoryHebrew } from '../constants/categories';
+
+interface IngredientsSectionProps {
+  selectedIngredients: RecipeIngredient[];
+  searchTerm: string;
+  setSearchTerm: (val: string) => void;
+  filteredItems: any[];
+  isFilterPopoverOpen: boolean;
+  setIsFilterPopoverOpen: (val: boolean) => void;
+  searchCategory: string;
+  setSearchCategory: (val: string) => void;
+  searchSource: string;
+  setSearchSource: (val: string) => void;
+  isIngredientsExpanded: boolean;
+  setIsIngredientsExpanded: (val: boolean) => void;
+  ingredientFilterQuery: string;
+  setIngredientFilterQuery: (val: string) => void;
+  ingredientsViewMode: 'cards' | 'table';
+  setIngredientsViewMode: (mode: 'cards' | 'table') => void;
+  isTableColumnsExpanded: boolean;
+  setIsTableColumnsExpanded: (val: boolean) => void;
+  isOrderCorrect: boolean;
+  autoSortIngredients: () => void;
+  filteredSelectedIngredients: any[];
+  totalWeight: number;
+  netWeight?: number;
+  isLiquid: boolean;
+  visibleNutrients: any[];
+  expandedIngredientIndices: number[];
+  setExpandedIngredientIndices: React.Dispatch<React.SetStateAction<number[]>>;
+  updateIngredientWeight: (idx: number, weight: any) => void;
+  updateIngredientShowOnLabel: (idx: number, show: boolean) => void;
+  removeIngredient: (idx: number) => void;
+  addIngredient: (item: any) => void;
+  addAdditive: (item: any) => void;
+  moveIngredient: (idx: number, direction: 'up' | 'down') => void;
+  onAddNewIngredient: (searchTerm?: string) => void;
+  allergens: AllergenMaster[];
+  expandedAllergens: AllergenMaster[];
+  foods?: Food[];
+  onViewFood?: (food: Food) => void;
+}
+
+const getCategoryHebrew = (category: string | undefined): string => {
+  if (!category) return 'כללי';
+  return getStandardCategoryHebrew(category);
+};
+
+const getSourceHebrew = (source: string | undefined): string => {
+  if (!source) return 'אחר';
+  const src = source.toLowerCase();
+  if (src === 'usda') return 'USDA (ארה"ב)';
+  if (src === 'isr') return 'ISR (ישראלי)';
+  if (src === 'user') return 'רכיב משתמש';
+  return source;
+};
+
+const formatNutrientValue = (val: number) => {
+  if (isNaN(val)) return '0';
+  if (val === 0) return '0';
+  if (val < 0.01) return '0';
+  return Number(val.toFixed(2)).toString();
+};
+
+export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
+  selectedIngredients,
+  searchTerm,
+  setSearchTerm,
+  filteredItems,
+  isFilterPopoverOpen,
+  setIsFilterPopoverOpen,
+  searchCategory,
+  setSearchCategory,
+  searchSource,
+  setSearchSource,
+  isIngredientsExpanded,
+  setIsIngredientsExpanded,
+  ingredientFilterQuery,
+  setIngredientFilterQuery,
+  ingredientsViewMode,
+  setIngredientsViewMode,
+  isTableColumnsExpanded,
+  setIsTableColumnsExpanded,
+  isOrderCorrect,
+  autoSortIngredients,
+  filteredSelectedIngredients,
+  totalWeight,
+  netWeight,
+  isLiquid,
+  visibleNutrients,
+  expandedIngredientIndices,
+  setExpandedIngredientIndices,
+  updateIngredientWeight,
+  updateIngredientShowOnLabel,
+  removeIngredient,
+  addIngredient,
+  addAdditive,
+  moveIngredient,
+  onAddNewIngredient,
+  allergens,
+  expandedAllergens,
+  foods,
+  onViewFood,
+}) => {
+  const [selectedDetailIngredient, setSelectedDetailIngredient] = React.useState<RecipeIngredient | null>(null);
+
+  const handleViewIngredientDetails = (ing: RecipeIngredient) => {
+    if (onViewFood) {
+      const ingredient = ing as any;
+      const dbFood = foods?.find(f => f.id === ing.foodId) || {
+        id: ing.foodId,
+        source: 'USER',
+        sourceRecordId: ing.foodId,
+        dataType: ing.isAdditive ? 'additive' : 'Manual',
+        nameHe: ing.nameHe,
+        nameEn: '',
+        category: 'all',
+        baseUnit: '100g',
+        brand: ingredient.brand || '',
+        nutrients: ing.nutrients || [],
+        nutrientsSummary: (ing.nutrients || []).reduce((acc: any, n: any) => ({ ...acc, [n.code || n.id]: n.value }), {}),
+        subIngredients: ing.subIngredients || [],
+        containsAllergens: ingredient.containsAllergens || [],
+        mayContainAllergens: ingredient.mayContainAllergens || [],
+        isCompositeIngredient: ing.isCompositeIngredient || (ing.subIngredients && ing.subIngredients.length > 0) || false,
+      };
+      onViewFood(dbFood as Food);
+    } else {
+      setSelectedDetailIngredient(ing);
+    }
+  };
+  return (
+    <div className="pt-6 mt-6 border-t border-stone-100">
+      {/* Search Section */}
+      <div className="mb-4 relative">
+        <div className="flex flex-col px-2 gap-4 mb-4">
+          <div className="flex items-center justify-between">
+            <div className="space-y-1">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 bg-emerald-600 rounded-xl flex items-center justify-center text-white shadow-lg shadow-emerald-200/40 transform -rotate-1 hover:rotate-0 transition-transform">
+                  <Plus className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-xl font-black text-stone-900 tracking-tight leading-none mb-1">הוספת רכיבים</h3>
+                  <p className="text-stone-400 text-[10px] font-bold uppercase tracking-[0.10em]">Quick Ingredient Lookup</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="relative group mb-3">
+          <div className="absolute -inset-1 bg-gradient-to-r from-emerald-500/10 to-teal-500/10 blur-2xl group-focus-within:opacity-100 opacity-0 transition-opacity rounded-[2.5rem]" />
+          <div className="relative flex flex-col bg-white border-2 border-stone-50 rounded-[2rem] shadow-[0_8px_30px_rgb(0,0,0,0.03)] hover:shadow-[0_15px_35px_rgba(0,0,0,0.06)] hover:border-emerald-100 focus-within:border-emerald-500 focus-within:shadow-emerald-500/10 transition-all duration-500">
+            <div className="flex items-center w-full">
+              <div className="flex flex-1 items-center gap-4 pr-6">
+                <Search className={`w-5 h-5 transition-all duration-500 ${searchTerm ? 'text-emerald-500 scale-110' : 'text-stone-250'}`} />
+                <input 
+                  type="text" 
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  className="flex-1 py-4 bg-transparent outline-none text-[15px] font-normal text-stone-900 placeholder:text-gray-400 transition-all caret-emerald-500"
+                  placeholder="חפש רכיב לפי שם, ברקוד או מספר E..."
+                />
+              </div>
+              <div className="flex items-center gap-3 pl-4 pr-3">
+                {searchTerm && (
+                  <button onClick={() => setSearchTerm('')} className="p-3.5 text-stone-300 hover:text-stone-500 hover:bg-stone-50 rounded-2xl transition-all">
+                    <X className="w-6 h-6" />
+                  </button>
+                )}
+
+                {/* Custom UX/UI Filter popover button (Deep Blue with SlidersHorizontal) */}
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setIsFilterPopoverOpen(!isFilterPopoverOpen)}
+                    className="flex items-center justify-center w-14 h-14 rounded-2xl bg-[#002f5c] hover:bg-[#001e3b] text-white shadow-xl transition-all duration-300 active:scale-95 shrink-0 relative"
+                    title="סינון קטגוריות ומאגרים"
+                  >
+                    <SlidersHorizontal className="w-6 h-6" />
+                    {(searchCategory !== 'הכל' || searchSource !== 'all') && (
+                      <span className="absolute -top-1 -right-1 flex h-4.5 w-4.5 items-center justify-center rounded-full bg-orange-500 text-[10px] font-black text-white ring-2 ring-white">
+                        !
+                      </span>
+                    )}
+                  </button>
+                  
+                  <AnimatePresence>
+                    {isFilterPopoverOpen && (
+                      <>
+                        {/* Click outside backdrop close handler */}
+                        <div 
+                          className="fixed inset-0 z-[140]" 
+                          onClick={() => setIsFilterPopoverOpen(false)} 
+                        />
+                        <motion.div
+                          initial={{ opacity: 0, scale: 0.95, y: 15 }}
+                          animate={{ opacity: 1, scale: 1, y: 0 }}
+                          exit={{ opacity: 0, scale: 0.95, y: 15 }}
+                          className="absolute top-full left-0 z-[150] mt-4 w-80 bg-white rounded-3xl shadow-2xl border border-stone-100 p-6 text-right"
+                          dir="rtl"
+                        >
+                          <div className="mb-4 pb-3 border-b border-stone-100 flex items-center justify-between">
+                            <span className="font-rubik text-[14px] font-semibold text-[#2d3748]">מאפייני סינון חיפוש</span>
+                            <button 
+                              type="button" 
+                              onClick={() => {
+                                setSearchCategory('הכל');
+                                setSearchSource('all');
+                              }}
+                              className="text-[11px] font-bold text-red-500 hover:text-red-700 transition-colors"
+                            >
+                              איפוס סינונים
+                            </button>
+                          </div>
+                          
+                          <div className="space-y-4">
+                            <div className="space-y-1.5 flex flex-col items-start w-full">
+                              <label className="text-[11px] font-bold text-[#718096]">קטגוריית מזון</label>
+                              <div className="relative w-full">
+                                <select
+                                  value={searchCategory}
+                                  onChange={(e) => setSearchCategory(e.target.value)}
+                                  className="w-full pl-10 pr-4 py-2.5 bg-stone-50 hover:bg-stone-100/50 border border-stone-200 rounded-xl font-rubik text-xs font-semibold text-stone-800 outline-none cursor-pointer appearance-none text-right"
+                                >
+                                  <option value="הכל">כל הקטגוריות</option>
+                                  {CATEGORIES.map(cat => (
+                                    <option key={cat.id} value={cat.id}>{cat.he}</option>
+                                  ))}
+                                </select>
+                                <div className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-stone-400">
+                                  <ChevronDown className="w-4 h-4" />
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="space-y-1.5 flex flex-col items-start w-full">
+                              <label className="text-[11px] font-bold text-[#718096]">מאגר מידע מקור</label>
+                              <div className="relative w-full">
+                                <select
+                                  value={searchSource}
+                                  onChange={(e) => setSearchSource(e.target.value)}
+                                  className="w-full pl-10 pr-4 py-2.5 bg-stone-50 hover:bg-stone-100/50 border border-stone-200 rounded-xl font-rubik text-xs font-semibold text-stone-800 outline-none cursor-pointer appearance-none text-right"
+                                >
+                                  <option value="all">כל המאגרים</option>
+                                  <option value="USDA">USDA (ארה"ב)</option>
+                                  <option value="ISR">ISR (ישראלי)</option>
+                                  <option value="user">רכיבי משתמש</option>
+                                </select>
+                                <div className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-stone-400">
+                                  <ChevronDown className="w-4 h-4" />
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                          
+                          <div className="mt-5 pt-3 border-t border-stone-100 flex justify-end">
+                            <button
+                              type="button"
+                              onClick={() => setIsFilterPopoverOpen(false)}
+                              className="px-5 py-2.5 bg-stone-950 hover:bg-stone-800 text-white rounded-xl text-xs font-black transition-all active:scale-95"
+                            >
+                              סגור
+                            </button>
+                          </div>
+                        </motion.div>
+                      </>
+                    )}
+                  </AnimatePresence>
+                </div>
+              </div>
+            </div>
+
+            {/* Search Results / Professional Empty State Dropdown */}
+            <AnimatePresence>
+              {searchTerm.trim().length >= 2 && (
+                <motion.div
+                  initial={{ opacity: 0, y: -10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -10 }}
+                  className="absolute top-full left-0 right-0 z-[160] mt-4 bg-white rounded-3xl shadow-2xl border border-stone-100 overflow-hidden"
+                >
+                  {filteredItems.length > 0 ? (
+                    <div className="max-h-[400px] overflow-y-auto overflow-x-hidden scrollbar-hide">
+                      <div className="p-3 border-b border-stone-50 bg-stone-50/50 flex items-center justify-between">
+                        <span className="text-[10px] font-black text-stone-400 uppercase tracking-widest px-3">תוצאות חיפוש ({filteredItems.length})</span>
+                        <div className="flex gap-2">
+                          <div className="flex items-center gap-1">
+                            <div className="w-2 h-2 rounded-full bg-emerald-500" />
+                            <span className="text-[9px] font-bold text-stone-400">רכיב</span>
+                          </div>
+                          <div className="flex items-center gap-1">
+                            <div className="w-2 h-2 rounded-full bg-amber-500" />
+                            <span className="text-[9px] font-bold text-stone-400">תוסף</span>
+                          </div>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-1 divide-y divide-stone-50">
+                        {filteredItems.map((item, idx) => (
+                          <button
+                            key={idx}
+                            onClick={() => {
+                              if (item.type === 'food') {
+                                addIngredient(item.data);
+                              } else {
+                                addAdditive(item.data);
+                              }
+                            }}
+                            className="w-full text-right p-4 hover:bg-stone-50/80 active:bg-stone-100 flex items-center justify-between transition-colors font-sans group border-b border-stone-50 last:border-b-0"
+                          >
+                            <div className="flex items-center gap-3">
+                              <div className={`w-2 h-2 rounded-full ${item.type === 'food' ? 'bg-emerald-500' : 'bg-amber-500'}`} />
+                              <div className="flex flex-col">
+                                <span className="text-sm font-black text-stone-850 leading-snug">{item.matchedName}</span>
+                                {item.type === 'food' && (
+                                  <span className="text-[11px] text-stone-500 font-bold mt-0.5">
+                                    שם רכיב רשמי: <span className="font-extrabold text-stone-700">{item.data.nameHe}</span>
+                                  </span>
+                                )}
+                                {item.type === 'food' && item.data.aliases?.he && item.data.aliases.he.length > 0 && (
+                                  <div className="text-[11px] text-stone-550 mt-1 flex flex-wrap items-center gap-1.5">
+                                    <span className="font-extrabold text-stone-600 block shrink-0">כינויים נוספים:</span>
+                                    <div className="flex flex-wrap gap-1">
+                                      {item.data.aliases.he.map((alias: string, aIdx: number) => {
+                                        const isMatched = alias.toLowerCase().includes(searchTerm.toLowerCase());
+                                        return (
+                                          <span
+                                            key={aIdx}
+                                            className={`px-1.5 py-0.5 rounded-md text-[10px] font-black leading-none transition-all ${
+                                              isMatched
+                                                ? 'bg-emerald-50 text-emerald-850 border border-emerald-200/60 shadow-sm font-extrabold'
+                                                : 'bg-stone-50 text-stone-500 border border-stone-150'
+                                            }`}
+                                          >
+                                            {alias}
+                                          </span>
+                                        );
+                                      })}
+                                    </div>
+                                  </div>
+                                )}
+                                <div className="flex flex-wrap items-center gap-2 mt-1.5">
+                                  {item.type === 'food' ? (
+                                    <>
+                                      <span className="text-[10px] font-medium text-stone-550 bg-stone-50 border border-stone-100 rounded-md px-1.5 py-0.5">
+                                        מקור: {getSourceHebrew(item.data.source)}
+                                      </span>
+                                      <span className="text-[10px] font-medium text-stone-550 bg-stone-50 border border-stone-100 rounded-md px-1.5 py-0.5">
+                                        קטגוריה: {getCategoryHebrew(item.data.category)}
+                                      </span>
+                                      {(item.data.isCompositeIngredient || (item.data.subIngredients && item.data.subIngredients.length > 0)) && (
+                                        <span className="text-[10px] font-black text-amber-800 bg-amber-55 border border-amber-200 rounded-md px-1.5 py-0.5 shadow-sm">
+                                          רכיב מורכב
+                                        </span>
+                                      )}
+                                    </>
+                                  ) : (
+                                    <span className="text-[10px] font-medium text-amber-700 bg-amber-50 border border-amber-100 rounded-md px-1.5 py-0.5">
+                                      קטגוריה: {item.data.category_he || 'תוסף מזון'}
+                                    </span>
+                                  )}
+                                </div>
+                                {item.type === 'food' && item.data.brand && (
+                                  <span className="text-[9px] font-black bg-stone-100 px-1.5 py-0.5 rounded text-stone-550 border border-stone-200/40">{item.data.brand}</span>
+                                )}
+                                {item.type === 'food' && (
+                                  <>
+                                    {item.data.containsAllergens && item.data.containsAllergens.length > 0 && (
+                                      <span className="text-[9px] font-bold text-red-750 bg-red-50 border border-red-150 px-1.5 py-0.5 rounded-md flex items-center gap-0.5 shrink-0">
+                                        מכיל: {item.data.containsAllergens.map((id: string) => expandedAllergens.find(a => a.id === id)?.name_he || allergens.find(a => a.id === id)?.name_he || id).join(', ')}
+                                      </span>
+                                    )}
+                                    {item.data.mayContainAllergens && item.data.mayContainAllergens.length > 0 && (
+                                      <span className="text-[9px] font-bold text-amber-700 bg-amber-50 border border-amber-100 px-1.5 py-0.5 rounded-md flex items-center gap-0.5 shrink-0">
+                                        עלול להכיל: {item.data.mayContainAllergens.map((id: string) => expandedAllergens.find(a => a.id === id)?.name_he || allergens.find(a => a.id === id)?.name_he || id).join(', ')}
+                                      </span>
+                                    )}
+                                  </>
+                                )}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1 text-emerald-600 opacity-0 group-hover:opacity-100 transition-opacity">
+                              <span className="text-xs font-black">+ הוסף</span>
+                              <Plus className="w-3.5 h-3.5" />
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                      {/* Dynamic Add custom ingredient helper as footer when search yields results */}
+                      <div className="p-3 bg-stone-50 border-t border-stone-100 flex items-center justify-between gap-4 px-5">
+                        <span className="text-[11px] text-stone-550 font-bold">האם הרכיב הספציפי שחיפשת חסר?</span>
+                        <button
+                          type="button"
+                          onClick={() => onAddNewIngredient(searchTerm)}
+                          className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 active:scale-95 text-emerald-800 font-black text-[11px] rounded-xl shadow-sm transition-all border border-emerald-200/20"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>צור רכיב חדש ➕</span>
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="p-10 text-center font-sans flex flex-col items-center justify-center gap-4 bg-white">
+                      <p className="text-sm font-semibold text-stone-550 leading-relaxed">לא נמצאו רכיבים או תוספים במאגר עבור "{searchTerm}"</p>
+                      <button
+                        type="button"
+                        onClick={() => onAddNewIngredient(searchTerm)}
+                        className="flex items-center gap-2 px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs rounded-2xl shadow-lg hover:shadow-emerald-500/10 transition-all active:scale-95 transform hover:-translate-y-0.5 "
+                      >
+                        <Plus className="w-4 h-4" />
+                        <span>צור רכיב חדש 🛠️</span>
+                      </button>
+                    </div>
+                  )}
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+        </div>
+      </div>
+
+      {/* Ingredients List */}
+      {selectedIngredients.length > 0 ? (
+        <div className="grid grid-cols-1 gap-6 w-full mt-4 pt-4 border-t border-stone-100">
+          <div className={`space-y-6 w-full transition-all duration-300 ${
+            isIngredientsExpanded 
+              ? 'fixed inset-0 z-[60] bg-[#fafafb] p-4 md:p-8 flex flex-col justify-stretch overflow-hidden' 
+              : ''
+          }`}>
+            {/* Workspace Top Control Panel */}
+            <div className={`flex flex-col lg:flex-row lg:items-center justify-between gap-4 p-4 md:p-6 rounded-[2rem] transition-all ${
+              isIngredientsExpanded 
+                ? 'bg-white border border-stone-200 shadow-md mb-4' 
+                : 'bg-stone-50 border border-stone-100'
+            }`}>
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  {isIngredientsExpanded && (
+                    <span className="flex h-2 w-2 relative">
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                      <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+                    </span>
+                  )}
+                  <h3 className="text-xl md:text-2xl font-black text-stone-900 tracking-tight flex items-center gap-2.5">
+                    {isIngredientsExpanded ? 'סביבת עבודה מורחבת לעריכת רכיבים' : 'רשימת רכיבי המתכון'}
+                    <span className="text-xs font-black bg-stone-100 text-stone-550 px-3 py-1 rounded-full border border-stone-200/50">
+                      {selectedIngredients.length} רכיבים
+                    </span>
+                  </h3>
+                </div>
+                <p className="text-stone-400 text-xs font-semibold uppercase tracking-widest leading-relaxed">
+                  סדר הרכיבים בטבלה קובע את סדר הופעתם בתווית על פי חוק המזון
+                </p>
+              </div>
+
+              {/* Stats summary ribbon if expanded */}
+              {isIngredientsExpanded && (
+                <div className="flex flex-wrap items-center gap-4 bg-[#f8fafc] border border-stone-200/60 p-3 md:px-5 md:py-3 rounded-2xl md:rounded-[1.25rem]">
+                  <div className="text-right">
+                    <span className="block text-[9px] font-black text-stone-400 uppercase tracking-wide">סה"כ משקל גולמי:</span>
+                    <span className="font-rubik text-sm font-black text-stone-800">{totalWeight} ג'</span>
+                  </div>
+                  <div className="w-px h-8 bg-stone-200" />
+                  <div className="text-right">
+                    <span className="block text-[9px] font-black text-stone-400 uppercase tracking-wide">משקל מוצר סופי (נטו):</span>
+                    <span className="font-rubik text-sm font-black text-emerald-600">{netWeight || totalWeight} ג'</span>
+                  </div>
+                  {netWeight && netWeight !== totalWeight && (
+                    <>
+                      <div className="w-px h-8 bg-stone-200" />
+                      <div className="text-right">
+                        <span className="block text-[9px] font-black text-stone-400 uppercase tracking-wide">אידוי / איבוד נוזלים:</span>
+                        <span className="font-rubik text-sm font-black text-orange-600">
+                          {Math.abs(Math.round(totalWeight - netWeight))} ג' ({Math.round((Math.abs(totalWeight - netWeight) / totalWeight) * 100)}%)
+                        </span>
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
+              
+              <div className="flex flex-wrap items-center gap-3">
+                {/* Search Table Input Component */}
+                <div className="relative">
+                  <Search className="w-4 h-4 text-stone-400 absolute right-3.5 top-1/2 -translate-y-1/2 cursor-text" />
+                  <input
+                    type="text"
+                    placeholder="חיפוש מהיר ברכיבים..."
+                    value={ingredientFilterQuery}
+                    onChange={(e) => setIngredientFilterQuery(e.target.value)}
+                    className="w-full sm:w-60 pr-10 pl-4 py-2 bg-white hover:bg-stone-50 border border-stone-200 focus:border-emerald-500 rounded-xl md:rounded-2xl text-xs font-semibold outline-none transition-all shadow-inner focus:ring-4 focus:ring-emerald-500/10 placeholder:text-stone-400/80"
+                  />
+                  {ingredientFilterQuery && (
+                    <button 
+                      onClick={() => setIngredientFilterQuery('')} 
+                      className="p-1 text-stone-400 hover:text-stone-700 absolute left-2 top-1/2 -translate-y-1/2 transition-colors"
+                      title="נקה חיפוש"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex bg-stone-100 p-1 rounded-xl md:rounded-2xl border border-stone-200">
+                  <button
+                    onClick={() => setIngredientsViewMode('table')}
+                    className={`p-2 rounded-lg md:rounded-xl transition-all ${ingredientsViewMode === 'table' ? 'bg-white text-emerald-600 shadow-sm' : 'text-stone-400 hover:text-stone-600'}`}
+                    title="תצוגת טבלה"
+                  >
+                    <List className="w-4 h-4" />
+                  </button>
+                  <button
+                    onClick={() => setIngredientsViewMode('cards')}
+                    className={`p-2 rounded-lg md:rounded-xl transition-all ${ingredientsViewMode === 'cards' ? 'bg-white text-emerald-600 shadow-sm' : 'text-stone-400 hover:text-stone-600'}`}
+                    title="תצוגת כרטיסים"
+                  >
+                    <LayoutGrid className="w-4 h-4" />
+                  </button>
+                  <button
+                    onClick={() => setIsIngredientsExpanded(!isIngredientsExpanded)}
+                    className={`p-2 rounded-lg md:rounded-xl transition-all ${isIngredientsExpanded ? 'bg-emerald-600 text-white shadow-md' : 'text-stone-400 hover:text-stone-600 hover:bg-stone-200'}`}
+                    title={isIngredientsExpanded ? "מזער טבלה" : "הגדל לתצוגת מסך מלא"}
+                  >
+                    {isIngredientsExpanded ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+                  </button>
+                </div>
+
+                {ingredientsViewMode === 'table' && (
+                  <button
+                    onClick={() => setIsTableColumnsExpanded(!isTableColumnsExpanded)}
+                    className={`flex items-center gap-1.5 px-4 py-2 rounded-xl md:rounded-2xl text-xs font-black border transition-all ${
+                      isTableColumnsExpanded 
+                        ? 'bg-blue-600 border-blue-600 text-white shadow-sm hover:bg-blue-700' 
+                        : 'bg-white border-stone-200 text-stone-700 shadow-sm hover:bg-stone-50'
+                    }`}
+                    title={isTableColumnsExpanded ? "צמצם את תצוגת העמודות" : "הרחב את תצוגת העמודות (כולל ויטמינים ומינרלים)"}
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5" />
+                    <span>{isTableColumnsExpanded ? 'תצוגה מצומצמת' : 'הרחב עמודות'}</span>
+                  </button>
+                )}
+
+                {selectedIngredients.length > 1 && (
+                  <button
+                    onClick={autoSortIngredients}
+                    className={`flex items-center gap-1.5 px-4 py-2 rounded-xl md:rounded-2xl text-xs font-black transition-all border ${
+                      isOrderCorrect 
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100' 
+                        : 'bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100 hover:border-amber-300 animate-pulse'
+                    }`}
+                    title="סדר את הרכיבים בסדר יורד על פי משקלם"
+                  >
+                    <ArrowUpDown className="w-3.5 h-3.5" />
+                    <span>{isOrderCorrect ? 'מיון תקין' : 'מיון אוטומטי (יורד)'}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+            
+            <AnimatePresence mode="wait">
+              {selectedIngredients.length === 0 ? (
+                <motion.div 
+                  key="empty"
+                  initial={{ opacity: 0, y: 20 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -20 }}
+                  className="p-20 bg-stone-50 rounded-[3rem] border-4 border-dashed border-stone-200 text-center group hover:bg-stone-100 transition-all font-sans"
+                >
+                  <div className="w-24 h-24 bg-white rounded-full flex items-center justify-center mx-auto mb-8 shadow-xl border border-stone-200 scale-110 group-hover:scale-125 transition-transform group-hover:rotate-12">
+                    <ChefHat className="w-12 h-12 text-stone-200" />
+                  </div>
+                  <h4 className="text-xl font-black text-stone-400 mb-2">אין רכיבים במתכון</h4>
+                  <p className="text-stone-300 text-sm font-medium">התחל להוסיף רכיבים על ידי חיפוש במאגר מעל</p>
+                </motion.div>
+              ) : ingredientsViewMode === 'table' ? (
+                <motion.div 
+                  key="table"
+                  initial={{ opacity: 0, scale: 0.98 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.98 }}
+                  transition={{ duration: 0.2 }}
+                  className={`bg-white rounded-[2rem] border border-stone-200 overflow-hidden shadow-lg shadow-stone-100/50 font-sans w-full ${
+                    isIngredientsExpanded ? 'flex-1 flex flex-col min-h-0' : ''
+                  }`}
+                >
+                  <div className={`overflow-x-auto w-full relative scrollbar-thin ${
+                    filteredSelectedIngredients.length > 10
+                      ? 'max-h-[500px] overflow-y-auto' 
+                      : 'max-h-none overflow-y-hidden'
+                  }`}>
+                    <table className={`w-full text-right border-separate border-spacing-0 transition-all duration-300 ${isTableColumnsExpanded ? 'min-w-0 lg:min-w-[1600px] xl:min-w-[2400px]' : 'min-w-0 lg:min-w-[1000px]'}`} dir="rtl">
+                      <thead className="sticky top-0 z-40">
+                        <tr>
+                          <th className="sticky right-0 top-0 z-50 bg-[#f8fafc] py-2 px-1 text-center w-12 md:w-16 border-b border-stone-200 min-w-[2.5rem] md:min-w-[4rem] shadow-sm">
+                            <div className="flex flex-col items-center gap-0.5">
+                              <span className="font-rubik text-[10px] md:text-xs font-black text-[#1e293b] uppercase tracking-wider">סדר</span>
+                            </div>
+                          </th>
+                          <th className="sticky right-12 md:right-16 top-0 z-50 bg-[#f8fafc] p-2 md:p-3 text-right border-b border-stone-200 border-l border-stone-200/80 shadow-[3px_0_5px_-3px_rgba(0,0,0,0.05)]">
+                            <div className="flex flex-col items-start gap-0.5">
+                              <span className="font-rubik text-xs font-black text-[#1e293b] uppercase tracking-wider">שם הרכיב והרכב</span>
+                            </div>
+                          </th>
+                          <th className="sticky top-0 z-30 bg-[#f8fafc] p-2 md:p-3 text-center w-32 border-b border-stone-200">
+                            <div className="flex flex-col items-center gap-0.5">
+                              <span className="font-rubik text-xs font-black text-[#1e293b] uppercase tracking-wider">משקל רכיב</span>
+                            </div>
+                          </th>
+                          {visibleNutrients.map((n, idx) => {
+                            const isMandatory = MANDATORY_NUTRIENTS.some(mn => mn.id === n.id);
+                            return (
+                              <th 
+                                key={`header-${n.id}-${idx}`} 
+                                className={`sticky top-0 z-30 p-2 md:p-3 text-center border-b border-stone-200 group/th relative table-cell ${
+                                  isMandatory 
+                                    ? 'bg-[#f0fdf4] text-emerald-950 font-black' 
+                                    : 'bg-[#f0f9ff] text-blue-950 font-black'
+                                }`}
+                              >
+                                <div className="flex flex-col items-center gap-0.5">
+                                  <span className="font-rubik text-xs font-black whitespace-nowrap">
+                                    {n.labelHe}
+                                  </span>
+                                  <span className="text-[10px] font-bold text-stone-400 uppercase tracking-widest whitespace-nowrap">
+                                    ({n.unitHe})
+                                  </span>
+                                </div>
+                              </th>
+                            );
+                          })}
+                          {isTableColumnsExpanded && (
+                            <th className="sticky top-0 z-30 bg-[#f8fafc] p-2 md:p-3 text-center w-24 border-b border-stone-200 group/qid relative">
+                              <div className="flex flex-col items-center gap-0.5">
+                                <div className="flex items-center gap-1 justify-center">
+                                  <span className="font-rubik text-xs font-black text-[#1e293b] uppercase tracking-wider">אחוז QUID</span>
+                                </div>
+                              </div>
+                            </th>
+                          )}
+                          <th className="sticky top-0 z-30 bg-[#f8fafc] p-2 md:p-3 text-center w-20 border-b border-stone-200">
+                            <div className="flex flex-col items-center gap-0.5">
+                              <span className="font-rubik text-xs font-black text-[#1e293b] uppercase tracking-wider">בתווית?</span>
+                            </div>
+                          </th>
+                          <th className="sticky top-0 z-30 bg-[#f8fafc] p-2 md:p-3 text-center w-20 border-b border-stone-200">
+                            <div className="flex flex-col items-center gap-0.5">
+                              <span className="font-rubik text-xs font-black text-[#1e293b] uppercase tracking-wider">הסרה</span>
+                            </div>
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-stone-100">
+                        {filteredSelectedIngredients.length === 0 ? (
+                          <tr>
+                            <td colSpan={visibleNutrients.length + (isTableColumnsExpanded ? 6 : 5)} className="p-16 text-center text-stone-400 font-bold bg-stone-50/50">
+                              <div className="flex flex-col items-center gap-3">
+                                <Search className="w-10 h-10 text-stone-300 stroke-[1.5]" />
+                                <p className="text-base text-stone-500">לא נמצאו רכיבים התואמים את החיפוש</p>
+                                <button 
+                                  onClick={() => setIngredientFilterQuery('')} 
+                                  className="mt-2 text-xs text-blue-600 hover:text-blue-800 underline font-black"
+                                >
+                                  נקה מסננים
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ) : (
+                          filteredSelectedIngredients.map((ing, idx) => (
+                            <tr 
+                              key={`ing-row-${ing.instanceId || idx}-${idx}`} 
+                              className="group hover:bg-[#f8fafc] transition-colors duration-200 border-b border-stone-100"
+                            >
+                              {/* Order index cell */}
+                              <td className="sticky right-0 z-20 bg-white group-hover:bg-[#f8fafc] transition-colors py-1 px-0.5 md:p-1 w-10 md:w-14 text-center border-l border-stone-100/60 shadow-[3px_0_5px_-3px_rgba(0,0,0,0.02)]">
+                                <div className="flex flex-col items-center justify-center gap-1">
+                                  <div className="flex flex-col -space-y-1">
+                                    <button
+                                      onClick={() => moveIngredient(ing.originalIndex, 'up')}
+                                      disabled={ing.originalIndex === 0}
+                                      className="p-1 text-stone-300 hover:text-emerald-600 disabled:opacity-20 transition-all hover:scale-110"
+                                      title="העבר למעלה"
+                                    >
+                                      <ChevronUp className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      onClick={() => moveIngredient(ing.originalIndex, 'down')}
+                                      disabled={ing.originalIndex === selectedIngredients.length - 1}
+                                      className="p-1 text-stone-300 hover:text-emerald-600 disabled:opacity-20 transition-all hover:scale-110"
+                                      title="העבר למטה"
+                                    >
+                                      <ChevronDownIcon className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                  <span className="text-[10px] md:text-sm font-black text-stone-400 tracking-tighter tabular-nums leading-none">
+                                    {ing.originalIndex + 1}
+                                  </span>
+                                </div>
+                              </td>
+
+                              {/* Ingredient Name & Sub-ingredients description cell */}
+                              <td className="sticky right-12 md:right-16 z-20 bg-white group-hover:bg-[#f8fafc] transition-colors p-2 md:p-4 text-right border-l border-stone-100/60 shadow-[3px_0_5px_-3px_rgba(0,0,0,0.02)] min-w-[200px] max-w-[320px]">
+                                <div className="flex flex-col gap-1.5 overflow-hidden">
+                                  <div className="flex items-center gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleViewIngredientDetails(ing)}
+                                      className="font-black text-stone-850 text-xs md:text-sm text-right hover:text-emerald-600 hover:underline transition-all flex items-center gap-1 min-w-0"
+                                      title="לחץ להצגת נתוני הרכיב"
+                                    >
+                                      <Eye className="w-3.5 h-3.5 shrink-0 text-emerald-500 hover:text-emerald-600 cursor-pointer" />
+                                      <span className="truncate block">{ing.nameHe}</span>
+                                    </button>
+                                    {ing.isAdditive && (
+                                      <span className="text-[9px] font-bold bg-amber-50 text-amber-700 px-1.5 py-0.5 rounded-md border border-amber-100">תוסף</span>
+                                    )}
+                                    {ing.brand && (
+                                      <span className="text-[9px] font-bold bg-stone-100 text-stone-500 px-1.5 py-0.5 rounded-md border border-stone-200/50 truncate max-w-[80px]">{ing.brand}</span>
+                                    )}
+                                  </div>
+                                  
+                                  {ing.subIngredients && ing.subIngredients.length > 0 && (
+                                    <div className="flex flex-wrap gap-1 mt-0.5">
+                                      {ing.subIngredients.map((sub: SubIngredient, sIdx: number) => (
+                                        <span 
+                                          key={`sub-${ing.instanceId}-${sIdx}`} 
+                                          className="text-[9px] font-bold bg-stone-50 text-stone-500 border border-stone-150 px-1.5 py-0.5 rounded-md block shrink-0"
+                                        >
+                                          {sub.nameHe} {sub.QUIDString}
+                                        </span>
+                                      ))}
+                                    </div>
+                                  )}
+
+                                  {/* Allergen highlights within ingredient table */}
+                                  {(ing.containsAllergens && ing.containsAllergens.length > 0) || (ing.mayContainAllergens && ing.mayContainAllergens.length > 0) ? (
+                                    <div className="flex flex-wrap gap-1 mt-1">
+                                      {ing.containsAllergens?.map((id: string) => {
+                                        const resolved = expandedAllergens.find(a => a.id === id) || allergens.find(a => a.id === id);
+                                        return (
+                                          <span key={`contains-${id}`} className="text-[8px] font-extrabold bg-red-50 text-red-750 px-1.5 py-0.5 rounded-md flex items-center gap-0.5 shrink-0 border border-red-100">
+                                            {resolved?.name_he || id} ⚠️
+                                          </span>
+                                        );
+                                      })}
+                                      {ing.mayContainAllergens?.map((id: string) => {
+                                        const resolved = expandedAllergens.find(a => a.id === id) || allergens.find(a => a.id === id);
+                                        return (
+                                          <span key={`may-${id}`} className="text-[8px] font-bold bg-amber-50 text-amber-700 px-1.5 py-0.5 rounded-md flex items-center gap-0.5 shrink-0 border border-amber-100">
+                                            {resolved?.name_he || id} ❓
+                                          </span>
+                                        );
+                                      })}
+                                    </div>
+                                  ) : null}
+                                </div>
+                              </td>
+
+                              {/* Ingredient Weight editor input */}
+                              <td className="p-2 md:p-3 text-center">
+                                <div className="flex items-center justify-center gap-1.5 focus-within:scale-105 transition-all">
+                                  <input 
+                                    type="number"
+                                    value={ing.weight === undefined ? '' : ing.weight}
+                                    placeholder="0"
+                                    min="0"
+                                    step="any"
+                                    onChange={(e) => {
+                                      const val = e.target.value === '' ? undefined : Number(e.target.value);
+                                      updateIngredientWeight(ing.originalIndex, val);
+                                    }}
+                                    className="w-20 md:w-24 px-2 py-1.5 text-center font-rubik text-xs md:text-sm font-black bg-white border border-stone-200 hover:border-stone-300 focus:border-emerald-500 rounded-lg outline-none focus:ring-4 focus:ring-emerald-500/10 transition-all text-stone-900 shadow-sm"
+                                  />
+                                  <span className="text-[10px] md:text-xs font-bold text-stone-400 uppercase tracking-widest leading-none">ג'</span>
+                                </div>
+                              </td>
+
+                              {/* Nutrient columns calculations display */}
+                              {visibleNutrients.map((n, nIdx) => {
+                                const factor = (ing.weight || 0) / 100;
+                                const totalInRecipe = (n.id === 'energy_kcal') ? (ing.caloriesFactor !== undefined ? ing.caloriesFactor * (ing.weight || 0) : undefined) : undefined;
+                                const originalNut = ing.nutrients?.find(nut => nut.code === n.id || nut.id === n.id);
+                                const rawVal = originalNut ? ((originalNut.value !== undefined ? originalNut.value : (originalNut.amount !== undefined ? originalNut.amount : 0)) * factor) : 0;
+                                const totalVal = totalInRecipe !== undefined ? totalInRecipe : rawVal;
+
+                                return (
+                                  <td key={`cell-${n.id}-${nIdx}`} className="p-2 md:p-3 text-center text-xs text-stone-500 font-rubik tabular-nums font-semibold hover:bg-stone-50/50 table-cell">
+                                    {totalVal !== undefined ? formatNutrientValue(totalVal) : '-'}
+                                  </td>
+                                );
+                              })}
+
+                              {/* QUID percent calculate cell */}
+                              {isTableColumnsExpanded && (
+                                <td className="p-2 md:p-3 text-center">
+                                  <span className="font-rubik text-xs md:text-sm font-black text-stone-800 tabular-nums">
+                                    {totalWeight > 0 ? `${Math.round(((ing.weight || 0) / totalWeight) * 100)}%` : '0%'}
+                                  </span>
+                                </td>
+                              )}
+
+                              {/* Checkbox show on label */}
+                              <td className="p-2 md:p-3 text-center">
+                                <div className="flex justify-center items-center">
+                                  <button
+                                    type="button"
+                                    onClick={() => updateIngredientShowOnLabel(ing.originalIndex, !ing.showOnLabel)}
+                                    className={`w-9 h-5 rounded-full relative transition-all cursor-pointer ${ing.showOnLabel !== false ? 'bg-emerald-600' : 'bg-stone-200'}`}
+                                  >
+                                    <div className={`absolute top-0.5 w-4 h-4 rounded-full bg-white shadow-sm transition-all ${ing.showOnLabel !== false ? 'right-4.5' : 'right-0.5'}`} />
+                                  </button>
+                                </div>
+                              </td>
+
+                              {/* Delete Action button */}
+                              <td className="p-2 md:p-3 text-center">
+                                <div className="flex justify-center items-center">
+                                  <button
+                                    type="button"
+                                    onClick={() => removeIngredient(ing.originalIndex)}
+                                    className="p-2 text-stone-300 hover:text-red-500 hover:bg-red-50 border border-transparent hover:border-red-150/40 rounded-xl transition-all active:scale-95"
+                                    title="מחק רכיב מהמתכון"
+                                  >
+                                    <Trash2 className="w-4 h-4" />
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* Summary ribbon at bottom of table */}
+                  {filteredSelectedIngredients.length > 0 && (
+                    <div className="bg-[#f8fafc] border-t border-stone-200 py-3 px-4 md:px-6 flex flex-wrap items-center justify-between gap-4 font-sans text-xs md:text-sm text-stone-600">
+                      <div className="flex flex-wrap items-center gap-4">
+                        <span className="font-bold text-stone-800">סיכומי ביניים:</span>
+                        <div className="flex items-center gap-1">
+                          <span className="text-stone-400">רכיבים:</span>
+                          <span className="font-black text-[#1e293b]">{selectedIngredients.length}</span>
+                        </div>
+                        <div className="flex items-center gap-1">
+                          <span className="text-stone-400">סה"כ משקל גולמי:</span>
+                          <span className="font-black text-[#1e293b]">{totalWeight} ג'</span>
+                        </div>
+                      </div>
+                      
+                      {visibleNutrients.length > 0 && (
+                        <div className="hidden lg:flex flex-wrap items-center gap-2 text-[10px] bg-stone-100/50 p-1.5 rounded-xl border border-stone-200/50">
+                          <span className="font-bold text-stone-500">מקרא צבעים:</span>
+                          <span className="px-1.5 py-0.5 rounded bg-[#f0fdf4] border border-[#dcfce7] text-emerald-800 font-extrabold font-rubik">חובה (סימון תזונתי)</span>
+                          <span className="px-1.5 py-0.5 rounded bg-[#f0f9ff] border border-[#e0f2fe] text-blue-800 font-extrabold font-rubik">רשות (ויטמינים ומים)</span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </motion.div>
+              ) : (
+                /* Card-based grid fallback layout for Recipe Ingredients */
+                <motion.div 
+                  key="cards"
+                  initial={{ opacity: 0, scale: 0.98 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.98 }}
+                  transition={{ duration: 0.2 }}
+                  className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 font-sans w-full"
+                >
+                  {filteredSelectedIngredients.length === 0 ? (
+                    <div className="col-span-full p-16 text-center text-stone-400 font-bold bg-stone-50 rounded-2xl border-2 border-dashed border-stone-200">
+                      לא נמצאו רכיבים העונים על תנאי הסינון
+                    </div>
+                  ) : (
+                    filteredSelectedIngredients.map((ing, idx) => {
+                      const originalIdx = ing.originalIndex;
+                      return (
+                        <div 
+                          key={`ing-card-${ing.instanceId || idx}-${idx}`} 
+                          className="bg-white rounded-3xl p-5 border border-stone-200 hover:shadow-lg hover:border-emerald-300 transition-all duration-300 cursor-pointer relative"
+                        >
+                          <div className="flex justify-between items-start mb-4">
+                            <div className="flex items-center gap-2">
+                              <span className="w-6 h-6 rounded-lg bg-[#f1f5f9] font-rubik text-xs font-black text-stone-500 flex items-center justify-center">
+                                {ing.originalIndex + 1}
+                              </span>
+                              <div className="flex flex-col">
+                                <button
+                                  type="button"
+                                  onClick={() => handleViewIngredientDetails(ing)}
+                                  className="font-black text-stone-880 text-sm leading-tight hover:text-emerald-600 hover:underline text-right transition-all flex items-center gap-1 min-w-0"
+                                  title="לחץ להצגת נתוני הרכיב"
+                                >
+                                  <Eye className="w-3.5 h-3.5 shrink-0 text-emerald-500" />
+                                  <span className="truncate block font-black text-stone-800 text-sm leading-tight">{ing.nameHe}</span>
+                                </button>
+                                {ing.brand && <span className="text-[10px] text-stone-400 font-bold truncate max-w-[120px] mt-0.5">{ing.brand}</span>}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setExpandedIngredientIndices(prev => 
+                                  prev.includes(originalIdx) ? prev.filter(i => i !== originalIdx) : [...prev, originalIdx]
+                                );
+                              }}
+                              className="p-1 rounded-lg text-stone-400 hover:bg-stone-50 flex items-center justify-center border border-stone-100 hover:border-stone-200 transition-colors"
+                              title="הצג מידע נוסף ורכיבים מורכבים"
+                            >
+                              <Info className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+
+                          <div className="space-y-4">
+                            {/* Weight Field inside card */}
+                            <div className="flex items-center justify-between">
+                              <span className="text-xs text-stone-400 font-bold">משקל רכיב:</span>
+                              <div className="flex items-center gap-1 bg-stone-50 px-2 py-1 rounded-xl border border-stone-100 focus-within:border-emerald-500">
+                                <input 
+                                  type="number"
+                                  value={ing.weight === undefined ? '' : ing.weight}
+                                  placeholder="0"
+                                  min="0"
+                                  step="any"
+                                  onChange={(e) => {
+                                    const val = e.target.value === '' ? undefined : Number(e.target.value);
+                                    updateIngredientWeight(ing.originalIndex, val);
+                                  }}
+                                  className="w-16 bg-transparent text-center font-rubik text-xs font-black text-stone-850 outline-none"
+                                />
+                                <span className="text-[10px] font-bold text-stone-400 uppercase">ג'</span>
+                              </div>
+                            </div>
+
+                            {/* QUID inside card */}
+                            <div className="flex items-center justify-between">
+                              <span className="text-xs text-stone-400 font-bold">אחוז במתכון (QUID):</span>
+                              <span className="font-rubik text-sm font-black text-emerald-600">
+                                {totalWeight > 0 ? `${Math.round(((ing.weight || 0) / totalWeight) * 100)}%` : '0%'}
+                              </span>
+                            </div>
+
+                            {/* Allergens within Card Falls Fallback */}
+                            {((ing.containsAllergens && ing.containsAllergens.length > 0) || (ing.mayContainAllergens && ing.mayContainAllergens.length > 0)) && (
+                              <div className="pt-2 border-t border-stone-100 flex flex-wrap gap-1">
+                                {ing.containsAllergens?.map((id: string) => {
+                                  const resolved = expandedAllergens.find(a => a.id === id) || allergens.find(a => a.id === id);
+                                  return (
+                                    <span key={`card-contains-${id}`} className="text-[8px] font-extrabold bg-red-50 text-red-750 px-1.5 py-0.5 rounded-md flex items-center gap-0.5 shrink-0 border border-red-100">
+                                      {resolved?.name_he || id} ⚠️
+                                    </span>
+                                  );
+                                })}
+                                {ing.mayContainAllergens?.map((id: string) => {
+                                  const resolved = expandedAllergens.find(a => a.id === id) || allergens.find(a => a.id === id);
+                                  return (
+                                    <span key={`card-may-${id}`} className="text-[8px] font-bold bg-amber-50 text-amber-700 px-1.5 py-0.5 rounded-md flex items-center gap-0.5 shrink-0 border border-amber-100">
+                                      {resolved?.name_he || id} ❓
+                                    </span>
+                                  );
+                                })}
+                              </div>
+                            )}
+
+                            {/* Standard Core Nutrients summary row inside card */}
+                            <div className="pt-3 border-t border-stone-100 grid grid-cols-4 gap-1">
+                              {MANDATORY_NUTRIENTS.slice(0, 4).map(n => {
+                                const originalNut = ing.nutrients?.find(nut => nut.code === n.id || nut.id === n.id);
+                                const factor = (ing.weight || 0) / 100;
+                                const val = originalNut ? ((originalNut.value !== undefined ? originalNut.value : (originalNut.amount !== undefined ? originalNut.amount : 0)) * factor) : 0;
+                                return (
+                                  <div key={n.id} className="bg-[#f8fafc] p-1 rounded-lg border border-stone-100 flex flex-col items-center">
+                                    <span className="text-[8px] font-black text-stone-400 uppercase tracking-tighter">{n.labelHe}</span>
+                                    <span className="text-stone-800 font-rubik font-black text-[10px] mt-0.5">{formatNutrientValue(val)}</span>
+                                  </div>
+                                );
+                              })}
+                            </div>
+
+                            <AnimatePresence>
+                              {expandedIngredientIndices.includes(originalIdx) && (
+                                <motion.div
+                                  initial={{ height: 0, opacity: 0 }}
+                                  animate={{ height: 'auto', opacity: 1 }}
+                                  exit={{ height: 0, opacity: 0 }}
+                                  className="overflow-hidden pb-4"
+                                >
+                                  {ing.subIngredients && ing.subIngredients.length > 0 && (
+                                    <div className="space-y-2 mb-4">
+                                      <p className="text-[10px] font-black text-amber-600 uppercase tracking-widest">רכיבים מורכבים:</p>
+                                      <div className="flex flex-wrap gap-1">
+                                        {ing.subIngredients.map((sub: SubIngredient, sIdx: number) => (
+                                          <span key={`sub-${ing.instanceId || idx}-${sIdx}`} className="text-[9px] font-bold bg-amber-50 text-amber-700 px-2 py-1 rounded-lg border border-amber-100">
+                                            {sub.nameHe} {sub.QUIDString}
+                                          </span>
+                                        ))}
+                                      </div>
+                                    </div>
+                                  )}
+                                  
+                                  <div className="border-t border-stone-100 pt-3 flex items-center justify-between text-xs text-stone-550">
+                                    <span className="font-bold">תפקיד טכנולוגי:</span>
+                                    <span>{ing.isAdditive ? ing.technologicalRole : 'רכיב מזון רגיל'}</span>
+                                  </div>
+                                  <div className="pt-2 flex items-center justify-between text-xs text-stone-550">
+                                    <span className="font-bold">מציג בתווית:</span>
+                                    <button
+                                      type="button"
+                                      onClick={() => updateIngredientShowOnLabel(originalIdx, !ing.showOnLabel)}
+                                      className={`px-2 py-1 rounded-md text-[10px] font-black tracking-wider transition-colors ${ing.showOnLabel !== false ? 'bg-[#f0fdf4] text-emerald-800 border border-[#dcfce7]' : 'bg-stone-100 text-stone-500'}`}
+                                    >
+                                      {ing.showOnLabel !== false ? 'כן' : 'לא'}
+                                    </button>
+                                  </div>
+                                  <div className="pt-3 flex justify-end">
+                                    <button
+                                      type="button"
+                                      onClick={() => removeIngredient(originalIdx)}
+                                      className="flex items-center gap-1.5 px-3 py-1.5 bg-red-50 text-red-605 hover:bg-red-100 border border-red-150/50 rounded-lg text-xs font-black transition-all"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                      מחק רכיב
+                                    </button>
+                                  </div>
+                                </motion.div>
+                              )}
+                            </AnimatePresence>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Selected Ingredient Details Viewer Modal */}
+      <AnimatePresence>
+        {selectedDetailIngredient && (() => {
+          const dbFood = foods?.find(f => f.id === selectedDetailIngredient.foodId);
+          const isIngAdditive = selectedDetailIngredient.isAdditive || !!selectedDetailIngredient.eNumber;
+          const displayCategory = dbFood ? getCategoryHebrew(dbFood.category) : (selectedDetailIngredient.technologicalRole || 'כללי');
+          const displaySource = dbFood ? getSourceHebrew(dbFood.source) : 'רכיב משתמש';
+          const displayBarcode = dbFood?.barcode || '—';
+          const displayBrand = selectedDetailIngredient.brand || dbFood?.brand || 'חומר גלם כללי';
+          
+          return (
+            <div className="fixed inset-0 z-[200] flex items-center justify-center p-4">
+              {/* Backdrop */}
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                onClick={() => setSelectedDetailIngredient(null)}
+                className="absolute inset-0 bg-stone-900/60 backdrop-blur-md"
+              />
+              
+              {/* Main Dialog Container */}
+              <motion.div
+                initial={{ opacity: 0, scale: 0.95, y: 30 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.95, y: 30 }}
+                transition={{ type: 'spring', damping: 25, stiffness: 200 }}
+                className="relative bg-white rounded-[2rem] shadow-2xl w-full max-w-4xl max-h-[85vh] flex flex-col overflow-hidden border border-stone-200"
+                dir="rtl"
+              >
+                {/* Elegant Header with Emerald Gradients */}
+                <div className="px-6 py-5 bg-gradient-to-r from-emerald-600 via-emerald-700 to-teal-800 text-white flex items-center justify-between shrink-0">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2">
+                      <span className="p-1 px-2.5 rounded-lg bg-white/20 text-[10px] font-black uppercase tracking-widest text-[#d1fae5]">
+                        רכיב במתכון
+                      </span>
+                      {selectedDetailIngredient.isAdditive && (
+                        <span className="p-1 px-2.5 rounded-lg bg-amber-500/30 text-[10px] font-black uppercase tracking-widest text-[#fef3c7]">
+                          תוסף מזון
+                        </span>
+                      )}
+                    </div>
+                    <h3 className="text-xl md:text-2xl font-black font-sans leading-tight">
+                      {selectedDetailIngredient.nameHe}
+                    </h3>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedDetailIngredient(null)}
+                    className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 active:scale-95 transition-all flex items-center justify-center text-white cursor-pointer"
+                    title="סגור חלונית"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+                
+                {/* Scrollable Content wrapper */}
+                <div className="flex-1 overflow-y-auto p-6 md:p-8 space-y-6">
+                  <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-start">
+                    
+                    {/* RIGHT COLUMN: General Info and properties (Span 5) */}
+                    <div className="md:col-span-12 lg:col-span-5 space-y-5">
+                      
+                      {/* General Specifications Table */}
+                      <div className="bg-stone-50 rounded-2xl p-5 border border-stone-150 relative overflow-hidden">
+                        <div className="absolute top-0 right-0 w-1.5 h-full bg-emerald-500" />
+                        <h4 className="text-xs font-black text-stone-500 uppercase tracking-widest mb-4 flex items-center gap-1.5">
+                          <Scale className="w-3.5 h-3.5 text-emerald-600" />
+                          מאפיינים ומשקלים במתכון
+                        </h4>
+                        
+                        <div className="space-y-3.5">
+                          <div className="flex justify-between items-center text-xs">
+                            <span className="font-bold text-stone-400">משקל נוכחי במתכון:</span>
+                            <span className="font-rubik font-black text-stone-850 bg-white border border-stone-200 px-3 py-1 rounded-xl text-xs">
+                              {selectedDetailIngredient.weight} ג'
+                            </span>
+                          </div>
+                          <div className="flex justify-between items-center text-xs">
+                            <span className="font-bold text-stone-400">אחוז במתכון (QUID):</span>
+                            <span className="font-rubik font-black text-emerald-700 bg-emerald-50 border border-emerald-100 px-3 py-1 rounded-xl text-xs">
+                              {totalWeight > 0 ? ((selectedDetailIngredient.weight / totalWeight) * 100).toFixed(1) : '0'}%
+                            </span>
+                          </div>
+                          <div className="flex justify-between items-center text-xs">
+                            <span className="font-bold text-stone-400">מותג / מפיץ:</span>
+                            <span className="font-medium text-stone-700 max-w-[150px] truncate block text-left font-sans" title={displayBrand}>
+                              {displayBrand}
+                            </span>
+                          </div>
+                          <span className="block border-t border-stone-150 my-1" />
+                          <div className="flex justify-between items-center text-xs">
+                            <span className="font-bold text-stone-400">קטגוריית מזון במאגר:</span>
+                            <span className="font-extrabold text-[#002f5c] bg-blue-50 border border-blue-100 px-2.5 py-0.5 rounded-lg text-[10px] font-sans">
+                              {displayCategory}
+                            </span>
+                          </div>
+                          <div className="flex justify-between items-center text-xs">
+                            <span className="font-bold text-stone-400">מקור מידע:</span>
+                            <span className="font-bold text-stone-600 font-sans">{displaySource}</span>
+                          </div>
+                          <div className="flex justify-between items-center text-xs">
+                            <span className="font-bold text-stone-400">ברקוד / מזהה:</span>
+                            <span className="font-mono text-stone-500 tracking-tight text-xs direction-ltr">
+                              {displayBarcode}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                      
+                      {/* Detailed Composite sub-ingredients description structure */}
+                      {selectedDetailIngredient.subIngredients && selectedDetailIngredient.subIngredients.length > 0 && (
+                        <div className="bg-amber-50/50 rounded-2xl p-5 border border-amber-200/50">
+                          <h4 className="text-xs font-black text-amber-800 uppercase tracking-widest mb-3 flex items-center gap-1.5 font-sans">
+                            <List className="w-3.5 h-3.5" />
+                            הרכב תת-רכיבים (QUID)
+                          </h4>
+                          <p className="text-[10px] text-stone-600 leading-relaxed mb-3 font-sans">
+                            רכיב זה מוגדר כרכיב מורכב. להלן אחוז התרומה הפנימי של כל תת-רכיב במוצר המקורי:
+                          </p>
+                          <div className="space-y-2">
+                            {selectedDetailIngredient.subIngredients.map((sub, sIdx) => (
+                              <div key={sIdx} className="flex items-center justify-between text-xs bg-white border border-amber-100 p-2.5 rounded-xl shadow-xs font-sans">
+                                <span className="font-bold text-stone-800">{sub.nameHe}</span>
+                                <span className="font-mono text-amber-700 bg-amber-50 px-2 py-0.5 rounded border border-amber-100 text-[10px] font-extrabold">
+                                  {sub.QUIDString || `${sub.weightPer100g}%`}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                      
+                      {/* Allergen Highlights */}
+                      {((selectedDetailIngredient.containsAllergens && selectedDetailIngredient.containsAllergens.length > 0) ||
+                        (selectedDetailIngredient.mayContainAllergens && selectedDetailIngredient.mayContainAllergens.length > 0)) ? (
+                        <div className="bg-rose-50/20 rounded-2xl p-5 border border-rose-100 space-y-3">
+                          <h4 className="text-xs font-black text-rose-800 uppercase tracking-widest flex items-center gap-1.5 font-sans">
+                            <CircleAlert className="w-4 h-4 text-rose-600" />
+                            הנחיות ואזהרות אלרגנים
+                          </h4>
+                          
+                          {selectedDetailIngredient.containsAllergens && selectedDetailIngredient.containsAllergens.length > 0 && (
+                            <div className="space-y-1.5 font-sans">
+                              <span className="block text-[10px] font-black text-red-700">מכיל אלרגנים מאומתים:</span>
+                              <div className="flex flex-wrap gap-1.5">
+                                {selectedDetailIngredient.containsAllergens.map(id => {
+                                  const resolved = expandedAllergens.find(a => a.id === id) || allergens.find(a => a.id === id);
+                                  return (
+                                    <span key={id} className="text-[10px] font-black bg-red-100 text-red-800 border border-red-200 px-2.5 py-1 rounded-lg">
+                                      {resolved?.name_he || id}
+                                    </span>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          )}
+                          
+                          {selectedDetailIngredient.mayContainAllergens && selectedDetailIngredient.mayContainAllergens.length > 0 && (
+                            <div className="space-y-1.5 pt-1.5 border-t border-rose-100/40 font-sans">
+                              <span className="block text-[10px] font-black text-amber-700">עלול להכיל עקבות:</span>
+                              <div className="flex flex-wrap gap-1.5">
+                                {selectedDetailIngredient.mayContainAllergens.map(id => {
+                                  const resolved = expandedAllergens.find(a => a.id === id) || allergens.find(a => a.id === id);
+                                  return (
+                                    <span key={id} className="text-[10px] font-black bg-amber-100 text-amber-800 border border-amber-200 px-2.5 py-1 rounded-lg">
+                                      {resolved?.name_he || id}
+                                    </span>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="bg-[#f0fdf4] rounded-2xl p-4 border border-[#bbf7d0]/45 flex items-center gap-2.5 text-xs text-emerald-800 font-extrabold pr-5 font-sans">
+                          <CircleCheck className="w-5 h-5 text-emerald-600 shrink-0" />
+                          <span>לא הוגדרו אלרגנים ספציפיים בחשד סיכון עבור רכיב זה.</span>
+                        </div>
+                      )}
+                      
+                    </div>
+                    
+                    {/* LEFT COLUMN: Detailed nutritional breakdown grid & contribution calculator (Span 7) */}
+                    <div className="md:col-span-12 lg:col-span-7 space-y-4">
+                      <div className="bg-white rounded-2xl border border-stone-200 shadow-sm overflow-hidden flex flex-col">
+                        <div className="bg-stone-50 px-5 py-4 border-b border-stone-150 flex items-center justify-between">
+                          <div className="space-y-0.5">
+                            <h4 className="text-sm font-black text-stone-850">פירוט ערכים תזונתיים ותרומתם למתכון</h4>
+                            <p className="text-[10px] text-stone-400 font-bold font-sans">Nutritional Analysis Breakdown</p>
+                          </div>
+                          <div className="text-left">
+                            <p className="text-[9px] font-bold text-stone-400 font-sans">מבוסס על משקל של:</p>
+                            <p className="text-xs font-black text-emerald-600 font-rubik">{selectedDetailIngredient.weight} גרם</p>
+                          </div>
+                        </div>
+                        
+                        {selectedDetailIngredient.nutrients && selectedDetailIngredient.nutrients.length > 0 ? (
+                          <div>
+                            {/* Table Headers */}
+                            <div className="grid grid-cols-12 gap-2 bg-[#f8fafc] px-5 py-2.5 border-b border-stone-150 text-[10px] font-black text-stone-400 uppercase tracking-widest text-right">
+                              <div className="col-span-6">שם האב או הרכיב</div>
+                              <div className="col-span-3 text-center">ל-100 גרם במאגר</div>
+                              <div className="col-span-3 text-center font-sans">במתכון בפועל</div>
+                            </div>
+                            
+                            {/* Scrollable list wrapper for nutrients */}
+                            <div className="max-h-[350px] overflow-y-auto divide-y divide-stone-100">
+                              {selectedDetailIngredient.nutrients.map((n, nIdx) => {
+                                const isMandatory = MANDATORY_NUTRIENTS.some(mn => mn.id === n.code || mn.id === n.id);
+                                const factor = (selectedDetailIngredient.weight || 0) / 100;
+                                const rawVal = n.value !== undefined ? n.value : 0;
+                                const calculatedVal = rawVal * factor;
+                                
+                                return (
+                                  <div
+                                    key={nIdx}
+                                    className={`grid grid-cols-12 gap-2 px-5 py-3 items-center text-xs transition-colors ${
+                                      isMandatory ? 'bg-[#f0fdf4]/30 hover:bg-[#e8fbf0]/60' : 'hover:bg-stone-50/60'
+                                    }`}
+                                  >
+                                    <div className="col-span-6 flex items-center gap-2">
+                                      {isMandatory && (
+                                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                                      )}
+                                      <span className={`font-black ${isMandatory ? 'text-stone-850' : 'text-stone-700'}`}>
+                                        {n.name_he || n.name_en || n.code}
+                                      </span>
+                                    </div>
+                                    <div className="col-span-3 text-center font-rubik font-bold text-stone-500">
+                                      {formatNutrientValue(rawVal)} {n.unit_he}
+                                    </div>
+                                    <div className={`col-span-3 text-center font-rubik font-black ${isMandatory ? 'text-emerald-700' : 'text-stone-800'}`}>
+                                      {formatNutrientValue(calculatedVal)} {n.unit_he}
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="p-12 text-center text-stone-400 font-bold bg-stone-50/20">
+                            <div className="flex flex-col items-center gap-3">
+                              <SlidersHorizontal className="w-10 h-10 text-stone-300 stroke-[1.5] animate-pulse" />
+                              <p className="text-sm font-semibold text-stone-500 leading-relaxed font-sans">
+                                {isIngAdditive
+                                  ? 'תוסף מזון זה אינו מכיל מפת ערכים תזונתיים אצל היצרן במערכת המזון'
+                                  : 'לא הוזנו ערכים תזונתיים רשמיים עבור חומר גלם זה במאגר'
+                                }
+                              </p>
+                            </div>
+                          </div>
+                        )}
+                        
+                        {/* Bottom stats note */}
+                        {selectedDetailIngredient.nutrients && selectedDetailIngredient.nutrients.length > 0 && (
+                          <div className="bg-[#f0fdf4]/50 border-t border-stone-150 p-4 shrink-0 text-[10.5px] text-[#0f5132] leading-relaxed font-sans">
+                            💡 <strong>שיטת החישוב:</strong> עמודת ״במתכון בפועל״ מציגה את המשקל היחסי הנתרם למתכון על בסיס QUID, המשוערר ישירות ממשקל חומר הגלם היחסי ({selectedDetailIngredient.weight}g) מתוך 100g.
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    
+                  </div>
+                </div>
+                
+                {/* Action Footer */}
+                <div className="p-6 bg-stone-50 border-t border-stone-200 flex justify-end gap-3 rounded-b-[2rem] shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedDetailIngredient(null)}
+                    className="px-6 py-2.5 bg-stone-900 text-white rounded-xl font-black hover:bg-stone-850 active:scale-95 transition-all text-xs tracking-wide cursor-pointer font-sans"
+                  >
+                    הבנתי, תודה
+                  </button>
+                </div>
+              </motion.div>
+            </div>
+          );
+        })()}
+      </AnimatePresence>
+    </div>
+  );
+};

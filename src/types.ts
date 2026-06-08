@@ -45,6 +45,9 @@ export interface Food {
   brand?: string;
   barcode?: string;
   aliases?: { he: string[] };
+  manufacturerSupplier?: string;
+  manufacturerRawMaterialName?: string;
+  manufacturerSku?: string;
   publicationDate?: string;
   lastSyncedAt: any;
   nutrients?: FoodNutrient[];
@@ -59,6 +62,8 @@ export interface Food {
   userId?: string;
   isPublic?: boolean;
   sharedWith?: string[];
+  creatorName?: string;
+  creatorEmail?: string;
 }
 
 export interface RecipeIngredient {
@@ -132,6 +137,8 @@ export interface Recipe {
   kosherCertifications?: string[];
   kosherType?: 'parve' | 'dairy' | 'meat' | null;
   sku?: string;
+  projectName?: string;
+  labelInstructions?: string;
   packagingWeightGrams?: number;
   useByDays?: number;
   shelf_life_after_opening_days?: number; // kept for legacy

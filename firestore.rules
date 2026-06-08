@@ -75,11 +75,10 @@ service cloud.firestore {
       allow write: if isEmailVerified() && hasPermission('maintenance', 'write');
     }
     match /allergens_master/{id} {
-      allow read: if isEmailVerified() && hasPermission('maintenance', 'read');
-      allow write: if isEmailVerified() && hasPermission('maintenance', 'write');
+      allow read, write: if isEmailVerified();
     }
     match /allergen_keywords/{id} {
-      allow read: if isEmailVerified() && hasPermission('maintenance', 'read');
+      allow read: if isEmailVerified();
       allow write: if isEmailVerified() && hasPermission('maintenance', 'write');
     }
     match /food_categories/{id} {
