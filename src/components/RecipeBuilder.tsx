@@ -672,9 +672,115 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
         );
       });
   }, [selectedIngredients, ingredientFilterQuery]);
-  const visibleNutrients = isTableColumnsExpanded 
-    ? ALL_NUTRIENTS 
-    : [];
+  const [activeOptionalNutrientIds, setActiveOptionalNutrientIds] = useState<string[]>([]);
+
+  useEffect(() => {
+    // Collect all optional nutrient codes that currently have value > 0 and are not mandatory or water
+    const mandatoryIds = [
+      'energy_kcal',
+      'fat_g',
+      'saturated_fat_g',
+      'trans_fat_g',
+      'cholesterol_mg',
+      'carbs_g',
+      'sugars_g',
+      'protein_g',
+      'sodium_mg'
+    ];
+
+    const currentActive = new Set<string>();
+    const allExistingCodes = new Set<string>();
+
+    selectedIngredients.forEach(ing => {
+      ing.nutrients?.forEach(nut => {
+        const code = nut.code || nut.id;
+        if (code) {
+          allExistingCodes.add(code);
+          const val = Number(nut.value !== undefined ? nut.value : (nut.amount !== undefined ? nut.amount : 0));
+          if (val > 0 && !mandatoryIds.includes(code) && code !== 'water_g') {
+            currentActive.add(code);
+          }
+        }
+      });
+    });
+
+    setActiveOptionalNutrientIds(prev => {
+      const next = new Set<string>();
+      
+      // Keep existing active ones as long as they are still present in at least one selected ingredient
+      prev.forEach(id => {
+        if (allExistingCodes.has(id)) {
+          next.add(id);
+        }
+      });
+
+      // Add newly active ones
+      currentActive.forEach(id => {
+        next.add(id);
+      });
+
+      const nextArr = Array.from(next);
+      // Check for deep equality to prevent infinite rendering cycles
+      if (nextArr.length !== prev.length || nextArr.some((val, idx) => val !== prev[idx])) {
+        return nextArr;
+      }
+      return prev;
+    });
+  }, [selectedIngredients]);
+
+  const visibleNutrients = useMemo(() => {
+    if (!isTableColumnsExpanded) return [];
+
+    const mandatoryIds = [
+      'energy_kcal',
+      'fat_g',
+      'saturated_fat_g',
+      'trans_fat_g',
+      'cholesterol_mg',
+      'carbs_g',
+      'sugars_g',
+      'protein_g',
+      'sodium_mg'
+    ];
+
+    // 1. Get the 9 mandatory nutrients from ALL_NUTRIENTS
+    const mandatoryNutrients = ALL_NUTRIENTS.filter(n => mandatoryIds.includes(n.id));
+
+    // 2. Get the active optional nutrients from ALL_NUTRIENTS
+    const optionalNutrients = ALL_NUTRIENTS.filter(n => !mandatoryIds.includes(n.id) && activeOptionalNutrientIds.includes(n.id));
+
+    return [...mandatoryNutrients, ...optionalNutrients];
+  }, [activeOptionalNutrientIds, isTableColumnsExpanded]);
+
+  const dashboardNutrients = useMemo(() => {
+    const mandatoryIds = [
+      'energy_kcal',
+      'fat_g',
+      'saturated_fat_g',
+      'trans_fat_g',
+      'cholesterol_mg',
+      'carbs_g',
+      'sugars_g',
+      'protein_g',
+      'sodium_mg'
+    ];
+
+    const waterNutrient = ALL_NUTRIENTS.find(n => n.id === 'water_g');
+    const mandatoryNutrients = mandatoryIds
+      .map(id => ALL_NUTRIENTS.find(n => n.id === id))
+      .filter((n): n is typeof ALL_NUTRIENTS[0] => !!n);
+    const optionalNutrients = ALL_NUTRIENTS.filter(n => !mandatoryIds.includes(n.id) && n.id !== 'water_g' && activeOptionalNutrientIds.includes(n.id));
+
+    const result = [];
+    if (waterNutrient) {
+      result.push(waterNutrient);
+    }
+    result.push(...mandatoryNutrients);
+    result.push(...optionalNutrients);
+
+    return result;
+  }, [activeOptionalNutrientIds]);
+
   const [showServingOnLabel, setShowServingOnLabel] = useState<boolean>(true);
   const [productionDate, setProductionDate] = useState<string>(new Date().toISOString().split('T')[0]);
   const [bestBeforeDays, setBestBeforeDays] = useState<number | undefined>(undefined);
@@ -743,10 +849,11 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
         1. 'עם' לעומת 'בטעם': 
            - אם שם המזון מציין "עם [רכיב]" (למשל: יוגורט עם תות), עליך לוודא שהרכיב אכן מופיע ברשימת הרכיבים. 
            - אם השם מציין "בטעם [רכיב]" (למשל: יוגורט בטעם תות), זה מציין שנעשה שימוש רק בחומרי טעם ללא הרכיב עצמו. וודא שאין הטעיה בשם (למשל אם כתוב "בטעם" אבל הדימוי הויזואלי מרמז על פרי אמיתי).
-        2. דרישת QUID (סימון כמותי של רכיבים) והדגשת רכיבים: 
-           - אם שם המזון מדגיש רכיבי מזון מיוחדים או נוספים בשמו (למשל: "עוגת שוקולד עם אגוזים" או הדגשת רכיבים אחרים), חובה לציין את אחוז הרכיב בסוגריים בשם המוצר צמוד לשם הרכיב, ובנוסף חובה לפרט את תכולת הרכיב באחוזים ברשימת הרכיבים.
-           - עליך להשתמש באחוזים המדויקים שסופקו לך ברשימת הרכיבים עבור הרכיבים המודגשים.
-        3. פטור מדרישת QUID במקרה שהמוצר בנוי מרכיב אחד בלבד:
+        2. דרישת QUID (סימון כמותי של רכיבים) ומיקומם:
+           - אין להציג או לציין אחוזים (%) או סוגריים עם שיעורי QUID בתוך שם המזון או שם המתכון המסחרי עצמו. שם המזון/שם המתכון המסחרי צריך להיות חופשי ונקי מציון אחוזים.
+        3. רישום רכיבי מזון בשם המזון:
+           - אם שם המזון כולל רכיבי מזון בשמו (למשל: "עוגת שוקולד עם אגוזים"), יש לפרט את תכולת הרכיב באחוזים QUID ברשימת הרכיבים בלבד ולא בשם המתכון המסחרי.
+        4. פטור מדרישת QUID במקרה שהמוצר בנוי מרכיב אחד בלבד:
            - אם המתכון/מוצר בנוי/מורכב מרכיב אחד בלבד (רשימת הרכיבים מכילה רק חומר גלם/רכיב יחיד), מיושם פטור מוחלט ואין כל צורך לציין את שיעור ה-QUID (האחוז בסוגריים) על גבי שם המתכון המסחרי או שם המזון. השם נחשב תקין לחלוטין כמו שהוא, ללא צורך ברישום אחוזים (לדוגמה "דבש" או "שמן זית"). במקרה כזה, וודא שלא להציג הערה או בעיה של חוסר באחוזי QUID בשם.
         
         החזר את התשובה בפורמט JSON בלבד בעברית.
@@ -1963,34 +2070,101 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
 
     // Sort unique results to prioritize items starting with the search term, then by word starts
     uniqueResults.sort((a, b) => {
-      const nameA = String(a.matchedName).toLowerCase().trim();
-      const nameB = String(b.matchedName).toLowerCase().trim();
-      
-      const startsWithA = nameA.startsWith(term);
-      const startsWithB = nameB.startsWith(term);
-      
+      // Helper to check if an item starts with the term (main names or any alias)
+      const checkStarts = (item: typeof a) => {
+        if (item.type === 'food') {
+          const f = item.data;
+          const mainHe = f.nameHe?.toLowerCase().trim() || '';
+          const mainEn = f.nameEn?.toLowerCase().trim() || '';
+          if (mainHe.startsWith(term) || mainEn.startsWith(term)) return true;
+          return !!f.aliases?.he?.some(alias => alias.toLowerCase().trim().startsWith(term));
+        } else {
+          const add = item.data;
+          const nameHe = add.name_he?.toLowerCase().trim() || '';
+          const nameEn = add.name_en?.toLowerCase().trim() || '';
+          const eNum = add.e_number?.toLowerCase().trim() || '';
+          return nameHe.startsWith(term) || nameEn.startsWith(term) || eNum.startsWith(term);
+        }
+      };
+
+      // Helper to check if a word starts with the term inside the item (preceded by a space)
+      const checkWordStarts = (item: typeof a) => {
+        const spaceTerm = " " + term;
+        if (item.type === 'food') {
+          const f = item.data;
+          const mainHe = f.nameHe?.toLowerCase().trim() || '';
+          const mainEn = f.nameEn?.toLowerCase().trim() || '';
+          if (mainHe.includes(spaceTerm) || mainEn.includes(spaceTerm)) return true;
+          return !!f.aliases?.he?.some(alias => alias.toLowerCase().trim().includes(spaceTerm));
+        } else {
+          const add = item.data;
+          const nameHe = add.name_he?.toLowerCase().trim() || '';
+          const nameEn = add.name_en?.toLowerCase().trim() || '';
+          const eNum = add.e_number?.toLowerCase().trim() || '';
+          return nameHe.includes(spaceTerm) || nameEn.includes(spaceTerm) || eNum.includes(spaceTerm);
+        }
+      };
+
+      // Helper to find the dynamic minimum length of the matched name/alias
+      const getMinMatchedLength = (item: typeof a) => {
+        let minLen = Infinity;
+        if (item.type === 'food') {
+          const f = item.data;
+          const mainHe = f.nameHe?.toLowerCase().trim() || '';
+          const mainEn = f.nameEn?.toLowerCase().trim() || '';
+          if (mainHe.includes(term)) minLen = Math.min(minLen, mainHe.length);
+          if (mainEn.includes(term)) minLen = Math.min(minLen, mainEn.length);
+          f.aliases?.he?.forEach(alias => {
+            const aliasNormalized = alias.toLowerCase().trim();
+            if (aliasNormalized.includes(term)) {
+              minLen = Math.min(minLen, aliasNormalized.length);
+            }
+          });
+        } else {
+          const add = item.data;
+          const nameHe = add.name_he?.toLowerCase().trim() || '';
+          const nameEn = add.name_en?.toLowerCase().trim() || '';
+          const eNum = add.e_number?.toLowerCase().trim() || '';
+          if (nameHe.includes(term)) minLen = Math.min(minLen, nameHe.length);
+          if (nameEn.includes(term)) minLen = Math.min(minLen, nameEn.length);
+          if (eNum.includes(term)) minLen = Math.min(minLen, eNum.length);
+        }
+        return minLen === Infinity ? 9999 : minLen;
+      };
+
+      const startsWithA = checkStarts(a);
+      const startsWithB = checkStarts(b);
+
       if (startsWithA && !startsWithB) return -1;
       if (!startsWithA && startsWithB) return 1;
-      
+
+      // Both start with the search term: prioritize shorter matched names (closest match/more specific)
       if (startsWithA && startsWithB) {
-        // Both start with term: prefer shorter names (e.g., "סוכר" before "סוכר חום")
-        return nameA.length - nameB.length;
+        const lenA = getMinMatchedLength(a);
+        const lenB = getMinMatchedLength(b);
+        if (lenA !== lenB) return lenA - lenB;
+        // Fallback to alphabetical primary names
+        const nameA = String(a.matchedName).toLowerCase().trim();
+        const nameB = String(b.matchedName).toLowerCase().trim();
+        return nameA.localeCompare(nameB);
       }
-      
-      // Check if term starts a word inside the item (preceded by a space)
-      const spaceTerm = " " + term;
-      const wordStartsA = nameA.includes(spaceTerm);
-      const wordStartsB = nameB.includes(spaceTerm);
-      
+
+      // Neither starts with the term: check word starts
+      const wordStartsA = checkWordStarts(a);
+      const wordStartsB = checkWordStarts(b);
+
       if (wordStartsA && !wordStartsB) return -1;
       if (!wordStartsA && wordStartsB) return 1;
-      
-      if (wordStartsA && wordStartsB) {
-        return nameA.length - nameB.length;
-      }
-      
-      // Fail-soft: shorter name has prioritized specificity
-      return nameA.length - nameB.length;
+
+      // If both are word starts or neither is, sort by matched length specificity
+      const lenA = getMinMatchedLength(a);
+      const lenB = getMinMatchedLength(b);
+      if (lenA !== lenB) return lenA - lenB;
+
+      // Final fallback to alphabetical comparison
+      const nameA = String(a.matchedName).toLowerCase().trim();
+      const nameB = String(b.matchedName).toLowerCase().trim();
+      return nameA.localeCompare(nameB);
     });
 
     return uniqueResults.slice(0, 15);
@@ -3329,17 +3503,19 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
   }, [selectedIngredients]);
 
   const isNutrientMandatory = (req: LabelRequirement) => {
-    const per100Factor = 100 / (netWeight || totalWeight);
-    const getVal100 = (code: string) => (nutrientsSummary[code] || 0) * per100Factor;
-
     // 1. MUST items from JSON
     if (req.status_en === 'MUST') return true;
 
-    // 2. CONDITIONAL items from JSON
+    // 2. Core mandatory nutrients that are always required in the values list (רשימת ערכים) table
+    if (req.item_he === 'חומצות שומן רוויות' || req.item_he === 'חומצות שומן טראנס' || req.item_he === 'כולסטרול') {
+      return true;
+    }
+
+    const per100Factor = 100 / (netWeight || totalWeight);
+    const getVal100 = (code: string) => (nutrientsSummary[code] || 0) * per100Factor;
+
+    // 3. Other CONDITIONAL items from JSON
     if (req.status_en === 'CONDITIONAL') {
-      if (req.item_he === 'חומצות שומן רוויות' || req.item_he === 'חומצות שומן טראנס' || req.item_he === 'כולסטרול') {
-        return getVal100('fat_g') > 2;
-      }
       if (req.item_he === 'כפיות סוכר') {
         return getVal100('sugars_g') >= 2;
       }
@@ -3348,7 +3524,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
       }
     }
 
-    // 3. OPTIONAL_CONDITIONAL (Vitamins/Minerals)
+    // 4. OPTIONAL_CONDITIONAL (Vitamins/Minerals)
     // According to JSON: "Only allowed if meeting thresholds in 3rd schedule"
     // For simplicity, we treat as optional for user selection unless they are mandatory in specific categories
     
@@ -4128,6 +4304,17 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
       const prevId = prev.id || prev.foodId;
       if (curId !== prevId) return true;
       if (cur.weight !== prev.weight) return true;
+
+      // Compare nutrient values
+      const curNuts = cur.nutrients || [];
+      const prevNuts = prev.nutrients || [];
+      for (const curNut of curNuts) {
+        const code = curNut.code || curNut.id;
+        const prevNut = prevNuts.find(n => (n.code || n.id) === code);
+        const curVal = curNut.value !== undefined ? curNut.value : (curNut.amount !== undefined ? curNut.amount : 0);
+        const prevVal = prevNut ? (prevNut.value !== undefined ? prevNut.value : (prevNut.amount !== undefined ? prevNut.amount : 0)) : 0;
+        if (Number(curVal) !== Number(prevVal)) return true;
+      }
     }
     
     // Check allergens length and contents
@@ -4506,6 +4693,20 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                 <span>רכיב מורכב</span>
               </button>
 
+              {/* שמירה */}
+              {!readOnly && (
+                <button
+                  type="button"
+                  onClick={handleSave}
+                  disabled={isSaving}
+                  className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-black transition-all border border-emerald-500 bg-emerald-600 text-white shadow-md hover:bg-emerald-700 active:scale-95 disabled:opacity-50 cursor-pointer"
+                  title="שמירה"
+                >
+                  {isSaving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                  <span>שמירה</span>
+                </button>
+              )}
+
               <div className="h-5 w-px bg-white/20 mx-1 hidden sm:block" />
 
               <button 
@@ -4768,10 +4969,10 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                   <strong className="text-emerald-950">הצלבה סמנטית ואימות חומרי גלם (QUID):</strong> סורק את הנוכחות הממשית של כל פרי או רכיב המוצהר בשם המוצר ישירות מתוך רשימת חומרי הגלם.
                                 </li>
                                 <li>
-                                  <strong className="text-emerald-950">חישוב אחוזים וסימון רכיבים בסוגריים:</strong> מחשב את אחוז המשקל היחסי המדויק ומנחה על חובת הוספת האחוז בסוגריים צמוד לשם הרכיב (QUID).
+                                  <strong className="text-emerald-950">חישוב אחוזים:</strong> מזהה ומחשב את אחוז המשקל היחסי המדויק של הרכיבים המוצהרים בשם לקראת רישומם ברשימת הרכיבים.
                                 </li>
                                 <li>
-                                  <strong className="text-emerald-950">הדגשת רכיבי מזון נוספים בשם המזון:</strong> אם שם המזון מדגיש רכיבי מזון נוספים בשמו, יש לפרט את תכולת הרכיב באחוזים ברשימת הרכיבים.
+                                  <strong className="text-emerald-950">רישום רכיבי מזון בשם המזון (כלל 3):</strong> אם שם המזון כולל רכיבי מזון בשמו, יש לפרט את תכולת הרכיב באחוזים QUID ברשימת הרכיבים בלבד ולא בשם המתכון המסחרי.
                                 </li>
                                 <li>
                                   <strong className="text-emerald-950">פטור מדרישת QUID במקרה שהמוצר בנוי מרכיב אחד בלבד:</strong> במקרה שהמוצר מורכב מרכיב אחד בלבד, השם תקין גם ללא ציון אחוזים.
@@ -4896,6 +5097,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                         setExpandedIngredientIndices={setExpandedIngredientIndices}
                         updateIngredientWeight={updateIngredientWeight}
                         updateIngredientShowOnLabel={updateIngredientShowOnLabel}
+                        updateIngredientNutrient={updateIngredientNutrient}
                         removeIngredient={removeIngredient}
                         addIngredient={addIngredient}
                         addAdditive={addAdditive}
@@ -4905,6 +5107,9 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                         expandedAllergens={expandedAllergens}
                         foods={foods}
                         onViewFood={onViewFood}
+                        additives={additives}
+                        additiveLimits={additiveLimits}
+                        foodCategories={foodCategories}
                       />
 
                       {/* Row 3: Buttons for preparation and label instructions modals */}
@@ -5147,7 +5352,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
 
                       {/* Shrinkage Display */}
                       <div className="bg-[#fffbeb] rounded-xl p-3.5 border border-amber-150 hover:border-amber-350 hover:bg-[#fef3c7] hover:shadow-lg transition-all duration-200 flex items-center justify-between relative shadow-sm">
-                        <div className="flex flex-col flex-1 w-full overflow-hidden">
+                        <div className="flex flex-col flex-1 w-full">
                           <div className="flex items-center justify-between mb-1 whitespace-nowrap">
                             <div className="relative flex items-center gap-1">
                               <span className="text-[10px] font-bold text-amber-900 font-rubik leading-tight">פחת תהליכי</span>
@@ -5236,11 +5441,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                         </h4>
                         
                         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3">
-                          {ALL_NUTRIENTS.filter(n => {
-                            const totalInRecipe = nutrientsSummary[n.id] || 0;
-                            const hasCalculatedCalories = n.id === 'energy_kcal' && calculateFormulatedTotal(nutrientsSummary) > 0;
-                            return totalInRecipe > 0 || n.id === 'water_g' || hasCalculatedCalories;
-                          }).map(nutrient => {
+                          {dashboardNutrients.map(nutrient => {
                             const totalInRecipe = nutrientsSummary[nutrient.id] || 0;
                             const beforeVal = totalInRecipe * 100 / totalWeight;
                             
@@ -5618,7 +5819,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
 
                 {currentServingInput > 0 && (
                   <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-3">
-                    {ALL_NUTRIENTS.filter(n => (nutrientsSummary[n.id] !== undefined && nutrientsSummary[n.id] > 0) || n.id === 'water_g').map(nutrient => {
+                    {dashboardNutrients.map(nutrient => {
                       if (nutrient.id === 'energy_kcal') {
                         const standardAmount = nutrientsSummary['energy_kcal'] || 0;
                         const formulatedAmount = calculateSummaryCustomCalories();
@@ -7764,24 +7965,17 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
     </div>
 
       {/* Footer */}
-        <div className="px-8 py-6 bg-stone-50 border-t border-stone-200 flex justify-end gap-4 shrink-0">
+      {readOnly && (
+        <div className="px-8 py-5 bg-stone-50 border-t border-stone-200 flex justify-end gap-4 shrink-0">
           <button 
+            type="button"
             onClick={onClose}
-            className="px-6 py-3 text-stone-600 font-bold hover:bg-stone-100 rounded-2xl transition-all"
+            className="px-6 py-2.5 text-stone-600 font-bold hover:bg-stone-100 rounded-xl transition-all border border-stone-200 cursor-pointer"
           >
-            {readOnly ? 'סגור' : 'ביטול'}
+            סגור
           </button>
-          {!readOnly && (
-            <button 
-              onClick={handleSave}
-              disabled={isSaving}
-              className="px-10 py-3 bg-emerald-600 text-white font-bold rounded-2xl hover:bg-emerald-700 transition-all shadow-lg shadow-emerald-200 flex items-center gap-2 disabled:opacity-50"
-            >
-              {isSaving ? <Loader2 className="w-5 h-5 animate-spin" /> : <Save className="w-5 h-5" />}
-              {initialRecipe ? 'עדכן מתכון' : 'שמור מתכון'}
-            </button>
-          )}
         </div>
+      )}
       </div>
     </div>
     </motion.div>

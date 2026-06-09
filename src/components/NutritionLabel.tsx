@@ -265,21 +265,9 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
   const getSatFatSvgWithScale = (scale: number) => {
     const size = Math.round(150 * scale);
     return `<?xml version="1.0" encoding="utf-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 100 100" style="direction: rtl;">
-  <circle cx="50" cy="50" r="46" fill="#e1251b" />
-  <circle cx="50" cy="50" r="28" fill="#ffffff" />
-  <path id="fat-path-top" d="M 12 50 A 38 38 0 0 1 88 50" fill="none" />
-  <path id="fat-path-bottom" d="M 88 50 A 38 38 0 0 1 12 50" fill="none" />
-  <text fill="#ffffff" fontSize="11" fontWeight="900" fontFamily="system-ui, -apple-system, Arial, sans-serif" letterSpacing="0.2">
-    <textPath href="#fat-path-top" startOffset="50%" textAnchor="middle">שומן רווי</textPath>
-  </text>
-  <text fill="#ffffff" fontSize="10.5" fontWeight="900" fontFamily="system-ui, -apple-system, Arial, sans-serif" letterSpacing="0.2">
-    <textPath href="#fat-path-bottom" startOffset="50%" textAnchor="middle">בכמות גבוהה</textPath>
-  </text>
-  <path d="M 32,65 Q 50,65 68,65" stroke="#e1251b" strokeWidth="3" strokeLinecap="round" />
-  <rect x="36" y="50" width="28" height="11" rx="2" fill="none" stroke="#e1251b" strokeWidth="2.5" />
-  <path d="M 40,54 L 72,40 C 74,39 76,41 76,43 C 76,45 74,47 72,48 L 46,57 Z" fill="#e1251b" stroke="#ffffff" strokeWidth="0.5" />
-</svg>`;
+` + satFatSvgContent
+      .replace(/width="[0-9%pxtem]+"|width='[0-9%pxtem]+/g, `width="${size}"`)
+      .replace(/height="[0-9%pxtem]+"|height='[0-9%pxtem]+/g, `height="${size}"`);
   };
 
   const getSodiumSvgWithScale = (scale: number) => {
@@ -354,23 +342,43 @@ M 47.00 111.00 L 50.00 111.00 L 52.00 112.00 L 56.00 116.00 L 56.00 120.00 L 53.
 M 104.00 107.00 L 106.00 108.00 L 111.00 114.00 L 112.00 116.00 L 112.00 119.00 L 108.00 123.00 L 106.00 123.00 L 105.00 122.00 L 105.00 120.00 L 107.00 119.00 L 107.00 117.00 L 106.00 115.00 L 103.00 112.00 L 102.00 112.00 L 102.00 114.00 L 103.00 115.00 L 103.00 118.00 L 105.00 122.00 L 105.00 125.00 L 102.00 127.00 L 100.00 125.00 L 99.00 118.00 L 97.00 118.00 L 95.00 117.00 L 93.00 115.00 L 93.00 114.00 L 95.00 112.00 L 98.00 113.00 L 98.00 111.00 L 102.00 107.00 Z
 M 47.00 109.00 L 47.00 111.00 L 40.00 119.00 L 40.00 120.00 L 38.00 122.00 L 37.00 122.00 L 35.00 120.00 L 35.00 118.00 L 44.00 107.00 Z
 M 32.00 102.00 L 33.00 103.00 L 33.00 106.00 L 31.00 107.00 L 27.00 111.00 L 26.00 111.00 L 24.00 109.00 L 24.00 107.00 L 26.00 106.00 L 30.00 102.00 Z
-M 111.00 99.00 L 115.00 99.00 L 117.00 100.00 L 121.00 104.00 L 121.00 106.00 L 122.00 107.00 L 121.00 108.00 L 121.00 111.00 L 117.00 115.00 L 115.00 115.00 L 114.00 114.00 L 114.00 113.00 L 117.00 110.00 L 117.00 107.00 L 114.00 104.00 L 111.00 104.00 L 108.00 108.00 L 107.00 108.00 L 105.00 106.00 L 106.00 103.00 L 109.00 100.00 Z
-M 35.00 98.00 L 41.00 104.00 L 41.00 109.00 L 33.00 117.00 L 31.00 117.00 L 29.00 115.00 L 29.00 114.00 L 34.00 109.00 L 35.00 109.00 L 37.00 106.00 L 36.00 104.00 L 32.00 101.00 L 32.00 100.00 Z
-M 115.00 90.00 L 117.00 89.00 L 122.00 89.00 L 125.00 91.00 L 130.00 91.00 L 131.00 92.00 L 128.00 98.00 L 128.00 100.00 L 125.00 104.00 L 123.00 104.00 L 122.00 103.00 L 125.00 97.00 L 124.00 95.00 L 122.00 95.00 L 121.00 94.00 L 117.00 94.00 L 116.00 95.00 L 116.00 98.00 L 115.00 99.00 L 113.00 99.00 L 112.00 98.00 L 112.00 95.00 Z
-M 25.00 89.00 L 26.00 90.00 L 26.00 93.00 L 25.00 94.00 L 21.00 96.00 L 19.00 96.00 L 18.00 97.00 L 16.00 95.00 L 16.00 93.00 L 17.00 92.00 L 23.00 89.00 Z
-M 29.00 87.00 L 33.00 91.00 L 33.00 97.00 L 29.00 101.00 L 23.00 104.00 L 21.00 104.00 L 19.00 101.00 L 21.00 99.00 L 29.00 95.00 L 29.00 92.00 L 26.00 89.00 L 27.00 87.00 Z
-M 51.00 74.00 L 54.00 68.00 L 58.00 64.00 L 64.00 61.00 L 68.00 61.00 L 72.00 63.00 L 79.00 70.00 L 80.00 72.00 L 80.00 77.00 L 77.00 80.00 L 75.00 81.00 L 72.00 81.00 L 71.00 82.00 L 60.00 82.00 L 59.00 81.00 L 57.00 81.00 L 55.00 80.00 L 51.00 76.00 Z
-M 132.00 50.00 L 132.00 52.00 L 131.00 54.00 L 126.00 58.00 L 124.00 59.00 L 122.00 59.00 L 97.00 72.00 L 95.00 72.00 L 89.00 75.00 L 85.00 79.00 L 84.00 82.00 L 78.00 87.00 L 76.00 87.00 L 75.00 88.00 L 72.00 88.00 L 71.00 89.00 L 61.00 89.00 L 60.00 88.00 L 57.00 88.00 L 56.00 87.00 L 54.00 87.00 L 50.00 85.00 L 46.00 81.00 L 46.00 78.00 L 48.00 76.00 L 52.00 81.00 L 56.00 83.00 L 58.00 83.00 L 59.00 84.00 L 72.00 84.00 L 73.00 83.00 L 76.00 83.00 L 80.00 81.00 L 82.00 79.00 L 82.00 77.00 L 83.00 76.00 L 83.00 74.00 L 82.00 73.00 L 83.00 72.00 L 85.00 73.00 L 88.00 73.00 L 90.00 71.00 L 93.00 70.00 L 95.00 68.00 L 96.00 68.00 L 98.00 66.00 L 99.00 66.00 L 101.00 64.00 L 102.00 64.00 L 104.00 62.00 L 105.00 62.00 L 107.00 60.00 L 108.00 60.00 L 110.00 58.00 L 111.00 58.00 L 113.00 56.00 L 114.00 56.00 L 125.00 48.00 L 130.00 48.00 Z
-M 66.00 35.00 L 80.00 35.00 L 81.00 36.00 L 84.00 36.00 L 85.00 37.00 L 90.00 38.00 L 92.00 40.00 L 95.00 41.00 L 98.00 44.00 L 99.00 44.00 L 103.00 48.00 L 103.00 49.00 L 108.00 55.00 L 108.00 57.00 L 104.00 60.00 L 103.00 60.00 L 101.00 62.00 L 100.00 62.00 L 98.00 64.00 L 97.00 64.00 L 95.00 66.00 L 92.00 67.00 L 87.00 71.00 L 80.00 68.00 L 79.00 66.00 L 75.00 62.00 L 69.00 59.00 L 63.00 59.00 L 62.00 60.00 L 60.00 60.00 L 56.00 63.00 L 55.00 63.00 L 51.00 68.00 L 50.00 71.00 L 46.00 75.00 L 45.00 75.00 L 44.00 77.00 L 44.00 82.00 L 46.00 85.00 L 47.00 85.00 L 49.00 87.00 L 53.00 89.00 L 55.00 89.00 L 56.00 90.00 L 60.00 90.00 L 61.00 91.00 L 72.00 91.00 L 73.00 90.00 L 76.00 90.00 L 82.00 87.00 L 82.00 86.00 L 86.00 83.00 L 87.00 80.00 L 90.00 77.00 L 102.00 71.00 L 104.00 71.00 L 111.00 67.00 L 112.00 68.00 L 112.00 81.00 L 111.00 82.00 L 111.00 85.00 L 110.00 86.00 L 110.00 88.00 L 108.00 92.00 L 106.00 94.00 L 106.00 95.00 L 103.00 98.00 L 103.00 99.00 L 95.00 106.00 L 92.00 107.00 L 90.00 109.00 L 88.00 109.00 L 84.00 111.00 L 81.00 111.00 L 80.00 112.00 L 66.00 112.00 L 65.00 111.00 L 62.00 111.00 L 59.00 109.00 L 57.00 109.00 L 55.00 108.00 L 53.00 106.00 L 49.00 104.00 L 43.00 98.00 L 43.00 97.00 L 40.00 94.00 L 37.00 88.00 L 36.00 83.00 L 35.00 82.00 L 35.00 75.00 L 34.00 74.00 L 35.00 72.00 L 35.00 65.00 L 36.00 64.00 L 37.00 59.00 L 40.00 53.00 L 49.00 43.00 L 50.00 43.00 L 52.00 41.00 L 53.00 41.00 L 57.00 38.00 L 59.00 38.00 L 62.00 36.00 L 65.00 36.00 Z
-M 91.00 17.00 L 96.00 18.00 L 99.00 21.00 L 100.00 23.00 L 100.00 25.00 L 101.00 26.00 L 100.00 28.00 L 100.00 31.00 L 98.00 33.00 L 98.00 34.00 L 95.00 36.00 L 89.00 36.00 L 84.00 31.00 L 84.00 24.00 L 85.00 22.00 L 89.00 18.00 Z
-M 94.00 22.00 L 92.00 22.00 L 89.00 26.00 L 89.00 31.00 L 90.00 32.00 L 92.00 32.00 L 95.00 29.00 L 95.00 27.00 L 96.00 25.00 Z
-M 44.00 21.00 L 46.00 19.00 L 48.00 18.00 L 50.00 18.00 L 51.00 17.00 L 53.00 17.00 L 57.00 19.00 L 63.00 31.00 L 59.00 34.00 L 57.00 32.00 L 55.00 28.00 L 55.00 26.00 L 53.00 23.00 L 50.00 22.00 L 46.00 25.00 L 45.00 25.00 L 44.00 24.00 Z
-M 84.00 14.00 L 85.00 15.00 L 85.00 19.00 L 84.00 20.00 L 84.00 25.00 L 83.00 26.00 L 83.00 31.00 L 82.00 32.00 L 78.00 32.00 L 77.00 31.00 L 77.00 28.00 L 78.00 27.00 L 78.00 22.00 L 79.00 21.00 L 79.00 16.00 L 81.00 14.00 Z
-M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19.00 L 77.00 26.00 L 76.00 28.00 L 74.00 30.00 L 70.00 32.00 L 65.00 32.00 L 62.00 29.00 L 63.00 27.00 L 65.00 27.00 L 66.00 28.00 L 68.00 28.00 L 70.00 27.00 L 72.00 23.00 L 71.00 20.00 L 69.00 18.00 L 64.00 18.00 L 63.00 19.00 L 62.00 18.00 L 62.00 15.00 Z" fill="#EF3124" fill-rule="evenodd"/>
+M 111.00 99.00 L 115.00 99.00 L 117.00 100.00 L 121.00 104.00 L 121.00 106.00 L 122.00 107.00 L 121.00 108.00 L 121.00 111.00 L 117.00 115.00 L 115.00 115.00 L 114.00 114.00 L 114.00 113.00 L 117.00 100.00 Z" fill="#EF3124" fill-rule="evenodd"/>
 </svg>`;
 
   const [sugarSvgContent, setSugarSvgContent] = useState<string>(DEFAULT_SUGAR_SVG);
   const [sugarDownloadUrl, setSugarDownloadUrl] = useState<string>('/sugar_high.svg');
+  
+  // Default SVG representation for Israel's "high saturated fat" stamp (Ministry of Health standard)
+  const DEFAULT_SAT_FAT_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="150" height="150" viewBox="0 0 100 100" style="direction: rtl;">
+  <circle cx="50" cy="50" r="46" fill="#EF3124" />
+  <circle cx="50" cy="50" r="28" fill="#ffffff" />
+  <path id="fat-path-top" d="M 12 50 A 38 38 0 0 1 88 50" fill="none" />
+  <path id="fat-path-bottom" d="M 88 50 A 38 38 0 0 1 12 50" fill="none" />
+  <text fill="#ffffff" fontSize="11" fontWeight="950" fontFamily="system-ui, -apple-system, Arial, sans-serif" letterSpacing="0.2">
+    <textPath href="#fat-path-top" startOffset="50%" textAnchor="middle">שומן רווי</textPath>
+  </text>
+  <text fill="#ffffff" fontSize="10.5" fontWeight="950" fontFamily="system-ui, -apple-system, Arial, sans-serif" letterSpacing="0.2">
+    <textPath href="#fat-path-bottom" startOffset="50%" textAnchor="middle">בכמות גבוהה</textPath>
+  </text>
+  
+  <!-- Base Saucer -->
+  <path d="M 31 62.5 L 69 62.5 C 71 62.5 71 65 69 65 L 31 65 C 29 65 29 62.5 31 62.5 Z" fill="none" stroke="#EF3124" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+  
+  <!-- Container Body -->
+  <path d="M 37.5 56.5 L 62.5 56.5 L 60.5 62.5 L 39.5 62.5 Z" fill="none" stroke="#EF3124" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+  
+  <!-- Tub Rim -->
+  <rect x="35" y="47.5" width="30" height="9" rx="2.5" fill="none" stroke="#EF3124" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+  
+  <!-- Knife slicing in -->
+  <path d="M 40.5 51.5 L 81 39 C 82.5 38.5 83 40.5 81.5 41.5 L 44 53 C 42.5 53.5 40 53 40.5 51.5 Z" fill="#EF3124" stroke="#ffffff" strokeWidth="0.5" strokeLinecap="round" strokeLinejoin="round" />
+  
+  <!-- Sliced Butter Wave -->
+  <path d="M 45 48 C 44 45.5 39.5 46.5 40.5 50" fill="none" stroke="#EF3124" strokeWidth="2.2" strokeLinecap="round" />
+</svg>`;
+
+  const [satFatSvgContent, setSatFatSvgContent] = useState<string>(DEFAULT_SAT_FAT_SVG);
+  const [satFatDownloadUrl, setSatFatDownloadUrl] = useState<string>('/sat_fat_high.svg');
   const [greenSvgContent, setGreenSvgContent] = useState<string>('');
 
   // Fetch the green stamp SVG as raw string on mount
@@ -396,11 +404,11 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
         if (!isMounted) return;
         if (assetSnap.exists()) {
           const fetchedContent = assetSnap.data().content;
-          if (fetchedContent && fetchedContent.trim().startsWith('<svg') && fetchedContent.includes('SVG cropped')) {
+          if (fetchedContent && fetchedContent.trim().startsWith('<svg') && fetchedContent.includes('M 71.00 8.00')) {
             setSugarSvgContent(fetchedContent);
             console.log("Loaded high sugar sticker SVG successfully from Firestore!");
           } else {
-            console.log("Old high sugar sticker format detected. Upgrading/overwriting with the new cropped template...");
+            console.log("Old high sugar sticker format detected. Upgrading/overwriting with the default high-fidelity template...");
             await setDoc(assetRef, {
               id: 'sugar_high',
               name: 'sugar_high.svg',
@@ -418,6 +426,7 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
             content: DEFAULT_SUGAR_SVG,
             updatedAt: new Date().toISOString()
           });
+          setSugarSvgContent(DEFAULT_SUGAR_SVG);
           console.log("High sugar sticker seeded successfully on Firestore.");
         }
       } catch (err: any) {
@@ -425,6 +434,51 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
       }
     };
     loadSugarHighAsset();
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  // Load high saturated fat sticker asset from Firestore, auto-seeding it if it doesn't exist
+  useEffect(() => {
+    let isMounted = true;
+    const loadSatFatHighAsset = async () => {
+      try {
+        const assetRef = doc(db, 'system_assets', 'sat_fat_high');
+        const assetSnap = await getDoc(assetRef);
+        if (!isMounted) return;
+        if (assetSnap.exists()) {
+          const fetchedContent = assetSnap.data().content;
+          if (fetchedContent && fetchedContent.trim().startsWith('<svg') && fetchedContent.includes('fat-path-top')) {
+            setSatFatSvgContent(fetchedContent);
+            console.log("Loaded high saturated fat sticker SVG successfully from Firestore!");
+          } else {
+            console.log("Old high saturated fat sticker format detected. Upgrading/overwriting with the default high-fidelity template...");
+            await setDoc(assetRef, {
+              id: 'sat_fat_high',
+              name: 'sat_fat_high.svg',
+              content: DEFAULT_SAT_FAT_SVG,
+              updatedAt: new Date().toISOString()
+            });
+            setSatFatSvgContent(DEFAULT_SAT_FAT_SVG);
+            console.log("High saturated fat sticker format upgraded successfully on Firestore.");
+          }
+        } else {
+          console.log("High saturated fat sticker doc not found in Firestore. Seeding standard Hebrew template...");
+          await setDoc(assetRef, {
+            id: 'sat_fat_high',
+            name: 'sat_fat_high.svg',
+            content: DEFAULT_SAT_FAT_SVG,
+            updatedAt: new Date().toISOString()
+          });
+          setSatFatSvgContent(DEFAULT_SAT_FAT_SVG);
+          console.log("High saturated fat sticker seeded successfully on Firestore.");
+        }
+      } catch (err: any) {
+        console.warn("Could not retrieve high saturated fat sticker from Firestore (falling back to offline asset):", err);
+      }
+    };
+    loadSatFatHighAsset();
     return () => {
       isMounted = false;
     };
@@ -440,11 +494,36 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
     }
   }, [sugarSvgContent]);
 
-  // SVG representation for the stamps
+  useEffect(() => {
+    if (satFatSvgContent) {
+      const blob = new Blob([satFatSvgContent], { type: 'image/svg+xml;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      setSatFatDownloadUrl(url);
+      return () => URL.revokeObjectURL(url);
+    }
+  }, [satFatSvgContent]);
+
   const renderSugarStamp = (scale: number = 1) => {
-    const size = 150 * scale;
+    const size = 148 * scale;
     // Replace width and height attributes in the SVG tag to scale correctly
     const scaledSvg = sugarSvgContent
+      .replace(/width="[0-9%pxtem]+"|width='[0-9%pxtem]+'/, `width="${size}"`)
+      .replace(/height="[0-9%pxtem]+"|height='[0-9%pxtem]+'/, `width="${size}"`); // Wait, keep height equal to width or let it use size
+
+    return (
+      <div 
+        className="inline-block"
+        style={{ width: `${size}px`, height: `${size}px` }}
+        dangerouslySetInnerHTML={{ __html: scaledSvg }}
+      />
+    );
+  };
+
+  // SVG representation for the stamps
+  const renderSatFatStamp = (scale: number = 1) => {
+    const size = 150 * scale;
+    // Replace width and height attributes in the SVG tag to scale correctly
+    const scaledSvg = satFatSvgContent
       .replace(/width="[0-9%pxtem]+"|width='[0-9%pxtem]+'/, `width="${size}"`)
       .replace(/height="[0-9%pxtem]+"|height='[0-9%pxtem]+'/, `height="${size}"`);
 
@@ -479,27 +558,6 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
         <line x1="45" y1="46" x2="45" y2="63" stroke="#e1251b" strokeWidth="2" strokeLinecap="round" />
         <line x1="50" y1="46" x2="50" y2="63" stroke="#e1251b" strokeWidth="2" strokeLinecap="round" />
         <line x1="55" y1="46" x2="55" y2="63" stroke="#e1251b" strokeWidth="2" strokeLinecap="round" />
-      </svg>
-    );
-  };
-
-  const renderSatFatStamp = (scale: number = 1) => {
-    const size = 150 * scale;
-    return (
-      <svg width={size} height={size} viewBox="0 0 100 100" className="inline-block" style={{ direction: 'rtl' }}>
-        <circle cx="50" cy="50" r="46" fill="#e1251b" />
-        <circle cx="50" cy="50" r="28" fill="#ffffff" />
-        <path id="fat-path-top" d="M 12 50 A 38 38 0 0 1 88 50" fill="none" />
-        <path id="fat-path-bottom" d="M 88 50 A 38 38 0 0 1 12 50" fill="none" />
-        <text fill="#ffffff" fontSize="11" fontWeight="900" fontFamily="system-ui, -apple-system, Arial, sans-serif" letterSpacing="0.2">
-          <textPath href="#fat-path-top" startOffset="50%" textAnchor="middle">שומן רווי</textPath>
-        </text>
-        <text fill="#ffffff" fontSize="10.5" fontWeight="900" fontFamily="system-ui, -apple-system, Arial, sans-serif" letterSpacing="0.2">
-          <textPath href="#fat-path-bottom" startOffset="50%" textAnchor="middle">בכמות גבוהה</textPath>
-        </text>
-        <path d="M 32,65 Q 50,65 68,65" stroke="#e1251b" strokeWidth="3" strokeLinecap="round" />
-        <rect x="36" y="50" width="28" height="11" rx="2" fill="none" stroke="#e1251b" strokeWidth="2.5" />
-        <path d="M 40,54 L 72,40 C 74,39 76,41 76,43 C 76,45 74,47 72,48 L 46,57 Z" fill="#e1251b" stroke="#ffffff" strokeWidth="0.5" />
       </svg>
     );
   };
@@ -2125,6 +2183,7 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
       fopSugarOverride,
       sysHighSugar,
       sugarSvgContent,
+      satFatSvgContent,
       fopSodiumOverride,
       sysHighSodium,
       fopSatFatOverride,
@@ -2728,21 +2787,11 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
                     }
                     if (stampType === 'satFat') {
                       return (
-                        <svg key="stamp-satfat-nested" x={stampX} y={stampsY} width="80" height="80" viewBox="0 0 100 100" style={{ direction: 'rtl' }}>
-                          <circle cx="50" cy="50" r="46" fill="#e1251b" />
-                          <circle cx="50" cy="50" r="28" fill="#ffffff" />
-                          <path id={`fat-path-top-${idx}`} d="M 12 50 A 38 38 0 0 1 88 50" fill="none" />
-                          <path id={`fat-path-bottom-${idx}`} d="M 88 50 A 38 38 0 0 1 12 50" fill="none" />
-                          <text fill="#ffffff" fontSize="11" fontWeight="900" letterSpacing="0.2">
-                            <textPath href={`#fat-path-top-${idx}`} startOffset="50%" textAnchor="middle">שומן רווי</textPath>
-                          </text>
-                          <text fill="#ffffff" fontSize="10.5" fontWeight="900" letterSpacing="0.2">
-                            <textPath href={`#fat-path-bottom-${idx}`} startOffset="50%" textAnchor="middle">בכמות גבוהה</textPath>
-                          </text>
-                          <path d="M 32,65 Q 50,65 68,65" stroke="#e1251b" strokeWidth="3" strokeLinecap="round" />
-                          <rect x="36" y="50" width="28" height="11" rx="2" fill="none" stroke="#e1251b" strokeWidth="2.5" />
-                          <path d="M 40,54 L 72,40 C 74,39 76,41 76,43 C 76,45 74,47 72,48 L 46,57 Z" fill="#e1251b" stroke="#ffffff" strokeWidth="0.5" />
-                        </svg>
+                        <g 
+                          key="stamp-satfat-embedded"
+                          transform={`translate(${stampX}, ${stampsY})`}
+                          dangerouslySetInnerHTML={{ __html: cleanSvgForEmbedding(satFatSvgContent, 80, 80) }}
+                        />
                       );
                     }
                     if (stampType === 'green') {
@@ -2888,6 +2937,7 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
             רזולוציה וקטורית חדה ניתנת להגדלה אינסופית
           </div>
         </div>
+
       </div>
     );
 
@@ -4088,16 +4138,87 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
     const printData = getPrintDataJson();
     const { recipeName, isArabicEnabled, arabicName, netWeight, isLiquid } = printData.product;
 
-    // Warn/stamps row construction
+    // Calculate dynamic, customized stamp scaling on screens or printed pages
+    const showSugar = fopSugarOverride !== null ? fopSugarOverride : sysHighSugar;
+    const showSodium = fopSodiumOverride !== null ? fopSodiumOverride : sysHighSodium;
+    const showSatFat = fopSatFatOverride !== null ? fopSatFatOverride : sysHighSatFat;
+    const showGreen = fopGreenSelected;
+
+    const baseMm = getFopRegulationsBaseMm();
+    const getHtmlStampScale = (userScale: number) => {
+      // Normal browser viewing size at 'scale: 1'
+      return baseMm * userScale * 1 * 2.8;
+    };
+
+    let stampsListHtml = [];
+    if (printData.printConfiguration.isPrintFopEnabled) {
+      if (showSugar) {
+        const size = getHtmlStampScale(fopSugarScale);
+        const scaledSvg = sugarSvgContent
+          .replace(/width="[0-9%pxtem]+"|width='[0-9%pxtem]+'/, `width="${size}"`)
+          .replace(/height="[0-9%pxtem]+"|height='[0-9%pxtem]+'/, `height="${size}"`);
+        stampsListHtml.push(`<div class="stamp-container-item" style="width: ${size}px; height: ${size}px;">${scaledSvg}</div>`);
+      }
+      if (showSatFat) {
+        const size = getHtmlStampScale(fopSatFatScale);
+        const scaledSvg = satFatSvgContent
+          .replace(/width="[0-9%pxtem]+"|width='[0-9%pxtem]+'/, `width="${size}"`)
+          .replace(/height="[0-9%pxtem]+"|height='[0-9%pxtem]+'/, `height="${size}"`);
+        stampsListHtml.push(`<div class="stamp-container-item" style="width: ${size}px; height: ${size}px;">${scaledSvg}</div>`);
+      }
+      if (showSodium) {
+        const size = getHtmlStampScale(fopSodiumScale);
+        const sodiumSvg = `
+        <svg width="${size}" height="${size}" viewBox="0 0 100 100" style="direction: rtl;">
+          <circle cx="50" cy="50" r="46" fill="#e1251b" />
+          <circle cx="50" cy="50" r="28" fill="#ffffff" />
+          <path id="sodium-path-top-html" d="M 12 50 A 38 38 0 0 1 88 50" fill="none" />
+          <path id="sodium-path-bottom-html" d="M 88 50 A 38 38 0 0 1 12 50" fill="none" />
+          <text fill="#ffffff" font-size="13" font-weight="900" font-family="system-ui, -apple-system, Arial, sans-serif" letter-spacing="0.5">
+            <textPath href="#sodium-path-top-html" startOffset="50%" text-anchor="middle">נתרן</textPath>
+          </text>
+          <text fill="#ffffff" font-size="10.5" font-weight="900" font-family="system-ui, -apple-system, Arial, sans-serif" letter-spacing="0.2">
+            <textPath href="#sodium-path-bottom-html" startOffset="50%" text-anchor="middle">בכמות גבוהה</textPath>
+          </text>
+          <path d="M 42,42 L 46,42 Q 50,38 54,42 L 58,42 L 61,64 Q 61,67 58,67 L 42,67 Q 39,67 39,64 Z" fill="none" stroke="#e1251b" stroke-width="2.5" />
+          <path d="M 44,42 C 44,38 56,38 56,42 Z" fill="#e1251b" />
+          <circle cx="47" cy="40" r="1.2" fill="#ffffff" />
+          <circle cx="50" cy="39" r="1.2" fill="#ffffff" />
+          <circle cx="53" cy="40" r="1.2" fill="#ffffff" />
+          <line x1="45" y1="46" x2="45" y2="63" stroke="#e1251b" stroke-width="2" stroke-linecap="round" />
+          <line x1="50" y1="46" x2="50" y2="63" stroke="#e1251b" stroke-width="2" stroke-linecap="round" />
+          <line x1="55" y1="46" x2="55" y2="63" stroke="#e1251b" stroke-width="2" stroke-linecap="round" />
+        </svg>`;
+        stampsListHtml.push(`<div class="stamp-container-item" style="width: ${size}px; height: ${size}px;">${sodiumSvg}</div>`);
+      }
+      if (showGreen) {
+        const size = getHtmlStampScale(fopGreenScale);
+        let greenSvgText = '';
+        if (greenSvgContent) {
+          greenSvgText = greenSvgContent
+            .replace(/width="[0-9%pxtem]+"|width='[0-9%pxtem]+'/g, `width="${size}"`)
+            .replace(/height="[0-9%pxtem]+"|height='[0-9%pxtem]+'/g, `height="${size}"`);
+        } else {
+          greenSvgText = `
+          <svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 100 100" style="direction: rtl;">
+            <circle cx="50" cy="50" r="46" fill="#008a45" />
+            <circle cx="50" cy="50" r="28" fill="#ffffff" />
+            <path id="green-path-top-html" d="M 12 50 A 38 38 0 0 1 88 50" fill="none" />
+            <text fill="#ffffff" font-size="11" font-weight="950" letter-spacing="0.2">
+              <textPath href="#green-path-top-html" startOffset="50%" text-anchor="middle">אפשר לקנות</textPath>
+            </text>
+            <path d="M 40 50 L 47 57 L 62 42" stroke="#008a45" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+          </svg>`;
+        }
+        stampsListHtml.push(`<div class="stamp-container-item" style="width: ${size}px; height: ${size}px;">${greenSvgText}</div>`);
+      }
+    }
+
     let stampsHtml = '';
-    if (printData.printConfiguration.isPrintFopEnabled && printData.stamps && printData.stamps.length > 0) {
+    if (stampsListHtml.length > 0) {
       stampsHtml = `
-        <div class="stamps-row" style="text-align: center; margin-top: 3.5mm; margin-bottom: 5mm; display: flex; justify-content: center; gap: 4mm; flex-wrap: nowrap; align-items: center; width: 100%;">
-          ${printData.stamps.map(stamp => `
-            <div class="stamp-container" style="display: inline-block; width: 78px; height: 78px; margin: 0 1.5mm; vertical-align: middle;">
-              ${stamp.svg}
-            </div>
-          `).join('')}
+        <div class="stamps-row">
+          ${stampsListHtml.join('')}
         </div>
       `;
     }
@@ -4142,14 +4263,14 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
 
     if (hasIngredientsToPrint || hasAllergensToPrint) {
       ingredientsAndAllergensBox = `
-        <div class="ingredients-container" style="border: 1.5px solid #000; padding: 2.5mm 3.5mm; border-radius: 4px; margin-bottom: 3.5mm; font-size: 9pt; line-height: 1.35; background-color: #fafafa; word-break: break-all;">
+        <div class="ingredients-container" style="border: 1.5px solid #000; padding: 12px 16px; border-radius: 12px; margin-bottom: 16px; font-size: 10pt; line-height: 1.45; background-color: #fafafa; word-break: break-all;">
           ${hasIngredientsToPrint ? `
-          <div style="margin-bottom: ${hasAllergensToPrint ? '1.5mm' : '0'}; text-align: right;">
+          <div style="margin-bottom: ${hasAllergensToPrint ? '8px' : '0'}; text-align: right;">
             <strong>רכיבים:</strong> ${ingredientsHtmlString}
           </div>
           ` : ''}
           ${hasAllergensToPrint && allergensHtml ? `
-          <div style="${hasIngredientsToPrint ? 'border-top: 1.5px solid #eaeaea; padding-top: 1.5mm; margin-top: 1.5mm;' : ''} color: #e1251b; text-align: right;">
+          <div style="${hasIngredientsToPrint ? 'border-top: 1.5px solid #eaeaea; padding-top: 8px; margin-top: 8px;' : ''} color: #e1251b; text-align: right;">
             ${allergensHtml}
           </div>
           ` : ''}
@@ -4161,7 +4282,7 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
     let preparationInstructionsHtml = '';
     if (printData.printConfiguration.isPrintPreparationInstructionsEnabled && printData.datesAndInstructions.preparationInstructions.trim()) {
       preparationInstructionsHtml = `
-        <div class="preparation-instructions" style="border: 1.5px dashed #cbd5e1; padding: 2.5mm 3.5mm; border-radius: 4px; margin-bottom: 3.5mm; font-size: 9pt; line-height: 1.45; text-align: right; color: #1e293b; background-color: #f8fafc; word-break: break-all;">
+        <div class="preparation-instructions" style="border: 1.5px dashed #cbd5e1; padding: 12px 16px; border-radius: 12px; margin-bottom: 16px; font-size: 10pt; line-height: 1.5; text-align: right; color: #1e293b; background-color: #f8fafc; word-break: break-all;">
           <strong>הוראות שימוש:</strong> ${printData.datesAndInstructions.preparationInstructions}
         </div>
       `;
@@ -4175,9 +4296,9 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
         const label = colItem.servingLabel;
         const labelAr = label === 'ל-100 גרם' ? 'لكل ١００ غرام' : '';
         return `
-          <th class="col-val" style="width: ${colWidthPct}%; border-bottom: 3px solid #000000; border-right: 1px solid #ddd; padding: 5px 6px; font-size: 9.5pt; font-weight: 950; text-align: center; background-color: #f1f5f9; line-height: 1.3;">
+          <th class="col-val" style="width: ${colWidthPct}%; border-bottom: 3px solid #000000; border-right: 1px solid #ddd; padding: 10px 12px; font-size: 10pt; font-weight: 950; text-align: center; background-color: #f1f5f9; line-height: 1.3;">
             <div>${label}</div>
-            ${printData.product.isArabicEnabled && labelAr ? `<div style="font-size: 8pt; color: #475569; font-weight: normal; font-family: 'Assistant', sans-serif; margin-top: 1px;">${labelAr}</div>` : ''}
+            ${printData.product.isArabicEnabled && labelAr ? `<div style="font-size: 8.5pt; color: #475569; font-weight: normal; font-family: 'Assistant', sans-serif; margin-top: 2px;">${labelAr}</div>` : ''}
           </th>
         `;
       }).join('');
@@ -4190,26 +4311,26 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
           const prefixAr = 'منها:';
           namePrefix = `<span style="font-weight: bold; color: #000; margin-left: 4px;">${prefix}</span>`;
           if (printData.product.isArabicEnabled) {
-            namePrefix += `<span style="font-size: 8pt; color: #555; font-weight: bold; margin-left: 4px;">(${prefixAr})</span> `;
+            namePrefix += `<span style="font-size: 8.5pt; color: #555; font-weight: bold; margin-left: 4px;">(${prefixAr})</span> `;
           }
         }
 
-        const colNameStyle = row.isChild ? 'padding-right: 20px; font-weight: normal;' : 'font-weight: bold; font-size: 9.5pt;';
+        const colNameStyle = row.isChild ? 'padding-right: 24px; font-weight: normal;' : 'font-weight: bold; font-size: 10pt;';
         
         const cellValues = row.servingValues.map((colItem) => {
           const isBold = colItem.servingLabel === 'ל-100 גרם';
-          return `<td class="col-val" style="border-bottom: 1px solid #ddd; border-right: 1px solid #ddd; padding: 4px 6px; font-size: 9pt; text-align: center; ${isBold ? 'font-weight: bold; background-color: #fafafa;' : ''}">${colItem.value}</td>`;
+          return `<td class="col-val" style="border-bottom: 1px solid #ddd; border-right: 1px solid #ddd; padding: 8px 12px; font-size: 10pt; text-align: center; ${isBold ? 'font-weight: bold; background-color: #fafafa;' : ''}">${colItem.value}</td>`;
         }).join('');
 
         return `
           <tr style="${row.isChild ? 'background-color: #fafaf9;' : 'background-color: #ffffff;'}">
-            <td style="border-bottom: 1px solid #ddd; padding: 4px 6px; font-size: 9pt; text-align: right; line-height: 1.3; ${colNameStyle}">
+            <td style="border-bottom: 1px solid #ddd; padding: 8px 12px; font-size: 10pt; text-align: right; line-height: 1.35; ${colNameStyle}">
               <div style="display: block;">
                 ${namePrefix}
                 <span>${row.itemHe}${row.unitHe ? ` (${row.unitHe})` : ''}</span>
               </div>
               ${printData.product.isArabicEnabled && row.itemAr ? `
-              <div style="font-size: 8pt; color: #555; font-family: 'Assistant', sans-serif; margin-top: 1px; line-height: 1.15; font-weight: normal;">
+              <div style="font-size: 8.5pt; color: #555; font-family: 'Assistant', sans-serif; margin-top: 2px; line-height: 1.2; font-weight: normal;">
                 ${row.itemAr}
               </div>
               ` : ''}
@@ -4220,12 +4341,12 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
       }).join('');
 
       nutritionTableHtml = `
-        <table class="nutrition-table" style="width: 100%; border-collapse: collapse; border: 3px solid #000000; margin-bottom: 4mm;">
+        <table class="nutrition-table">
           <thead>
             <tr>
-              <th class="col-component" style="width: 44%; border-bottom: 3px solid #000000; padding: 6px 8px; font-size: 9.5pt; font-weight: 900; text-align: right; background-color: #f1f5f9; line-height: 1.3;">
+              <th class="col-component" style="width: 44%; border-bottom: 3px solid #000000; padding: 10px 12px; font-size: 10pt; font-weight: 900; text-align: right; background-color: #f1f5f9; line-height: 1.3;">
                 <div>סימון תזונתי</div>
-                ${printData.product.isArabicEnabled ? `<div style="font-size: 8pt; color: #475569; font-weight: normal; font-family: 'Assistant', sans-serif; margin-top: 1px;">بطاقة المعلومات الغذائية</div>` : ''}
+                ${printData.product.isArabicEnabled ? `<div style="font-size: 8.5pt; color: #475569; font-weight: normal; font-family: 'Assistant', sans-serif; margin-top: 2px;">بطاقة المعلومات الغذائية</div>` : ''}
               </th>
               ${nutritionHeaders}
             </tr>
@@ -4245,7 +4366,7 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
       
       if (printData.datesAndInstructions.isDateOmitedWithImprintText) {
         if (printData.datesAndInstructions.bestBeforeDays) {
-          dateLines.push(`עדיף להשתמש לפני: <strong>התאריך מוטבע על גבי האריזה / مطبوع على העבוة</strong>`);
+          dateLines.push(`עדיף להשתמש לפני: <strong>התאריך מוטבע על גבי האריזה / مطبوع على العבוة</strong>`);
         } else if (printData.datesAndInstructions.useByDays) {
           dateLines.push(`לשימוש עד: <strong>התאריך מוטבע על גבי האריזה / مطبوع על העבוة</strong>`);
         }
@@ -4253,7 +4374,7 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
         if (printData.datesAndInstructions.useByDateStr) {
           dateLines.push(`לשימוש עד / صالح للاستخدام حتى: <strong style="text-decoration: underline;">${printData.datesAndInstructions.useByDateStr}</strong>`);
         } else if (printData.datesAndInstructions.bestBeforeDateStr) {
-          dateLines.push(`עדיף להשתמש לפני / יفضل استخدامه قبل: <strong style="text-decoration: underline;">${printData.datesAndInstructions.bestBeforeDateStr}</strong>`);
+          dateLines.push(`עדיף להשתמש לפני / يفضل استخدامه לפני: <strong style="text-decoration: underline;">${printData.datesAndInstructions.bestBeforeDateStr}</strong>`);
         }
       }
 
@@ -4268,13 +4389,13 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
       
       const uniqueDecs = Array.from(new Set(matchingDecs));
       if (uniqueDecs.length > 0) {
-        storageConditionsText = `<div style="margin-top: 1.5mm; color: #475569;"><strong>אחסון / התנאים:</strong> ${uniqueDecs.join(', ')}</div>`;
+        storageConditionsText = `<div style="margin-top: 6px; color: #475569;"><strong>אחסון / התנאים:</strong> ${uniqueDecs.join(', ')}</div>`;
       }
 
       datesBlock = `
-        <div>
-          <strong style="color: #000; font-size: 9.5pt; border-bottom: 2px solid #000; display: inline-block; padding-bottom: 0.5mm; margin-bottom: 1.5mm;">תאריכים ותנאי אחסון:</strong>
-          <div style="color: #111; font-size: 9pt; line-height: 1.4; text-align: right;">${dateLines.join('<br>')}</div>
+        <div style="margin-bottom: 12px;">
+          <strong style="color: #000; font-size: 10pt; border-bottom: 2px solid #000; display: inline-block; padding-bottom: 2px; margin-bottom: 6px;">תאריכים ותנאי אחסון:</strong>
+          <div style="color: #111; font-size: 9.5pt; line-height: 1.45; text-align: right;">${dateLines.join('<br>')}</div>
           ${storageConditionsText}
         </div>
       `;
@@ -4287,23 +4408,23 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
       }).join('<br>');
 
       manufacturersLines = `
-        <div style="margin-top: 2.5mm; border-top: 1px dashed #cbd5e1; padding-top: 2mm; text-align: right;">
-          <strong style="color: #000; font-size: 9.5pt; border-bottom: 2px solid #000; display: inline-block; padding-bottom: 0.5mm; margin-bottom: 1.5mm;">מידע על יצרן/כתובת:</strong>
-          <div style="color: #111; font-size: 9pt; line-height: 1.35;">${eLines}</div>
+        <div style="margin-top: 10px; border-top: 1px dashed #cbd5e1; padding-top: 8px; text-align: right;">
+          <strong style="color: #000; font-size: 10pt; border-bottom: 2px solid #000; display: inline-block; padding-bottom: 2px; margin-bottom: 6px;">מידע על יצרן/כתובת:</strong>
+          <div style="color: #111; font-size: 9.5pt; line-height: 1.4;">${eLines}</div>
         </div>
       `;
     }
 
     let kosherHtml = '';
     if (printData.printConfiguration.isPrintKosherEnabled && (printData.kosherAndBusiness.kosherCertifications.length > 0 || printData.kosherAndBusiness.kosherTypeLabelHe)) {
-      let kosherDesc = printData.kosherAndBusiness.kosherTypeLabelHe ? `<span style="font-weight: 950; font-size: 9.5pt; background-color: #f1f5f9; padding: 1px 6px; border: 1px solid #cbd5e1; border-radius: 4px; display: inline-block; margin-bottom: 1mm;">${printData.kosherAndBusiness.kosherTypeLabelHe}</span>` : '';
+      let kosherDesc = printData.kosherAndBusiness.kosherTypeLabelHe ? `<span style="font-weight: 950; font-size: 10pt; background-color: #f1f5f9; padding: 2px 8px; border: 1px solid #cbd5e1; border-radius: 4px; display: inline-block; margin-bottom: 4px;">${printData.kosherAndBusiness.kosherTypeLabelHe}</span>` : '';
       if (printData.kosherAndBusiness.kosherCertifications.length > 0) {
-        kosherDesc += `<div style="font-size: 9pt; color: #334155; font-style: italic;">בהשגחת: ${printData.kosherAndBusiness.kosherCertifications.join(', ')}</div>`;
+        kosherDesc += `<div style="font-size: 9.5pt; color: #334155; font-style: italic;">בהשגחת: ${printData.kosherAndBusiness.kosherCertifications.join(', ')}</div>`;
       }
       kosherHtml = `
-        <div style="text-align: right;">
-          <strong style="color: #0369a1; font-size: 9.5pt; border-bottom: 2px solid #0369a1; display: inline-block; padding-bottom: 0.5mm; margin-bottom: 1.5mm;">כשרות / הרגולציה:</strong>
-          <div style="margin-top: 0.5mm;">${kosherDesc}</div>
+        <div style="text-align: right; margin-bottom: 12px;">
+          <strong style="color: #0369a1; font-size: 10pt; border-bottom: 2px solid #0369a1; display: inline-block; padding-bottom: 2px; margin-bottom: 6px;">כשרות / הרגולציה:</strong>
+          <div style="margin-top: 2px;">${kosherDesc}</div>
         </div>
       `;
     }
@@ -4341,10 +4462,10 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
 
       if (chokingWarningBox || declarationLines) {
         declarationsBlock = `
-          <div style="${kosherHtml ? 'margin-top: 3.5mm;' : ''} text-align: right;">
-            <strong style="color: #000; font-size: 9.5pt; border-bottom: 2px solid #000; display: inline-block; padding-bottom: 0.5mm; margin-bottom: 1.5mm;">הצהרות סימון חובה:</strong>
+          <div style="${kosherHtml ? 'margin-top: 10px;' : ''} text-align: right;">
+            <strong style="color: #000; font-size: 10pt; border-bottom: 2px solid #000; display: inline-block; padding-bottom: 2px; margin-bottom: 6px;">הצהרות סימון חובה:</strong>
             ${chokingWarningBox}
-            ${declarationLines ? `<div style="color: #111; font-size: 9pt; line-height: 1.35;">${declarationLines}</div>` : ''}
+            ${declarationLines ? `<div style="color: #111; font-size: 9.5pt; line-height: 1.4;">${declarationLines}</div>` : ''}
           </div>
         `;
       }
@@ -4355,14 +4476,9 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>תווית - ${printData.product.recipeName || 'ללא שם'}</title>
+  <title>תווית סימון תזונתי בתצוגה רחבה - ${recipeName || 'ללא שם'}</title>
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Assistant:wght@400;600;700;800&family=Rubik:wght@400;500;700;900&display=swap');
-    
-    @page { 
-      size: A4 portrait; 
-      margin: 0; 
-    }
     
     * { 
       box-sizing: border-box !important; 
@@ -4371,46 +4487,95 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
     body {
       font-family: 'Rubik', 'Assistant', sans-serif;
       direction: rtl;
-      padding: 0;
+      padding: 30px 20px;
       margin: 0;
-      background-color: #ffffff;
-      -webkit-print-color-adjust: exact;
-      print-color-adjust: exact;
-      display: flex;
-      justify-content: center;
-      align-items: center;
-      width: 210mm;
-      height: 297mm;
-      box-sizing: border-box;
-    }
-    
-    .label-container {
-      background: white;
-      border: 8px double #000000; /* Elite compliance border */
-      padding: 12mm 15mm;
-      width: 100%;
-      height: 100%;
-      box-sizing: border-box;
-      page-break-inside: avoid !important;
-      font-size: 9.5pt;
-      line-height: 1.4;
+      background-color: #f1f5f9;
+      color: #1e293b;
       display: flex;
       flex-direction: column;
-      justify-content: space-between;
-      overflow: hidden;
+      align-items: center;
+      min-height: 100vh;
     }
     
-    .title-section {
+    /* Interactive Toolbar styling */
+    .toolbar {
       width: 100%;
+      max-width: 1012px;
+      background: #0f172a;
+      color: white;
+      padding: 18px 24px;
+      border-radius: 20px;
+      margin-bottom: 24px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      box-shadow: 0 10px 15px -3px rgba(0,0,0,0.1), 0 4px 6px -4px rgba(0,0,0,0.1);
+      z-index: 100;
+    }
+    .toolbar-title {
+      font-weight: 800;
+      font-size: 15px;
+      color: #10b981;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .toolbar-desc {
+      color: #94a3b8;
+      font-size: 11.5px;
+      margin-top: 4px;
+    }
+    .toolbar-actions {
+      display: flex;
+      gap: 12px;
+    }
+    .btn {
+      color: white;
+      border: none;
+      padding: 10px 18px;
+      border-radius: 10px;
+      cursor: pointer;
+      font-weight: bold;
+      font-size: 12px;
+      transition: all 0.2s;
+      white-space: nowrap;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      text-decoration: none;
+    }
+    .btn-green { background: #10b981; }
+    .btn-green:hover { background: #059669; }
+    .btn-blue { background: #3b82f6; }
+    .btn-blue:hover { background: #2563eb; }
+
+    /* Wide Label Card styling representing exact "תצוגה רחבה" */
+    .wide-label-card {
+      background: white;
+      border: 3px solid #000000;
+      border-radius: 32px; 
+      padding: 40px;
+      width: 100%;
+      max-width: 1012px;
+      box-sizing: border-box;
+      box-shadow: 0 20px 25px -5px rgba(0,0,0,0.05), 0 8px 10px -6px rgba(0,0,0,0.05);
+      font-size: 10pt;
+      line-height: 1.5;
+      display: flex;
+      flex-direction: column;
+      gap: 24px;
+    }
+    
+    .header-section {
       border-bottom: 4px solid #000000;
-      padding-bottom: 3mm;
-      margin-bottom: 4mm;
-      text-align: center;
+      padding-bottom: 20px;
+      margin-bottom: 10px;
+      text-align: right;
     }
     
     .product-title {
       font-weight: 900;
-      font-size: 20pt;
+      font-size: 24pt;
       margin: 0;
       color: #000000;
       line-height: 1.25;
@@ -4419,100 +4584,176 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
     .product-title-ar {
       font-family: 'Assistant', sans-serif;
       font-weight: 700;
-      font-size: 15pt;
+      font-size: 18pt;
       color: #475569;
-      margin-top: 1.5mm;
+      margin-top: 6px;
       margin-bottom: 0;
       line-height: 1.25;
     }
     
     .net-weight {
       font-weight: 700;
-      font-size: 11.5pt;
+      font-size: 13pt;
       color: #334155;
-      margin-top: 2.5mm;
+      margin-top: 10px;
     }
     
     .nutrition-table {
       width: 100%;
       border-collapse: collapse;
-      border: 3px solid #000000;
-      margin-bottom: 4mm;
+      border: 3.5px solid #000000;
+      margin-bottom: 16px;
     }
     
     .col-component { width: 44%; }
     .col-val { text-align: center !important; }
     
-    .stamp-container {
-      display: inline-block;
-      width: 85px;
-      height: 85px;
-      margin: 0 3mm;
-      vertical-align: top;
+    .stamps-row {
+      text-align: center;
+      margin-top: 15px;
+      margin-bottom: 20px;
+      display: flex;
+      justify-content: center;
+      gap: 18px;
+      flex-wrap: wrap;
+      align-items: center;
+      width: 100%;
     }
     
-    .stamp-container svg {
+    .stamp-container-item {
+      display: inline-block;
+      vertical-align: middle;
+      border-radius: 50%;
+      background: white;
+      transition: transform 0.2s;
+    }
+    .stamp-container-item:hover {
+      transform: scale(1.05);
+    }
+    
+    .stamp-container-item svg {
       width: 100% !important;
       height: 100% !important;
       display: block;
     }
+
+    .footer-metadata-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 16px;
+      border-top: 3.5px solid #000;
+      padding-top: 20px;
+    }
+    
+    .footer-col {
+      vertical-align: top;
+      text-align: right;
+      font-size: 9.5pt;
+      line-height: 1.55;
+    }
+    .footer-col-right {
+      width: 50%;
+      padding-left: 24px;
+    }
+    .footer-col-left {
+      width: 50%;
+      padding-right: 24px;
+      border-right: 2.5px solid #000000;
+    }
+
+    .footer-regulatory-section {
+      text-align: center;
+      font-size: 9pt;
+      color: #475569;
+      border-top: 1.5px dashed #cbd5e1;
+      padding-top: 12px;
+      margin-top: 20px;
+      font-weight: bold;
+    }
+
+    /* Print styles */
+    @media print {
+      body {
+        background-color: transparent !important;
+        padding: 0 !important;
+        margin: 0 !important;
+        display: block !important;
+      }
+      .toolbar {
+        display: none !important;
+      }
+      .wide-label-card {
+        border-radius: 0 !important;
+        border: none !important;
+        box-shadow: none !important;
+        padding: 0 !important;
+        max-width: 100% !important;
+      }
+      .footer-col-left {
+        border-right: 2.5px solid #000000 !important;
+      }
+    }
   </style>
 </head>
 <body>
-  <div class="label-container">
+
+  <!-- Premium Interactive Tools - Hidden during print layout -->
+  <div class="toolbar">
     <div>
-      <div class="title-section">
-        <h1 class="product-title">${recipeName || 'ללא שם'}</h1>
-        ${isArabicEnabled && arabicName ? `<h2 class="product-title-ar">${arabicName}</h2>` : ''}
-        <div class="net-weight">
-          תכולה נטו / المحتوى الصافي: ${netWeight || totalWeight} ${isLiquid ? 'מ"ל' : 'גרם'}
-        </div>
+      <div class="toolbar-title">
+        <span>חלונית תצוגה מורחבת (תצוגה רחבה) ⚡</span>
       </div>
-      
-      ${ingredientsAndAllergensBox}
-      
-      ${preparationInstructionsHtml}
-      
-      ${nutritionTableHtml}
+      <div class="toolbar-desc">קובץ זה מציג את התווית שעיצבת בדיוק רב בפורמט "תצוגה רחבה" כולל מדבקות מאושרות בקנה המידה המדויק שלהן.</div>
     </div>
-    
-    <div>
-      ${stampsHtml}
-      
-      <table style="width: 100%; border-collapse: collapse; margin-top: 4mm; border-top: 3.5px solid #000; padding-top: 3mm; table-layout: fixed;">
-        <tr>
-          <!-- Right Column (Dates, Storage, Manufacturers) -->
-          <td style="width: 50%; vertical-align: top; padding-left: 5mm; border: none; text-align: right; font-size: 9pt; line-height: 1.45;">
-            ${datesBlock}
-            ${manufacturersLines}
-          </td>
-          <!-- Left Column (Kosher, Declarations) -->
-          <td style="width: 50%; vertical-align: top; padding-right: 5mm; border-right: 2px solid #000000; border-left: none; border-top: none; border-bottom: none; text-align: right; font-size: 9pt; line-height: 1.45;">
-            ${kosherHtml}
-            ${declarationsBlock}
-          </td>
-        </tr>
-      </table>
-      
-      <div class="footer-section" style="text-align: center; font-size: 8.5pt; color: #334155; border-top: 1.5px dashed #cbd5e1; padding-top: 3.5mm; margin-top: 4.5mm; font-weight: bold;">
-        תווית מזון תקנית בהתאמה לחוקי משרד הבריאות
-        ${isArabicEnabled ? `<span class="ar-subtext" style="font-size: 8pt; color: #64748b; display: block; margin-top: 1mm; font-weight: normal;">ملصق غذائي متوافق مع لوائح وزارة الصحة</span>` : ''}
-      </div>
+    <div class="toolbar-actions">
+      <button onclick="window.print()" class="btn btn-blue">הדפס / שמור כ-PDF 🖨️</button>
+      <button onclick="downloadEmbeddedJson()" class="btn btn-green">הורד קובץ נתוני JSON 📂</button>
     </div>
   </div>
 
-  <!-- Embedded Premium Regulatory JSON Data & Exporter Utility -->
+  <!-- Main Wide View Component Card -->
+  <div class="wide-label-card">
+    <div class="header-section">
+      <h1 class="product-title">${recipeName || 'ללא שם'}</h1>
+      ${isArabicEnabled && arabicName ? `<h2 class="product-title-ar">${arabicName}</h2>` : ''}
+      <div class="net-weight">
+        תכולה נטו / المحتوى الصافي: ${netWeight || totalWeight} ${isLiquid ? 'מ"ל' : 'גרם'}
+      </div>
+    </div>
+    
+    ${ingredientsAndAllergensBox}
+    
+    ${preparationInstructionsHtml}
+    
+    ${nutritionTableHtml}
+    
+    ${stampsHtml}
+    
+    <table class="footer-metadata-table">
+      <tr>
+        <!-- Right Column (Dates, Storage, Manufacturers) -->
+        <td class="footer-col footer-col-right">
+          ${datesBlock}
+          ${manufacturersLines}
+        </td>
+        <!-- Left Column (Kosher, Declarations) -->
+        <td class="footer-col footer-col-left">
+          ${kosherHtml}
+          ${declarationsBlock}
+        </td>
+      </tr>
+    </table>
+    
+    <div class="footer-regulatory-section">
+      תווית מזון תקנית מורחבת בהתאמה מלאה לחוקי משרד הבריאות
+      ${isArabicEnabled ? `<div style="font-size: 8.5pt; color: #64748b; display: block; margin-top: 4px; font-weight: normal;">ملصق غذائي متوافق تمامًا مع لوائح وزارة الصحة</div>` : ''}
+    </div>
+  </div>
+
+  <!-- Embedded Premium Regulatory JSON Data -->
   <script id="label-print-data" type="application/json">
     ${JSON.stringify(getPrintDataJson(), null, 2)}
   </script>
-
-  <div id="developer-tools" style="position: fixed; bottom: 15px; left: 15px; right: 15px; background: #0f172a; border: 1.5px solid #334155; color: #e2e8f0; padding: 12px 18px; border-radius: 12px; font-family: system-ui, -apple-system, sans-serif; font-size: 11px; z-index: 10000; box-shadow: 0 10px 25px -5px rgba(0,0,0,0.3); display: flex; align-items: center; justify-content: space-between; gap: 15px; direction: rtl; text-align: right;">
-    <div>
-      <span style="font-weight: 800; color: #10b981; font-size: 12px; display: block; margin-bottom: 2px;">נתוני הדפסה מלאים מוטמעים בהצלחה! ✅</span>
-      <span style="color: #94a3b8;">קובץ ה-HTML מכיל תגית script עם מבנה ה-JSON המלא של התווית והמדבקות בפורמט וקטורי (SVG).</span>
-    </div>
-    <button onclick="downloadEmbeddedJson()" style="background: #10b981; color: white; border: none; padding: 8px 16px; border-radius: 8px; cursor: pointer; font-weight: bold; font-size: 12px; transition: all 0.2s; white-space: nowrap;">הורד קובץ נתוני JSON 📂</button>
-  </div>
 
   <script>
     function downloadEmbeddedJson() {
@@ -4535,7 +4776,7 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `תווית_מזון_${recipeName || 'חדשה'}_${Date.now()}.html`;
+    link.download = `תווית_מזון_רחבה_${recipeName || 'חדשה'}_${Date.now()}.html`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -4964,80 +5205,73 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               {/* Sugar Sticker Card */}
-               <div className="bg-stone-50/50 p-4 rounded-3xl border border-stone-200 shadow-sm flex flex-col items-center justify-between gap-4">
-                 <div className="flex flex-col items-center gap-2 w-full">
-                   <div className={`transition-all ${showSugar ? 'opacity-100 filter-none' : 'opacity-30 grayscale'}`}>
-                     {renderSugarStamp(fopSugarScale)}
-                   </div>
-                   <span className="text-[11px] font-black text-stone-800 mt-1">סוכר בכמות גבוהה</span>
-                   <span className={`text-[9px] px-2 py-0.5 rounded-full font-bold ${sysHighSugar ? 'bg-red-50 text-red-600' : 'bg-slate-100 text-slate-500'}`}>
-                     {sysHighSugar ? 'זיהוי מערכת: חריגה' : 'זיהוי מערכת: תקין'} ({(sugarVal).toFixed(1)}g)
-                   </span>
-                   {showSugar && (
-                     <>
-                       <div className="flex flex-col items-center gap-1 mt-2 w-full border-t border-stone-200/50 pt-2">
-                         <span className="text-[10px] font-bold text-stone-500">גודל סימון:</span>
-                         <div className="flex items-center gap-2">
-                           <button
-                             type="button"
-                             onClick={() => setFopSugarScale(prev => Math.max(0.4, Number((prev - 0.1).toFixed(1))))}
-                             className="p-1 hover:bg-stone-200 bg-stone-100 rounded text-stone-700 font-black text-xs w-6 h-6 flex items-center justify-center transition-all shadow-sm"
-                             title="הקטן"
-                           >
-                             -
-                           </button>
-                           <span className="text-[10px] font-mono font-bold bg-white border border-stone-200 px-2 py-0.5 rounded text-stone-800">
-                             {Math.round(fopSugarScale * 100)}%
-                           </span>
-                           <button
-                             type="button"
-                             onClick={() => setFopSugarScale(prev => Math.min(2.5, Number((prev + 0.1).toFixed(1))))}
-                             className="p-1 hover:bg-stone-200 bg-stone-100 rounded text-stone-700 font-black text-xs w-6 h-6 flex items-center justify-center transition-all shadow-sm"
-                             title="הגדל"
-                           >
-                             +
-                           </button>
-                         </div>
-                         <input 
-                           type="range" 
-                           min="0.4" 
-                           max="2.5" 
-                           step="0.1" 
-                           value={fopSugarScale} 
-                           onChange={(e) => setFopSugarScale(parseFloat(e.target.value))}
-                           className="w-full accent-rose-600 h-1 bg-stone-200 rounded-lg cursor-pointer"
-                         />
-                       </div>
-                       <button 
-                         type="button"
-                         onClick={() => downloadSvgFile(getSugarSvgWithScale(fopSugarScale), `sugar_high_${Math.round(150 * fopSugarScale)}px.svg`)}
-                         className="mt-1 text-[10px] font-black text-rose-600 hover:text-rose-700 hover:underline flex items-center justify-center gap-1 bg-rose-50 px-3 py-1.5 rounded-xl border border-rose-100 transition-all shadow-sm w-full"
-                       >
-                         📥 הורד מדבקה (SVG)
-                       </button>
-                     </>
-                   )}
-                 </div>
-                 <div className="flex flex-col w-full gap-1.5 pt-3 border-t border-stone-200/60 text-center">
-                   <span className="text-[9px] font-black text-stone-400">הגדרה להדפסה:</span>
-                   <div className="grid grid-cols-2 gap-1 bg-stone-100 p-0.5 rounded-xl text-[10px] font-black text-stone-600 font-sans" dir="rtl">
-                     <button
-                       type="button"
-                       onClick={() => setFopSugarOverride(sysHighSugar ? null : true)}
-                       className={`py-1.5 rounded-lg transition-all ${showSugar ? 'bg-[#e1251b] text-white shadow-sm font-black' : 'hover:bg-white/50 text-stone-500'}`}
-                     >
-                       כן {fopSugarOverride === null && sysHighSugar && <span className="text-[8px] font-normal opacity-90">(אוטומטי)</span>}
-                     </button>
-                     <button
-                       type="button"
-                       onClick={() => setFopSugarOverride(sysHighSugar ? false : null)}
-                       className={`py-1.5 rounded-lg transition-all ${!showSugar ? 'bg-stone-500 text-white shadow-sm font-black' : 'hover:bg-white/50 text-stone-500'}`}
-                     >
-                       לא {fopSugarOverride === null && !sysHighSugar && <span className="text-[8px] font-normal opacity-90">(אוטומטי)</span>}
-                     </button>
-                   </div>
-                 </div>
-               </div>
+              <div className="bg-stone-50/50 p-4 rounded-3xl border border-stone-200 shadow-sm flex flex-col items-center justify-between gap-4">
+                <div className="flex flex-col items-center gap-2 w-full">
+                  <div className={`transition-all ${showSugar ? 'opacity-100 filter-none' : 'opacity-30 grayscale'}`}>
+                    {renderSugarStamp(fopSugarScale)}
+                  </div>
+                  <span className="text-[11px] font-black text-stone-800 mt-1">סוכר בכמות גבוהה</span>
+                  <span className={`text-[9px] px-2 py-0.5 rounded-full font-bold ${sysHighSugar ? 'bg-red-50 text-red-600' : 'bg-slate-100 text-slate-500'}`}>
+                    {sysHighSugar ? 'זיהוי מערכת: חריגה' : 'זיהוי מערכת: תקין'} ({(sugarVal).toFixed(1)}g)
+                  </span>
+                  {showSugar && (
+                    <>
+                      <div className="flex flex-col items-center gap-1 mt-2 w-full border-t border-stone-200/50 pt-2">
+                        <span className="text-[10px] font-bold text-stone-500">גודל סימון:</span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setFopSugarScale(prev => Math.max(0.4, Number((prev - 0.1).toFixed(1))))}
+                            className="p-1 hover:bg-stone-200 bg-stone-100 rounded text-stone-700 font-black text-xs w-6 h-6 flex items-center justify-center transition-all shadow-sm"
+                            title="הקטן"
+                          >
+                            -
+                          </button>
+                          <span className="text-[10px] font-mono font-bold bg-white border border-stone-200 px-2 py-0.5 rounded text-stone-800">
+                            {Math.round(fopSugarScale * 100)}%
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setFopSugarScale(prev => Math.min(2.5, Number((prev + 0.1).toFixed(1))))}
+                            className="p-1 hover:bg-stone-200 bg-stone-100 rounded text-stone-700 font-black text-xs w-6 h-6 flex items-center justify-center transition-all shadow-sm"
+                            title="הגדל"
+                          >
+                            +
+                          </button>
+                        </div>
+                        <input 
+                          type="range" 
+                          min="0.4" 
+                          max="2.5" 
+                          step="0.1" 
+                          value={fopSugarScale} 
+                          onChange={(e) => setFopSugarScale(parseFloat(e.target.value))}
+                          className="w-full accent-rose-600 h-1 bg-stone-200 rounded-lg cursor-pointer"
+                        />
+                      </div>
+                    </>
+                  )}
+                </div>
+                <div className="flex flex-col w-full gap-1.5 pt-3 border-t border-stone-200/60 text-center">
+                  <span className="text-[9px] font-black text-stone-400">הגדרה להדפסה:</span>
+                  <div className="grid grid-cols-2 gap-1 bg-stone-100 p-0.5 rounded-xl text-[10px] font-black text-stone-600 font-sans" dir="rtl">
+                    <button
+                      type="button"
+                      onClick={() => setFopSugarOverride(sysHighSugar ? null : true)}
+                      className={`py-1.5 rounded-lg transition-all ${showSugar ? 'bg-[#e1251b] text-white shadow-sm font-black' : 'hover:bg-white/50 text-stone-500'}`}
+                    >
+                      כן {fopSugarOverride === null && sysHighSugar && <span className="text-[8px] font-normal opacity-90">(אוטומטי)</span>}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFopSugarOverride(sysHighSugar ? false : null)}
+                      className={`py-1.5 rounded-lg transition-all ${!showSugar ? 'bg-stone-500 text-white shadow-sm font-black' : 'hover:bg-white/50 text-stone-500'}`}
+                    >
+                      לא {fopSugarOverride === null && !sysHighSugar && <span className="text-[8px] font-normal opacity-90">(אוטומטי)</span>}
+                    </button>
+                  </div>
+                </div>
+              </div>
 
               {/* Saturated Fat Sticker Card */}
               <div className="bg-stone-50/50 p-4 rounded-3xl border border-stone-200 shadow-sm flex flex-col items-center justify-between gap-4">
@@ -5084,13 +5318,7 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
                           className="w-full accent-rose-600 h-1 bg-stone-200 rounded-lg cursor-pointer"
                         />
                       </div>
-                      <button 
-                        type="button"
-                        onClick={() => downloadSvgFile(getSatFatSvgWithScale(fopSatFatScale), `sat_fat_high_${Math.round(150 * fopSatFatScale)}px.svg`)}
-                        className="mt-1 text-[10px] font-black text-rose-600 hover:text-rose-700 hover:underline flex items-center justify-center gap-1 bg-rose-50 px-3 py-1.5 rounded-xl border border-rose-100 transition-all shadow-sm w-full"
-                      >
-                        📥 הורד מדבקה (SVG)
-                      </button>
+
                     </>
                   )}
                 </div>
@@ -5160,13 +5388,7 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
                           className="w-full accent-rose-600 h-1 bg-stone-200 rounded-lg cursor-pointer"
                         />
                       </div>
-                      <button 
-                        type="button"
-                        onClick={() => downloadSvgFile(getSodiumSvgWithScale(fopSodiumScale), `sodium_high_${Math.round(150 * fopSodiumScale)}px.svg`)}
-                        className="mt-1 text-[10px] font-black text-rose-600 hover:text-rose-700 hover:underline flex items-center justify-center gap-1 bg-rose-50 px-3 py-1.5 rounded-xl border border-rose-100 transition-all shadow-sm w-full"
-                      >
-                        📥 הורד מדבקה (SVG)
-                      </button>
+
                     </>
                   )}
                 </div>
@@ -5236,13 +5458,7 @@ M 66.00 13.00 L 69.00 13.00 L 70.00 14.00 L 72.00 14.00 L 74.00 15.00 L 77.00 19
                           className="w-full accent-emerald-600 h-1 bg-stone-200 rounded-lg cursor-pointer"
                         />
                       </div>
-                      <button 
-                        type="button"
-                        onClick={() => downloadSvgFile(getGreenSvgWithScale(fopGreenScale), `green_stamp_${Math.round(150 * fopGreenScale)}px.svg`)}
-                        className="mt-1 text-[10px] font-black text-emerald-600 hover:text-emerald-700 hover:underline flex items-center justify-center gap-1 bg-emerald-50 px-3 py-1.5 rounded-xl border border-emerald-100 transition-all shadow-sm w-full"
-                      >
-                        📥 הורד מדבקה (SVG)
-                      </button>
+
                     </>
                   )}
                 </div>

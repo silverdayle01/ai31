@@ -960,6 +960,48 @@ function App() {
     };
   };
 
+  const getRecipeStickers = (recipe: Recipe) => {
+    const stickers: { type: 'red' | 'green'; name: string; key: string }[] = [];
+    if (!recipe.totalWeight || recipe.totalWeight <= 0) return stickers;
+
+    const totalWeight = recipe.totalWeight;
+    const nutrients = recipe.nutrientsSummary || {};
+    const sodiumVal = ((nutrients['sodium_mg'] || 0) * 100) / totalWeight;
+    const sugarVal = ((nutrients['sugars_g'] || 0) * 100) / totalWeight;
+    const satFatVal = ((nutrients['saturated_fat_g'] || 0) * 100) / totalWeight;
+
+    // Check liquid status
+    const isLiquid = recipe.labelConfig?.calorieCalculationMethod === 'formulated' || false;
+    const threshSodium = isLiquid ? 100 : 400;
+    const threshSugars = isLiquid ? 5 : 13.5;
+    const threshSatFat = isLiquid ? 3 : 5;
+
+    const hasHighSodium = sodiumVal >= threshSodium;
+    const hasHighSugar = sugarVal >= threshSugars;
+    const hasHighSatFat = satFatVal >= threshSatFat;
+
+    if (hasHighSodium) {
+      stickers.push({ type: 'red', name: 'נתרן גבוה', key: 'sodium' });
+    }
+    if (hasHighSugar) {
+      stickers.push({ type: 'red', name: 'סוכר גבוה', key: 'sugar' });
+    }
+    if (hasHighSatFat) {
+      stickers.push({ type: 'red', name: 'שומן רווי גבוה', key: 'satFat' });
+    }
+
+    // Green stamp
+    const hasAnyRed = hasHighSodium || hasHighSugar || hasHighSatFat;
+    const explicitlyGreen = (recipe.labelConfig as any)?.fopGreenSelected || false;
+    const naturallyGreen = !hasAnyRed && sodiumVal <= 120 && sugarVal <= 5 && satFatVal <= 1.5;
+
+    if (explicitlyGreen || naturallyGreen) {
+      stickers.push({ type: 'green', name: 'סימון ירוק', key: 'green' });
+    }
+
+    return stickers;
+  };
+
   const getFoodUserDisplay = (food: Food) => {
     // Try to find the user in the loaded users list first
     const foundUser = users.find(u => u.uid === food.userId || u.id === food.userId);
@@ -4288,9 +4330,24 @@ function App() {
 
   const filteredFoods = React.useMemo(() => {
     const matches = searchResult.matches.map(m => m.food);
-    const deduplicated = Array.from(new Map(matches.map(f => [f.id, f])).values());
+    const deduplicated = Array.from(new Map(matches.map(f => [f.id, f])).values()) as Food[];
     
-    return (deduplicated as Food[]).sort((a, b) => {
+    const activeSearchTerm = debouncedSearchTerm.trim();
+    const isDefaultSort = foodSortConfig.key === 'nameHe' && foodSortConfig.direction === 'asc';
+
+    if (activeSearchTerm && isDefaultSort) {
+      // Keep the exact order of searchResult.matches (which is already sorted by relevance_score)
+      const matchIndexMap = new Map<string | number, number>(
+        searchResult.matches.map((m, index) => [m.food.id, index])
+      );
+      return deduplicated.sort((a, b) => {
+        const idxA = matchIndexMap.get(a.id) ?? 999999;
+        const idxB = matchIndexMap.get(b.id) ?? 999999;
+        return idxA - idxB;
+      });
+    }
+
+    return deduplicated.sort((a, b) => {
       let valA: any = a[foodSortConfig.key as keyof Food];
       let valB: any = b[foodSortConfig.key as keyof Food];
 
@@ -4305,7 +4362,7 @@ function App() {
       if (valA > valB) return foodSortConfig.direction === 'asc' ? 1 : -1;
       return 0;
     });
-  }, [searchResult, foodSortConfig]);
+  }, [searchResult, foodSortConfig, debouncedSearchTerm]);
 
   if (!isAuthReady) {
     return (
@@ -5597,7 +5654,7 @@ function App() {
                   {selectedCategory !== 'הכל' && (
                     <button 
                       onClick={() => setSelectedCategory('הכל')}
-                      className="text-stone-600 font-semibold hover:underline"
+                      className="text-stone-605 hover:underline"
                     >
                       נקה סינון קטגוריה
                     </button>
@@ -5609,111 +5666,24 @@ function App() {
         )}
 
         {activeTab === 'recipes' && (
-          <div className="space-y-12">
-            {/* Recipes Header & Stats */}
-            <div className="flex flex-col lg:flex-row justify-between items-start lg:items-end gap-8 border-b border-stone-200 pb-12">
-              <div className="space-y-4 max-w-2xl">
-                <div className="inline-flex items-center gap-2 px-3 py-1 bg-emerald-50 text-emerald-700 rounded-full text-xs font-bold uppercase tracking-wider">
-                  <BookOpen className="w-3.5 h-3.5" />
-                  ניהול מתכונים
-                </div>
-                <h2 className="text-[22px] font-semibold text-stone-900 leading-tight font-['Assistant']">המתכונים שלי</h2>
-                <p className="text-xl text-stone-500 font-medium leading-relaxed">
-                  בנה, ערוך ונהל את ספר המתכונים האישי שלך. המערכת מחשבת עבורך ערכים תזונתיים מדויקים לכל מנה.
-                </p>
-                <div className="flex items-center gap-3 pt-2">
-                  <div className="bg-white border border-stone-200 p-1 rounded-xl flex items-center shadow-sm">
-                    <button 
-                      onClick={() => setRecipeViewMode('grid')}
-                      className={`p-2 rounded-lg transition-all flex items-center gap-2 text-[13px] font-medium ${recipeViewMode === 'grid' ? 'bg-emerald-600 text-white shadow-md' : 'text-stone-400 hover:text-stone-600'}`}
-                    >
-                      <LayoutGrid className="w-4 h-4" />
-                      תצוגת תגיות
-                    </button>
-                    <button 
-                      onClick={() => setRecipeViewMode('table')}
-                      className={`p-2 rounded-lg transition-all flex items-center gap-2 text-[13px] font-medium ${recipeViewMode === 'table' ? 'bg-emerald-600 text-white shadow-md' : 'text-stone-400 hover:text-stone-600'}`}
-                    >
-                    <List className="w-4 h-4" />
-                      תצוגת טבלה
-                    </button>
-                  </div>
-                </div>
-              </div>
-              
-              <div className="grid grid-cols-2 sm:flex sm:flex-row gap-4 w-full lg:w-auto font-sans">
-                {/* סה"כ מתכונים */}
-                <div className="bg-white border border-stone-220 p-4 rounded-2xl shadow-sm flex items-center gap-3.5 min-w-0 transition-all hover:border-stone-300">
-                  <div className="w-11 h-11 bg-emerald-50 rounded-xl flex items-center justify-center text-emerald-600 shrink-0">
-                    <BookOpen className="w-5.5 h-5.5" />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-[11px] sm:text-xs font-semibold text-stone-500 truncate">סה"כ מתכונים</p>
-                    <p className="text-lg sm:text-[20px] font-black text-stone-800 leading-tight mt-0.5">{recipes.length}</p>
-                  </div>
-                </div>
-
-                {/* מכסת מתכונים */}
-                <div className="bg-white border border-stone-220 p-4 rounded-2xl shadow-sm flex items-center gap-3.5 min-w-0 transition-all hover:border-stone-300">
-                  <div className="w-11 h-11 bg-blue-50 rounded-xl flex items-center justify-center text-blue-600 shrink-0">
-                    <ShieldAlert className="w-5.5 h-5.5" />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-[11px] sm:text-xs font-semibold text-stone-500 truncate">מכסת מתכונים</p>
-                    <p className="text-sm sm:text-[18px] font-black text-stone-850 leading-tight mt-0.5 truncate">
-                      {currentUserProfile?.recipeCreationLimit === null || currentUserProfile?.recipeCreationLimit === undefined ? (
-                        <span className="text-blue-700 font-bold text-xs sm:text-sm bg-blue-50 border border-blue-100/50 px-1.5 py-0.5 rounded-md">ללא הגבלה</span>
-                      ) : (
-                        `${recipes.filter(r => r.userId === user?.uid).length} / ${currentUserProfile.recipeCreationLimit}`
-                      )}
-                    </p>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {recipes.length === 0 ? (
-              <motion.div 
-                initial={{ opacity: 0, y: 20 }}
-                animate={{ opacity: 1, y: 0 }}
-                className="p-24 bg-white border border-stone-200 rounded-[3rem] text-center shadow-sm relative overflow-hidden"
-              >
-                <div className="absolute top-0 left-0 w-full h-2 bg-emerald-500/10" />
-                <div className="w-32 h-32 bg-stone-50 rounded-[2.5rem] flex items-center justify-center mx-auto mb-10 ring-12 ring-stone-50/50 group-hover:scale-110 transition-transform duration-500">
-                  <BookOpen className="w-16 h-16 text-stone-300" />
-                </div>
-                <h3 className="text-3xl font-black text-stone-900 mb-4">ספר המתכונים שלך עדיין ריק</h3>
-                <p className="text-xl text-stone-500 mb-12 max-w-lg mx-auto leading-relaxed font-medium">
-                  התחל לבנות את המתכון הראשון שלך. תוכל לשלב רכיבים מהמאגר, לחשב ערכים תזונתיים ולשמור הכל במקום אחד מסודר.
-                </p>
-                {hasPermission('recipes', 'write') && (
-                  <button
-                    onClick={() => openRecipeEditor()}
-                    className="bg-emerald-600 text-white px-12 py-5 rounded-[1.5rem] font-black hover:bg-emerald-700 transition-all shadow-2xl shadow-emerald-100 text-lg active:scale-95"
-                  >
-                    צור מתכון ראשון עכשיו
-                  </button>
-                )}
-              </motion.div>
-            ) : (
-              <div className="space-y-6">
-                {/* Search Bar & Create Recipe Button */}
-                <div className="flex flex-col md:flex-row gap-4 items-stretch">
-                  <div className="flex-1 bg-white border border-stone-200 p-4 rounded-3xl shadow-sm relative">
+              <div className="space-y-6 font-heebo bg-[#F6F8FB] -m-4 sm:-m-10 p-4 sm:p-10 min-h-screen">
+                {/* Search Bar, Quota Display & Create Recipe Button */}
+                <div className="flex flex-col lg:flex-row gap-4 items-stretch">
+                  <div className="flex-1 bg-white border border-[#E2E8F0] p-4 rounded-3xl shadow-sm relative">
                     <div className="relative group">
-                      <Search className="absolute right-4.5 top-1/2 -translate-y-1/2 w-5 h-5 text-stone-400 group-focus-within:text-emerald-500 transition-colors pointer-events-none" />
+                      <Search className="absolute right-4.5 top-1/2 -translate-y-1/2 w-5 h-5 text-[#64748B] group-focus-within:text-[#2563EB] transition-colors pointer-events-none" />
                       <input
                         type="text"
                         placeholder="חפש מתכון לפי מספר פנימי, מק״ט, שם מסחרי, או פרויקט..."
                         value={recipeSearchTerm}
                         onChange={(e) => setRecipeSearchTerm(e.target.value)}
-                        className="w-full pr-12 pl-12 py-3 bg-stone-50 border border-stone-100 rounded-2xl focus:bg-white focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/10 outline-none transition-all text-sm font-semibold text-stone-850 placeholder:text-stone-405"
+                        className="w-full pr-12 pl-12 py-3 bg-[#F8FAFC] border border-[#E2E8F0] rounded-2xl focus:bg-white focus:border-[#2563EB] focus:ring-4 focus:ring-blue-500/10 outline-none transition-all text-sm font-semibold text-[#0F172A] placeholder:text-[#64748B]/60"
                         dir="rtl"
                       />
                       {recipeSearchTerm && (
                         <button
                           onClick={() => setRecipeSearchTerm('')}
-                          className="absolute left-4 top-1/2 -translate-y-1/2 p-1.5 text-stone-400 hover:text-stone-600 hover:bg-stone-100 rounded-lg transition-all"
+                          className="absolute left-4 top-1/2 -translate-y-1/2 p-1.5 text-[#64748B] hover:text-[#0F172A] hover:bg-[#F8FAFC] rounded-lg transition-all"
                         >
                           <X className="w-4 h-4" />
                         </button>
@@ -5721,10 +5691,60 @@ function App() {
                     </div>
                   </div>
 
+                  {/* סה"כ מתכונים ומכסת מתכונים בצד שמאל של החיפוש */}
+                  <div className="flex items-center gap-5 bg-white border border-[#E2E8F0] p-4 px-6 rounded-3xl shadow-sm shrink-0 min-h-[70px]">
+                    <div className="flex flex-col text-right">
+                      <span className="text-[10px] font-black text-[#64748B] uppercase tracking-widest leading-none">סה״כ מתכונים</span>
+                      <div className="flex items-baseline gap-1 mt-1.5">
+                        <span className="text-xl font-black text-[#0F172A] font-sans">
+                          {recipes.filter(r => r.userId === user?.uid).length}
+                        </span>
+                        {isAdmin && (
+                          <span className="text-[10px] text-[#64748B] font-bold">
+                            (מתוך {recipes.length} במעבדה)
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    
+                    <div className="w-px h-8 bg-[#E2E8F0] self-center" />
+                    
+                    <div className="flex flex-col text-right">
+                      <span className="text-[10px] font-black text-[#64748B] uppercase tracking-widest leading-none">מכסת מתכונים לכל היותר</span>
+                      <div className="flex flex-col mt-1">
+                        <span className="text-sm font-black text-[#0F172A] flex items-center leading-none">
+                          {currentUserProfile?.recipeCreationLimit === null || currentUserProfile?.recipeCreationLimit === undefined ? (
+                            <span className="text-[10px] font-black text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-lg border border-emerald-100/50 uppercase">ללא הגבלה</span>
+                          ) : (
+                            <span className="text-xs font-black text-[#64748B]">
+                              {recipes.filter(r => r.userId === user?.uid).length} / {currentUserProfile.recipeCreationLimit}
+                            </span>
+                          )}
+                        </span>
+                        {currentUserProfile?.recipeCreationLimit !== null && currentUserProfile?.recipeCreationLimit !== undefined && (
+                          <div className="w-24 bg-[#F8FAFC] h-1.5 rounded-full overflow-hidden mt-1.5 border border-[#E2E8F0]">
+                            <div 
+                              className={`h-full rounded-full transition-all duration-300 ${
+                                (recipes.filter(r => r.userId === user?.uid).length / currentUserProfile.recipeCreationLimit) >= 0.9 
+                                  ? 'bg-red-500' 
+                                  : (recipes.filter(r => r.userId === user?.uid).length / currentUserProfile.recipeCreationLimit) >= 0.7 
+                                    ? 'bg-amber-500' 
+                                    : 'bg-emerald-500'
+                              }`}
+                              style={{ 
+                                width: `${Math.min(100, (recipes.filter(r => r.userId === user?.uid).length / currentUserProfile.recipeCreationLimit) * 100)}%` 
+                              }}
+                            />
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
                   {hasPermission('recipes', 'write') && (
                     <button
                       onClick={() => openRecipeEditor()}
-                      className="flex items-center justify-center gap-2.5 bg-emerald-600 text-white px-8 py-4 rounded-3xl font-black hover:bg-emerald-700 transition-all active:scale-95 shadow-md hover:shadow-lg text-base shrink-0 select-none cursor-pointer"
+                      className="flex items-center justify-center gap-2.5 bg-[#2563EB] text-white px-8 py-4 rounded-3xl font-black hover:bg-blue-700 transition-all active:scale-95 shadow-md hover:shadow-lg text-base shrink-0 select-none cursor-pointer"
                     >
                       <Plus className="w-5 h-5" />
                       צור מתכון חדש
@@ -5736,276 +5756,186 @@ function App() {
                   <motion.div 
                     initial={{ opacity: 0, y: 15 }}
                     animate={{ opacity: 1, y: 0 }}
-                    className="p-16 bg-white border border-stone-200 rounded-[2.5rem] text-center shadow-sm"
+                    className="p-16 bg-white border border-[#E2E8F0] rounded-[2.5rem] text-center shadow-sm"
                   >
                     <AlertCircle className="w-12 h-12 text-amber-500 mx-auto mb-4" />
-                    <h3 className="text-xl font-bold text-stone-800 mb-2 font-rubik">לא נמצאו מתכונים תואמים</h3>
-                    <p className="text-stone-500 text-sm max-w-md mx-auto">
+                    <h3 className="text-xl font-bold text-[#0F172A] mb-2 font-heebo">לא נמצאו מתכונים תואמים</h3>
+                    <p className="text-[#64748B] text-sm max-w-md mx-auto">
                       לא מצאנו אף מתכון העונה על חיפוש של: "{recipeSearchTerm}".<br />
                       נסה לחפש שוב לפי מספר פנימי, מק״ט, שם מסחרי, או שם פרויקט.
                     </p>
                     <button
                       onClick={() => setRecipeSearchTerm('')}
-                      className="mt-6 bg-stone-100 hover:bg-stone-200 text-stone-800 px-6 py-2 rounded-xl text-sm font-semibold transition-all active:scale-95"
+                      className="mt-6 bg-[#F8FAFC] hover:bg-[#E2E8F0]/50 text-[#0F172A] border border-[#E2E8F0] px-6 py-2 rounded-xl text-sm font-semibold transition-all active:scale-95"
                     >
                       אפס חיפוש
                     </button>
                   </motion.div>
                 ) : recipeViewMode === 'grid' ? (
                   <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-10">
-                {sortedRecipes.map((recipe, index) => (
-                  <motion.div
-                    key={`recipe-grid-${recipe.id || 'no-id'}-${index}`}
-                    layout
-                    initial={{ opacity: 0, y: 30 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ delay: index * 0.08, duration: 0.5, ease: "easeOut" }}
-                    whileHover={{ y: -8 }}
-                    className="group bg-white border border-stone-200 rounded-[2.5rem] overflow-hidden shadow-sm hover:shadow-3xl transition-all duration-500 flex flex-col h-full cursor-pointer relative"
-                    onClick={() => openRecipeEditor(recipe)}
-                  >
-                    <div className="p-10 flex flex-col h-full relative">
-                      {recipe.id && (
-                        <span className="absolute top-4 right-7 text-[10px] font-bold text-stone-300/80 font-mono tracking-wider">
-                          #{getNumericId(recipe.id)}
-                        </span>
-                      )}
-                      <div className="absolute top-8 left-8 flex gap-2 opacity-0 group-hover:opacity-100 transition-all duration-300 transform scale-90 group-hover:scale-100 z-10">
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            openRecipeEditor(recipe);
-                          }}
-                          className="p-2.5 text-stone-400 hover:text-emerald-600 hover:bg-emerald-50 rounded-xl transition-all shadow-sm bg-white border border-stone-100"
-                          title="ערוך מתכון"
-                        >
-                          <Edit2 className="w-4 h-4" />
-                        </button>
-                        {isAdmin && (
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setRecipeToShare(recipe);
-                              setIsShareModalOpen(true);
-                            }}
-                            className={`p-2.5 rounded-xl transition-all shadow-sm bg-white border border-stone-100 ${recipe.isPublic ? 'text-blue-600 bg-blue-50' : 'text-stone-400 hover:text-blue-600 hover:bg-blue-50'}`}
-                            title="הפץ מתכון"
-                          >
-                            <Share2 className="w-4 h-4" />
-                          </button>
-                        )}
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setRecipeToDelete(recipe);
-                          }}
-                          className="p-2.5 text-stone-400 hover:text-red-600 hover:bg-red-50 rounded-xl transition-all shadow-sm bg-white border border-stone-100"
-                          title="מחק מתכון"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-
-                      <div className="flex justify-between items-start mb-8">
-                        <div className="space-y-3 flex-1 min-w-0">
-                          <div className="flex flex-col gap-2">
-                            <h3 
-                              className="text-[18px] font-semibold text-slate-800 group-hover:text-emerald-600 transition-colors leading-tight break-words whitespace-normal font-['Assistant']"
-                              title={recipe.name}
-                            >
-                              {recipe.name}
-                            </h3>
+                    {sortedRecipes.map((recipe, index) => (
+                      <motion.div
+                        key={`recipe-grid-${recipe.id || 'no-id'}-${index}`}
+                        layout
+                        initial={{ opacity: 0, y: 30 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ delay: index * 0.08, duration: 0.5, ease: "easeOut" }}
+                        whileHover={{ y: -8 }}
+                        className="group bg-[#FFFFFF] border border-[#E2E8F0] rounded-[2rem] overflow-hidden shadow-2xs hover:shadow-lg transition-all duration-300 flex flex-col h-full cursor-pointer relative font-heebo"
+                        onClick={() => openRecipeEditor(recipe)}
+                      >
+                        <div className="p-6 flex flex-col justify-between flex-1 h-full min-h-[350px] relative">
+                          <div className="relative">
+                            {recipe.id && (
+                              <span className="absolute top-0 right-1 text-[11px] font-black text-[#64748B] bg-[#F8FAFC] border border-[#E2E8F0] px-3 py-1 rounded-full shadow-3xs font-mono tracking-wider">
+                                #{getNumericId(recipe.id)}
+                              </span>
+                            )}
                             
-                            <div className="flex flex-wrap gap-x-3 gap-y-1.5 text-xs text-stone-500 mt-1 font-semibold">
-                              {recipe.projectName && (
-                                <span className="flex items-center gap-1 text-stone-605">
-                                  <Folder className="w-3.5 h-3.5 text-stone-400" />
-                                  פרויקט: {recipe.projectName}
-                                </span>
-                              )}
-                              {recipe.sku && (
-                                <span className="flex items-center gap-1 text-stone-605">
-                                  <Hash className="w-3.5 h-3.5 text-stone-400" />
-                                  מק״ט: {recipe.sku}
-                                </span>
-                              )}
-                             </div>
-
-                            <div className="flex flex-wrap items-center gap-2">
-                              {recipe.isPublic && (
-                                <span className="px-2 py-1 bg-blue-50 text-blue-600 border border-blue-100 text-[9px] font-black rounded-lg flex items-center gap-1 shadow-sm uppercase tracking-wider whitespace-nowrap">
-                                  <Share2 className="w-3 h-3" />
-                                  ציבורי
-                                </span>
-                              )}
-                              {recipe.isCompositeIngredient && (
-                                <span className="px-2 py-1 bg-amber-50 text-amber-600 border border-amber-100 text-[9px] font-black rounded-lg flex items-center gap-1 shadow-sm uppercase tracking-wider whitespace-nowrap">
-                                  <Layers className="w-3 h-3" />
-                                  רכיב מורכב
-                                </span>
-                              )}
-                            </div>
-                            {(() => {
-                              const recipeUser = getRecipeUserDisplay(recipe);
-                              return (
-                                <div className="flex items-center gap-2 mt-1 px-2.5 py-1.5 bg-stone-50 border border-stone-100 rounded-xl w-fit shrink-0">
-                                  <UserIcon className="w-3 h-3 text-stone-400 shrink-0" />
-                                  <div className="text-right font-sans leading-none">
-                                    <span className="text-[10px] font-bold text-stone-700">{recipeUser.displayName}</span>
-                                  </div>
-                                </div>
-                              );
-                            })()}
-                          </div>
-                          <div className="flex items-center gap-3 text-stone-400 font-black text-[11px] uppercase tracking-widest">
-                            <span className={`inline-flex items-center px-3 py-1.5 rounded-full font-black whitespace-nowrap leading-tight ${
-                              recipe.status === 'active' 
-                                ? 'bg-emerald-100 text-emerald-700 border border-emerald-200' 
-                                : 'bg-stone-100 text-stone-500 border border-stone-200'
-                            }`}>
-                              {recipe.status === 'active' ? '● פעיל' : '○ טיוטה'}
-                            </span>
-                            <span className="w-1 h-1 bg-stone-300 rounded-full" />
-                            <span className="bg-stone-100 px-3 py-1.5 rounded-full text-stone-600 inline-flex items-center whitespace-nowrap leading-tight">{recipe.totalWeight} גרם</span>
-                            <span className="w-1 h-1 bg-stone-300 rounded-full" />
-                            <span className="inline-flex items-center whitespace-nowrap leading-tight">{recipe.ingredients.length} רכיבים</span>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="space-y-4 mb-10 flex-1">
-                        <p className="text-[10px] font-black text-stone-400 uppercase tracking-widest mb-4">רכיבים עיקריים</p>
-                          <div className="flex flex-wrap gap-2">
-                            {recipe.ingredients.slice(0, 5).map((ing, i) => (
-                              <span 
-                                key={`recipe-ing-${recipe.id}-${ing.instanceId || i}-${i}`} 
-                                className="flex items-center justify-center px-4 py-2 bg-stone-50 text-stone-700 rounded-xl text-[11px] font-bold border border-stone-100 group-hover:bg-emerald-50 group-hover:border-emerald-100 transition-colors leading-tight text-center"
-                                title={ing.nameHe}
+                            {/* Control buttons */}
+                            <div className="absolute top-0 left-1 flex gap-1.5 z-10">
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openRecipeEditor(recipe);
+                                }}
+                                className="p-2 text-[#64748B] hover:text-[#2563EB] hover:bg-[#F8FAFC] rounded-lg transition-all shadow-3xs bg-[#FFFFFF] border border-[#E2E8F0] cursor-pointer"
+                                title="ערוך מתכון"
                               >
-                                {ing.nameHe}
-                              </span>
-                            ))}
-                            {recipe.ingredients.length > 5 && (
-                              <span className="flex items-center justify-center px-4 py-2 bg-stone-100 text-stone-400 rounded-xl text-[11px] font-black leading-tight text-center">
-                                +{recipe.ingredients.length - 5}
-                              </span>
-                            )}
-                          </div>
-
-                        {/* Allergens View */}
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 pt-4 border-t border-stone-100">
-                          <div className="space-y-4">
-                            <h4 className="text-[13px] font-semibold text-red-700 uppercase tracking-widest flex items-center gap-2">
-                              <AlertTriangle className="w-3.5 h-3.5" />
-                              מכיל אלרגנים
-                            </h4>
-                            <div className="flex flex-wrap gap-2">
-                              {recipe.containsAllergens && recipe.containsAllergens.length > 0 ? (
-                                recipe.containsAllergens.map((id, idx) => {
-                                  const displayName = getAllergenDisplayNameHe(id, allergens);
-                                  return (
-                                    <span key={`${id}-${idx}`} className="flex items-center justify-center px-3 py-2 bg-red-50 text-red-900 rounded-xl text-xs font-medium border border-red-100 leading-tight text-center">
-                                      {displayName}
-                                    </span>
-                                  );
-                                })
-                              ) : (
-                                <span className="text-[13px] font-normal text-slate-400 italic px-1">אין אלרגנים מוגדרים</span>
+                                <Edit2 className="w-3.5 h-3.5" />
+                              </button>
+                              {isAdmin && (
+                                <button
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setRecipeToShare(recipe);
+                                    setIsShareModalOpen(true);
+                                  }}
+                                  className={`p-2 rounded-lg transition-all shadow-3xs bg-[#FFFFFF] border ${recipe.isPublic ? 'text-[#2563EB] bg-[#F8FAFC] border-blue-250' : 'border-[#E2E8F0] text-[#64748B] hover:text-[#2563EB] hover:bg-[#F8FAFC]'}`}
+                                  title="הפץ מתכון"
+                                >
+                                  <Share2 className="w-3.5 h-3.5" />
+                                </button>
                               )}
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setRecipeToDelete(recipe);
+                                }}
+                                className="p-2 text-[#64748B] hover:text-red-500 hover:bg-red-50 rounded-lg transition-all shadow-3xs bg-[#FFFFFF] border border-[#E2E8F0] cursor-pointer"
+                                title="מחק מתכון"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
                             </div>
                           </div>
-                          <div className="space-y-4">
-                            <h4 className="text-[13px] font-semibold text-amber-700 uppercase tracking-widest flex items-center gap-2">
-                              <AlertCircle className="w-3.5 h-3.5" />
-                              עלול להכיל
-                            </h4>
-                            <div className="flex flex-wrap gap-2">
-                              {recipe.mayContainAllergens && recipe.mayContainAllergens.length > 0 ? (
-                                recipe.mayContainAllergens.map((id, idx) => {
-                                  const displayName = getAllergenDisplayNameHe(id, allergens);
-                                  return (
-                                    <span key={`${id}-${idx}`} className="flex items-center justify-center px-3 py-2 bg-amber-50 text-amber-900 rounded-xl text-xs font-medium border border-amber-100 leading-tight text-center">
-                                      {displayName}
+
+                          <div className="space-y-4 mt-12 flex-1 flex flex-col justify-between">
+                            {/* Detailed rows listed sequentially under each other */}
+                            <div className="bg-[#F8FAFC] rounded-2xl p-4.5 border border-[#E2E8F0] space-y-3">
+                              
+                              {/* 1. מק"ט */}
+                              <div className="flex items-center justify-between gap-2 border-b border-[#E2E8F0] pb-2.5">
+                                <span className="text-xs font-bold text-[#64748B]">מק״ט</span>
+                                <span className="text-xs font-mono font-extrabold text-[#0F172A] bg-[#FFFFFF] border border-[#E2E8F0] px-2.5 py-0.5 rounded shadow-2xs">
+                                  {recipe.sku || (recipe.id ? `#${getNumericId(recipe.id)}` : '—')}
+                                </span>
+                              </div>
+
+                              {/* 2. סטטוס פרויקט */}
+                              <div className="flex items-center justify-between gap-2 border-b border-[#E2E8F0] pb-2.5">
+                                <span className="text-xs font-bold text-[#64748B]">סטטוס פרויקט</span>
+                                <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full font-black text-[10px] whitespace-nowrap leading-tight ${
+                                  recipe.status === 'active' 
+                                    ? 'bg-emerald-100/80 text-emerald-700 border border-emerald-250' 
+                                    : 'bg-[#FFF7ED] text-amber-800 border border-amber-200/50'
+                                }`}>
+                                  {recipe.status === 'active' ? '● פעיל' : '○ טיוטה'}
+                                </span>
+                              </div>
+
+                              {/* 3. שם פרויקט */}
+                              <div className="flex items-center justify-between gap-2 border-b border-[#E2E8F0] pb-2.5">
+                                <span className="text-xs font-bold text-[#64748B]">שם פרויקט</span>
+                                <span className="text-xs font-extrabold text-[#0F172A] flex items-center gap-1">
+                                  <Folder className="w-3.5 h-3.5 text-[#64748B] shrink-0" />
+                                  {recipe.projectName || 'ללא פרויקט'}
+                                </span>
+                              </div>
+
+                              {/* 4. שם מתכון */}
+                              <div className="flex flex-col gap-1.5 pb-1">
+                                <span className="text-[10px] font-bold text-[#64748B]">שם מתכון</span>
+                                <span className="text-lg font-black text-[#0F172A] leading-tight group-hover:text-[#2563EB] transition-colors font-heebo">
+                                  {recipe.name}
+                                </span>
+                              </div>
+
+                              {/* 5. תאריך בניה ותאריך עדכון אחרון */}
+                              {(() => {
+                                const formatDate = (dateVal: any) => {
+                                  if (!dateVal) return '—';
+                                  if (typeof dateVal?.toDate === 'function') {
+                                    const d = dateVal.toDate();
+                                    return d.toLocaleDateString('he-IL', { day: '2-digit', month: '2-digit', year: 'numeric' }) + ' ' + d.toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' });
+                                  }
+                                  if (dateVal.seconds) {
+                                    const d = new Date(dateVal.seconds * 1000);
+                                    return d.toLocaleDateString('he-IL', { day: '2-digit', month: '2-digit', year: 'numeric' }) + ' ' + d.toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' });
+                                  }
+                                  const parsed = new Date(dateVal);
+                                  if (!isNaN(parsed.getTime())) {
+                                    return parsed.toLocaleDateString('he-IL', { day: '2-digit', month: '2-digit', year: 'numeric' }) + ' ' + parsed.toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' });
+                                  }
+                                  return '—';
+                                };
+
+                                return (
+                                  <>
+                                    <div className="flex items-center justify-between gap-2 border-t border-[#E2E8F0] pt-2.5 pb-2 border-b border-dashed border-[#E2E8F0]">
+                                      <span className="text-xs font-bold text-[#64748B]">תאריך בניה</span>
+                                      <span className="text-xs font-extrabold text-[#0F172A] font-mono">
+                                        {formatDate(recipe.createdAt)}
+                                      </span>
+                                    </div>
+                                    <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-dashed border-[#E2E8F0]">
+                                      <span className="text-xs font-bold text-[#64748B]">תאריך עדכון אחרון</span>
+                                      <span className="text-xs font-extrabold text-[#0F172A] font-mono">
+                                        {formatDate(recipe.updatedAt)}
+                                      </span>
+                                    </div>
+                                  </>
+                                );
+                              })()}
+
+                              {/* 6. שם משתמש */}
+                              {(() => {
+                                const recipeUser = getRecipeUserDisplay(recipe);
+                                return (
+                                  <div className="flex items-center justify-between gap-2 pt-1">
+                                    <span className="text-xs font-bold text-[#64748B]">שם משתמש (יוצר)</span>
+                                    <span className="text-xs font-extrabold text-[#0F172A] flex items-center gap-1.5 bg-[#FFFFFF] border border-[#E2E8F0] px-2.5 py-0.5 rounded-lg">
+                                      <UserIcon className="w-3.5 h-3.5 text-[#64748B] shrink-0" />
+                                      {recipeUser.displayName}
                                     </span>
-                                  );
-                                })
-                              ) : (
-                                <span className="text-[13px] font-normal text-slate-400 italic px-1">אין אלרגנים מוגדרים</span>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-                      </div>
+                                  </div>
+                                );
+                              })()}
 
-                      <div className="space-y-6 mt-auto">
-                        <div className="grid grid-cols-2 gap-5 items-stretch">
-                          <div className="bg-gradient-to-br from-emerald-800 to-emerald-950 rounded-[1.5rem] p-6 text-white shadow-xl shadow-stone-200 relative overflow-hidden group-hover:from-emerald-700 group-hover:to-emerald-900 transition-all duration-500 flex flex-col justify-between min-h-[140px]">
-                            <div className="absolute top-0 right-0 w-20 h-20 bg-white/10 rounded-full -mr-10 -mt-10" />
-                            <p className="text-[13px] text-slate-200 font-bold uppercase tracking-widest mb-2">קלוריות למתכון</p>
-                            <div className="flex flex-col items-center justify-center flex-1">
-                              <p className="text-[32px] md:text-4xl font-black text-white leading-none">
-                                {Math.round(recipe.nutrientsSummary['energy_kcal'] || 0)}
-                              </p>
-                              <p className="text-[14px] font-medium opacity-80 mt-1">קק"ל</p>
                             </div>
-                          </div>
-                          <div className="bg-emerald-50 rounded-[1.5rem] p-6 border border-emerald-100 group-hover:bg-white group-hover:border-emerald-200 transition-all duration-500 flex flex-col justify-between min-h-[140px]">
-                            <p className="text-[13px] text-emerald-900 font-bold uppercase tracking-widest mb-2 font-bold">חלבון כולל</p>
-                            <div className="flex flex-col items-center justify-center flex-1">
-                              <p className="text-[32px] md:text-4xl font-black text-emerald-900 leading-none">
-                                {(recipe.nutrientsSummary['protein_g'] || 0).toFixed(1)}
-                              </p>
-                              <p className="text-[14px] font-medium opacity-60 mt-1 text-emerald-900/60">גרם</p>
-                            </div>
-                          </div>
-                        </div>
 
-                        {/* Red Stickers Preview */}
-                        {recipe.totalWeight > 0 && (
-                          <div className="flex gap-2">
-                            {(recipe.nutrientsSummary['sodium_mg'] * 100 / recipe.totalWeight) >= 400 && (
-                              <div className="w-10 h-10 bg-red-600 rounded-full border-2 border-white shadow-sm flex items-center justify-center text-white text-[6px] font-black text-center p-1" title="נתרן גבוה">
-                                נתרן<br/>גבוה
-                              </div>
-                            )}
-                            {(recipe.nutrientsSummary['sugars_g'] * 100 / recipe.totalWeight) >= 10 && (
-                              <div className="w-10 h-10 bg-red-600 rounded-full border-2 border-white shadow-sm flex items-center justify-center text-white text-[6px] font-black text-center p-1" title="סוכר גבוה">
-                                סוכר<br/>גבוה
-                              </div>
-                            )}
-                            {(recipe.nutrientsSummary['saturated_fat_g'] * 100 / recipe.totalWeight) >= 4 && (
-                              <div className="w-10 h-10 bg-red-600 rounded-full border-2 border-white shadow-sm flex items-center justify-center text-white text-[6px] font-black text-center p-1" title="שומן רווי גבוה">
-                                שומן<br/>רווי
-                              </div>
-                            )}
                           </div>
-                        )}
-                        
-                        <div className="pt-6 border-t border-stone-100 flex justify-between items-center">
-                          <div className="flex gap-6 text-[11px] font-black text-stone-400 uppercase">
-                            <div className="flex flex-col">
-                              <span className="text-[9px] opacity-60">פחמימות</span>
-                              <span className="text-stone-600">{(recipe.nutrientsSummary['carbs_g'] || 0).toFixed(1)}ג׳</span>
+
+                          <div className="pt-5 mt-5 border-t border-[#E2E8F0] flex justify-end items-center">
+                            <div className="flex items-center gap-1.5 text-[#2563EB] font-black text-xs group-hover:translate-x-[-4px] transition-transform">
+                              צפה בפרטים
+                              <ChevronLeft className="w-4 h-4 text-[#2563EB]" />
                             </div>
-                            <div className="flex flex-col">
-                              <span className="text-[9px] opacity-60">שומן</span>
-                              <span className="text-stone-600">{(recipe.nutrientsSummary['fat_g'] || 0).toFixed(1)}ג׳</span>
-                            </div>
-                            <div className="flex flex-col">
-                              <span className="text-[9px] opacity-60">מים</span>
-                              <span className="text-stone-600">{(recipe.nutrientsSummary['water_g'] || 0).toFixed(1)}ג׳</span>
-                            </div>
-                          </div>
-                          <div className="flex items-center gap-2 text-emerald-600 font-black text-xs group-hover:translate-x-[-4px] transition-transform">
-                            צפה בפרטים
-                            <ChevronLeft className="w-4 h-4" />
                           </div>
                         </div>
-                      </div>
-                    </div>
-                  </motion.div>
-                ))}
-              </div>
+                      </motion.div>
+                    ))}
+                  </div>
             ) : (
               <div className="bg-white border border-stone-200 rounded-[2.5rem] overflow-hidden shadow-sm overflow-x-auto">
                 <table className="w-full text-right border-collapse min-w-[800px]">
@@ -6175,8 +6105,6 @@ function App() {
                   </tbody>
                 </table>
               </div>
-            )}
-            </div>
             )}
           </div>
         )}
@@ -8016,104 +7944,7 @@ function App() {
                       </div>
                     </div>
 
-                    {/* Nutrients Section */}
-                    <div className="space-y-6">
-                      <div className="flex items-center justify-between mb-4">
-                        <div className="flex items-center gap-2">
-                          <div className="w-1.5 h-6 bg-blue-500 rounded-full" />
-                          <h3 className="text-lg font-black text-stone-900">ערכים תזונתיים (ל-100 גרם)</h3>
-                        </div>
-                        {formData.calculateNutrientsFromSubIngredients ? (
-                          <span className="text-[10px] font-black text-emerald-600 uppercase tracking-widest bg-emerald-50 px-3 py-1 rounded-full flex items-center gap-1 font-sans">
-                            <Calculator className="w-3 h-3" />
-                            מחושב אוטומטית מתתי-רכיבים
-                          </span>
-                        ) : (
-                          <span className="text-[10px] font-black text-stone-400 uppercase tracking-widest bg-stone-100 px-3 py-1 rounded-full font-sans">
-                            חובה למלא את כל הערכים
-                          </span>
-                        )}
-                      </div>
 
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-                        {MANDATORY_NUTRIENTS.map(nutrient => (
-                          <div key={nutrient.id} className="group">
-                            <label className="block text-[10px] font-black text-stone-400 uppercase tracking-widest mb-2 px-1 truncate">
-                              {nutrient.labelHe}
-                            </label>
-                            <div className="relative">
-                              <input
-                                type="number"
-                                step="any"
-                                disabled={formData.calculateNutrientsFromSubIngredients}
-                                value={formData.calculateNutrientsFromSubIngredients && calculatedSubNutrients 
-                                  ? calculatedSubNutrients[nutrient.id]?.toFixed(1) 
-                                  : (formData.nutrients[nutrient.id] || '')}
-                                onChange={e => {
-                                  const val = e.target.value;
-                                  setFormData({
-                                    ...formData,
-                                    nutrients: { ...formData.nutrients, [nutrient.id]: val }
-                                  });
-                                }}
-                                className={`w-full px-4 py-4 ${formData.calculateNutrientsFromSubIngredients ? 'bg-emerald-50/50 text-emerald-700' : 'bg-stone-50 text-stone-900'} border-2 border-transparent rounded-2xl focus:bg-white focus:border-blue-500/20 focus:ring-4 focus:ring-blue-500/5 outline-none transition-all font-black text-center`}
-                              />
-                              <span className="absolute left-3 bottom-2 text-[8px] font-black text-stone-300 uppercase">{nutrient.unitHe}</span>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-
-                    {/* Optional Nutrients */}
-                    <div className="space-y-6">
-                      <button
-                        type="button"
-                        onClick={() => setExpandedNutrients(prev => ({ ...prev, optional: !prev.optional }))}
-                        className="flex items-center gap-2 text-stone-400 hover:text-stone-600 transition-colors group cursor-pointer"
-                      >
-                        <div className={`w-1.5 h-6 rounded-full transition-colors ${expandedNutrients.optional ? 'bg-amber-500' : 'bg-stone-200 group-hover:bg-stone-300'}`} />
-                        <h3 className="text-lg font-black text-stone-900">ערכים נוספים (ויטמינים ומינרלים)</h3>
-                        <ChevronDown className={`w-5 h-5 transition-transform ${expandedNutrients.optional ? 'rotate-180' : ''}`} />
-                      </button>
-
-                      <AnimatePresence>
-                        {expandedNutrients.optional && (
-                          <motion.div
-                            initial={{ height: 0, opacity: 0 }}
-                            animate={{ height: 'auto', opacity: 1 }}
-                            exit={{ height: 0, opacity: 0 }}
-                            className="overflow-hidden"
-                          >
-                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-2">
-                              {OPTIONAL_NUTRIENTS.map(nutrient => (
-                                <div key={nutrient.id} className="group font-bold">
-                                  <label className="block text-[10px] font-black text-stone-400 uppercase tracking-widest mb-2 px-1 truncate">
-                                    {nutrient.labelHe}
-                                  </label>
-                                  <div className="relative">
-                                    <input
-                                      type="number"
-                                      step="any"
-                                      value={formData.nutrients[nutrient.id] || ''}
-                                      onChange={e => {
-                                        const val = e.target.value;
-                                        setFormData({
-                                          ...formData,
-                                          nutrients: { ...formData.nutrients, [nutrient.id]: val }
-                                        });
-                                      }}
-                                      className="w-full px-4 py-4 bg-stone-50 border-2 border-transparent rounded-2xl focus:bg-white focus:border-amber-500/20 focus:ring-4 focus:ring-amber-500/5 outline-none transition-all font-bold text-stone-900 text-center"
-                                    />
-                                    <span className="absolute left-3 bottom-2 text-[8px] font-black text-stone-300 uppercase">{nutrient.unitHe}</span>
-                                  </div>
-                                </div>
-                              ))}
-                            </div>
-                          </motion.div>
-                        )}
-                      </AnimatePresence>
-                    </div>
                   </div>
 
                   <div className="p-8 bg-stone-50 border-t border-stone-100 flex justify-end gap-4 shrink-0">
@@ -9261,104 +9092,7 @@ function App() {
                       </div>
                     </div>
 
-                    {/* Nutrients Section */}
-                    <div className="space-y-6">
-                      <div className="flex items-center justify-between mb-4">
-                        <div className="flex items-center gap-2">
-                          <div className="w-1.5 h-6 bg-blue-500 rounded-full" />
-                          <h3 className="text-lg font-black text-stone-900">ערכים תזונתיים (ל-100 גרם)</h3>
-                        </div>
-                        {formData.calculateNutrientsFromSubIngredients ? (
-                          <span className="text-[10px] font-black text-emerald-600 uppercase tracking-widest bg-emerald-50 px-3 py-1 rounded-full flex items-center gap-1">
-                            <Calculator className="w-3 h-3" />
-                            מחושב אוטומטית מתתי-רכיבים
-                          </span>
-                        ) : (
-                          <span className="text-[10px] font-black text-stone-400 uppercase tracking-widest bg-stone-100 px-3 py-1 rounded-full">
-                            חובה למלא את כל הערכים
-                          </span>
-                        )}
-                      </div>
 
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-                        {MANDATORY_NUTRIENTS.map(nutrient => (
-                          <div key={nutrient.id} className="group">
-                            <label className="block text-[10px] font-black text-stone-400 uppercase tracking-widest mb-2 px-1 truncate">
-                              {nutrient.labelHe}
-                            </label>
-                            <div className="relative">
-                              <input
-                                type="number"
-                                step="any"
-                                disabled={formData.calculateNutrientsFromSubIngredients}
-                                value={formData.calculateNutrientsFromSubIngredients && calculatedSubNutrients 
-                                  ? calculatedSubNutrients[nutrient.id]?.toFixed(1) 
-                                  : (formData.nutrients[nutrient.id] || '')}
-                                onChange={e => {
-                                  const val = e.target.value;
-                                  setFormData({
-                                    ...formData,
-                                    nutrients: { ...formData.nutrients, [nutrient.id]: val }
-                                  });
-                                }}
-                                className={`w-full px-4 py-4 ${formData.calculateNutrientsFromSubIngredients ? 'bg-emerald-50/50 text-emerald-700' : 'bg-stone-50 text-stone-900'} border-2 border-transparent rounded-2xl focus:bg-white focus:border-blue-500/20 focus:ring-4 focus:ring-blue-500/5 outline-none transition-all font-black text-center`}
-                              />
-                              <span className="absolute left-3 bottom-1 text-[8px] font-black text-stone-300 uppercase">{nutrient.unitHe}</span>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-
-                    {/* Optional Nutrients */}
-                    <div className="space-y-6">
-                      <button
-                        type="button"
-                        onClick={() => setExpandedNutrients(prev => ({ ...prev, optional: !prev.optional }))}
-                        className="flex items-center gap-2 text-stone-400 hover:text-stone-600 transition-colors group"
-                      >
-                        <div className={`w-1.5 h-6 rounded-full transition-colors ${expandedNutrients.optional ? 'bg-amber-500' : 'bg-stone-200 group-hover:bg-stone-300'}`} />
-                        <h3 className="text-lg font-black">ערכים נוספים (ויטמינים ומינרלים)</h3>
-                        <ChevronDown className={`w-5 h-5 transition-transform ${expandedNutrients.optional ? 'rotate-180' : ''}`} />
-                      </button>
-
-                      <AnimatePresence>
-                        {expandedNutrients.optional && (
-                          <motion.div
-                            initial={{ height: 0, opacity: 0 }}
-                            animate={{ height: 'auto', opacity: 1 }}
-                            exit={{ height: 0, opacity: 0 }}
-                            className="overflow-hidden"
-                          >
-                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-2">
-                              {OPTIONAL_NUTRIENTS.map(nutrient => (
-                                <div key={nutrient.id} className="group">
-                                  <label className="block text-[10px] font-black text-stone-400 uppercase tracking-widest mb-2 px-1 truncate">
-                                    {nutrient.labelHe}
-                                  </label>
-                                  <div className="relative">
-                                    <input
-                                      type="number"
-                                      step="any"
-                                      value={formData.nutrients[nutrient.id] || ''}
-                                      onChange={e => {
-                                        const val = e.target.value;
-                                        setFormData({
-                                          ...formData,
-                                          nutrients: { ...formData.nutrients, [nutrient.id]: val }
-                                        });
-                                      }}
-                                      className="w-full px-4 py-4 bg-stone-50 border-2 border-transparent rounded-2xl focus:bg-white focus:border-amber-500/20 focus:ring-4 focus:ring-amber-500/5 outline-none transition-all font-bold text-stone-900 text-center"
-                                    />
-                                    <span className="absolute left-3 bottom-1 text-[8px] font-black text-stone-300 uppercase">{nutrient.unitHe}</span>
-                                  </div>
-                                </div>
-                              ))}
-                            </div>
-                          </motion.div>
-                        )}
-                      </AnimatePresence>
-                    </div>
                   </div>
 
                   <div className="p-8 bg-stone-50 border-t border-stone-100 flex justify-end gap-4 shrink-0">

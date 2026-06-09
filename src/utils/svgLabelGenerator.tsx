@@ -29,6 +29,7 @@ export interface SvgLabelGeneratorProps {
   fopSugarOverride: boolean | null;
   sysHighSugar: boolean;
   sugarSvgContent: string;
+  satFatSvgContent: string;
   fopSodiumOverride: boolean | null;
   sysHighSodium: boolean;
   fopSatFatOverride: boolean | null;
@@ -103,6 +104,7 @@ export const renderSvgLabelFromProps = (props: SvgLabelGeneratorProps) => {
     fopSugarOverride,
     sysHighSugar,
     sugarSvgContent,
+    satFatSvgContent,
     fopSodiumOverride,
     sysHighSodium,
     fopSatFatOverride,
@@ -618,7 +620,7 @@ export const renderSvgLabelFromProps = (props: SvgLabelGeneratorProps) => {
       const startStampsX = (baseWidth - totalStampsWidth) / 2;
       
       addSection('בולים_אדומים_ירוקים', 92 * scale, (
-        <g key="fop-stamps-group">
+         <g key="fop-stamps-group">
           {stampList.map((stampType, idx) => {
             const stampX = startStampsX + (idx * (stampWidth + stampGap));
             if (stampType === 'sugar') {
@@ -656,21 +658,11 @@ export const renderSvgLabelFromProps = (props: SvgLabelGeneratorProps) => {
             }
             if (stampType === 'satFat') {
               return (
-                <svg key="stamp-satfat" x={stampX} y={cursorY} width={stampWidth} height={stampHeight} viewBox="0 0 100 100" style={{ direction: 'rtl' }}>
-                  <circle cx="50" cy="50" r="46" fill="#e1251b" />
-                  <circle cx="50" cy="50" r="28" fill="#ffffff" />
-                  <path id={`fat-path-top-${idx}`} d="M 12 50 A 38 38 0 0 1 88 50" fill="none" />
-                  <path id={`fat-path-bottom-${idx}`} d="M 88 50 A 38 38 0 0 1 12 50" fill="none" />
-                  <text fill="#ffffff" fontSize="11" fontWeight="900" letterSpacing="0.2">
-                    <textPath href={`#fat-path-top-${idx}`} startOffset="50%" textAnchor="middle">שומן רווי</textPath>
-                  </text>
-                  <text fill="#ffffff" fontSize="10.5" fontWeight="900" letterSpacing="0.2">
-                    <textPath href={`#fat-path-bottom-${idx}`} startOffset="50%" textAnchor="middle">בכמות גבוהה</textPath>
-                  </text>
-                  <path d="M 32,65 Q 50,65 68,65" stroke="#e1251b" strokeWidth="3" strokeLinecap="round" />
-                  <rect x="36" y="50" width="28" height="11" rx="2" fill="none" stroke="#e1251b" strokeWidth="2.5" />
-                  <path d="M 40,54 L 72,40 C 74,39 76,41 76,43 C 76,45 74,47 72,48 L 46,57 Z" fill="#e1251b" stroke="#ffffff" strokeWidth="0.5" />
-                </svg>
+                <g 
+                  key="stamp-satfat"
+                  transform={`translate(${stampX}, ${cursorY})`}
+                  dangerouslySetInnerHTML={{ __html: cleanSvgForEmbedding(satFatSvgContent, stampWidth, stampHeight) }}
+                />
               );
             }
             if (stampType === 'green') {

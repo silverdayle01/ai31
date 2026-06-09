@@ -351,28 +351,46 @@ export function scoreMatch(query: SearchQuery, food: any, translatedTerm?: strin
   const reasons: string[] = [];
 
   if (isHebrewQuery) {
-    // Hebrew Search: Focus on nameHe and aliases
-    const isExactNameHe = foodNameHe.toLowerCase() === queryText;
-    const isPartialNameHe = foodNameHe.toLowerCase().includes(queryText);
-    
+    // Hebrew Search: Focus on nameHe and aliases with strong priority on starts-with and alias matches
+    const nameHeLower = foodNameHe.toLowerCase().trim();
+    const isExactNameHe = nameHeLower === queryText;
+    const isStartsWithNameHe = nameHeLower.startsWith(queryText);
+    const isWordStartNameHe = nameHeLower.includes(" " + queryText);
+    const isPartialNameHe = nameHeLower.includes(queryText);
+
     if (isExactNameHe) {
-      score += 150;
+      score += 300;
       reasons.push('התאמה מדויקת לשם בעברית');
+    } else if (isStartsWithNameHe) {
+      score += 240;
+      reasons.push('שם בעברית מתחיל במילת החיפוש');
+    } else if (isWordStartNameHe) {
+      score += 180;
+      reasons.push('מילה בשם בעברית מתחילה במילת החיפוש');
     } else if (isPartialNameHe) {
       score += 100;
       reasons.push('התאמה חלקית לשם בעברית');
     }
 
-    // Check aliases
+    // Check aliases (כינויים נוספים)
     if (aliasesHe.length > 0) {
-      const aliasMatch = aliasesHe.find((a: string) => a.toLowerCase() === queryText);
-      const partialAliasMatch = aliasesHe.find((a: string) => a.toLowerCase().includes(queryText));
-      
-      if (aliasMatch) {
-        score += 130;
+      const aliasesLower = aliasesHe.map((a: string) => a.toLowerCase().trim());
+      const isExactAlias = aliasesLower.includes(queryText);
+      const isStartsWithAlias = aliasesLower.some((a: string) => a.startsWith(queryText));
+      const isWordStartAlias = aliasesLower.some((a: string) => a.includes(" " + queryText));
+      const isPartialAlias = aliasesLower.some((a: string) => a.includes(queryText));
+
+      if (isExactAlias) {
+        score += 260;
         reasons.push('התאמה מדויקת לכינוי');
-      } else if (partialAliasMatch) {
-        score += 80;
+      } else if (isStartsWithAlias) {
+        score += 200;
+        reasons.push('כינוי מתחיל במילת החיפוש');
+      } else if (isWordStartAlias) {
+        score += 150;
+        reasons.push('מילה בכינוי מתחילה במילת החיפוש');
+      } else if (isPartialAlias) {
+        score += 60;
         reasons.push('התאמה חלקית לכינוי');
       }
     }

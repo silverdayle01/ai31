@@ -1,15 +1,27 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="150" height="150" viewBox="0 0 100 100" style="direction: rtl;">
-  <circle cx="50" cy="50" r="46" fill="#e1251b" />
+  <circle cx="50" cy="50" r="46" fill="#EF3124" />
   <circle cx="50" cy="50" r="28" fill="#ffffff" />
   <path id="fat-path-top" d="M 12 50 A 38 38 0 0 1 88 50" fill="none" />
   <path id="fat-path-bottom" d="M 88 50 A 38 38 0 0 1 12 50" fill="none" />
-  <text fill="#ffffff" fontSize="11" fontWeight="900" fontFamily="system-ui, -apple-system, Arial, sans-serif" letterSpacing="0.2">
+  <text fill="#ffffff" fontSize="11" fontWeight="950" fontFamily="system-ui, -apple-system, Arial, sans-serif" letterSpacing="0.2">
     <textPath href="#fat-path-top" startOffset="50%" textAnchor="middle">שומן רווי</textPath>
   </text>
-  <text fill="#ffffff" fontSize="10.5" fontWeight="900" fontFamily="system-ui, -apple-system, Arial, sans-serif" letterSpacing="0.2">
+  <text fill="#ffffff" fontSize="10.5" fontWeight="950" fontFamily="system-ui, -apple-system, Arial, sans-serif" letterSpacing="0.2">
     <textPath href="#fat-path-bottom" startOffset="50%" textAnchor="middle">בכמות גבוהה</textPath>
   </text>
-  <path d="M 32,65 Q 50,65 68,65" stroke="#e1251b" strokeWidth="3" strokeLinecap="round" />
-  <rect x="36" y="50" width="28" height="11" rx="2" fill="none" stroke="#e1251b" strokeWidth="2.5" />
-  <path d="M 40,54 L 72,40 C 74,39 76,41 76,43 C 76,45 74,47 72,48 L 46,57 Z" fill="#e1251b" stroke="#ffffff" strokeWidth="0.5" />
+  
+  <!-- Base Saucer -->
+  <path d="M 31 62.5 L 69 62.5 C 71 62.5 71 65 69 65 L 31 65 C 29 65 29 62.5 31 62.5 Z" fill="none" stroke="#EF3124" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+  
+  <!-- Container Body -->
+  <path d="M 37.5 56.5 L 62.5 56.5 L 60.5 62.5 L 39.5 62.5 Z" fill="none" stroke="#EF3124" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+  
+  <!-- Tub Rim -->
+  <rect x="35" y="47.5" width="30" height="9" rx="2.5" fill="none" stroke="#EF3124" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+  
+  <!-- Knife slicing in -->
+  <path d="M 40.5 51.5 L 81 39 C 82.5 38.5 83 40.5 81.5 41.5 L 44 53 C 42.5 53.5 40 53 40.5 51.5 Z" fill="#EF3124" stroke="#ffffff" strokeWidth="0.5" strokeLinecap="round" strokeLinejoin="round" />
+  
+  <!-- Sliced Butter Wave -->
+  <path d="M 45 48 C 44 45.5 39.5 46.5 40.5 50" fill="none" stroke="#EF3124" strokeWidth="2.2" strokeLinecap="round" />
 </svg>
