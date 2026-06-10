@@ -1769,6 +1769,34 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
     }
   }, [name, selectedIngredients]);
 
+  // Dynamic synchronization of composite sub-ingredients from foods database
+  useEffect(() => {
+    if (foods.length === 0 || selectedIngredients.length === 0) return;
+    
+    let changed = false;
+    const updatedIngredients = selectedIngredients.map(ing => {
+      const dbFood = foods.find(f => f.id === ing.foodId || (f.recipeId && f.recipeId === ing.foodId));
+      if (dbFood && dbFood.isCompositeIngredient) {
+        // If the database food has subIngredients, and they are different, update them
+        const dbSubsJson = JSON.stringify(dbFood.subIngredients || []);
+        const ingSubsJson = JSON.stringify(ing.subIngredients || []);
+        if (dbSubsJson !== ingSubsJson || !ing.isCompositeIngredient) {
+          changed = true;
+          return {
+            ...ing,
+            isCompositeIngredient: true,
+            subIngredients: dbFood.subIngredients || []
+          };
+        }
+      }
+      return ing;
+    });
+
+    if (changed) {
+      setSelectedIngredients(updatedIngredients);
+    }
+  }, [foods, selectedIngredients]);
+
   // Handle newly created ingredient from search
   useEffect(() => {
     if (newlyCreatedIngredient && onClearNewlyCreatedIngredient) {
