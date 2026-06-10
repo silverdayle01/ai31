@@ -1,5 +1,6 @@
 
 import { InternalFood } from '../services/usda/internal-types';
+import { evaluateSearchMatch } from './search-engine';
 
 export interface SearchQuery {
   main_ingredient: string;
@@ -344,96 +345,22 @@ export function scoreMatch(query: SearchQuery, food: any, translatedTerm?: strin
   const foodNameHe = food.nameHe || '';
   const aliasesHe = food.aliases?.he || (Array.isArray(food.aliases) ? food.aliases : []);
   
-  const queryText = query.original_query.toLowerCase().trim();
-  const isHebrewQuery = /[\u0590-\u05FF]/.test(queryText);
+  const queryText = query.original_query || '';
   
-  let score = 0;
-  const reasons: string[] = [];
+  const targets = [foodNameHe, foodDesc, ...aliasesHe];
+  if (food.category) targets.push(food.category);
+  
+  const evalResult = evaluateSearchMatch(queryText, targets);
 
-  if (isHebrewQuery) {
-    // Hebrew Search: Focus on nameHe and aliases with strong priority on starts-with and alias matches
-    const nameHeLower = foodNameHe.toLowerCase().trim();
-    const isExactNameHe = nameHeLower === queryText;
-    const isStartsWithNameHe = nameHeLower.startsWith(queryText);
-    const isWordStartNameHe = nameHeLower.includes(" " + queryText);
-    const isPartialNameHe = nameHeLower.includes(queryText);
-
-    if (isExactNameHe) {
-      score += 300;
-      reasons.push('התאמה מדויקת לשם בעברית');
-    } else if (isStartsWithNameHe) {
-      score += 240;
-      reasons.push('שם בעברית מתחיל במילת החיפוש');
-    } else if (isWordStartNameHe) {
-      score += 180;
-      reasons.push('מילה בשם בעברית מתחילה במילת החיפוש');
-    } else if (isPartialNameHe) {
-      score += 100;
-      reasons.push('התאמה חלקית לשם בעברית');
-    }
-
-    // Check aliases (כינויים נוספים)
-    if (aliasesHe.length > 0) {
-      const aliasesLower = aliasesHe.map((a: string) => a.toLowerCase().trim());
-      const isExactAlias = aliasesLower.includes(queryText);
-      const isStartsWithAlias = aliasesLower.some((a: string) => a.startsWith(queryText));
-      const isWordStartAlias = aliasesLower.some((a: string) => a.includes(" " + queryText));
-      const isPartialAlias = aliasesLower.some((a: string) => a.includes(queryText));
-
-      if (isExactAlias) {
-        score += 260;
-        reasons.push('התאמה מדויקת לכינוי');
-      } else if (isStartsWithAlias) {
-        score += 200;
-        reasons.push('כינוי מתחיל במילת החיפוש');
-      } else if (isWordStartAlias) {
-        score += 150;
-        reasons.push('מילה בכינוי מתחילה במילת החיפוש');
-      } else if (isPartialAlias) {
-        score += 60;
-        reasons.push('התאמה חלקית לכינוי');
-      }
-    }
-  } else {
-    // English Search: Focus on description/nameEn
-    const isExactEn = foodDesc.toLowerCase() === queryText;
-    const isPartialEn = foodDesc.toLowerCase().includes(queryText);
-    const isStartEn = foodDesc.toLowerCase().startsWith(queryText);
-
-    if (isExactEn) {
-      score += 150;
-      reasons.push('Exact English match');
-    } else if (isStartEn) {
-      score += 120;
-      reasons.push('Starts with English query');
-    } else if (isPartialEn) {
-      score += 90;
-      reasons.push('Partial English match');
-    }
-  }
-
-  // Pre-parse food description once for attribute matching and fallback
-  const parsedFood = parseFoodDescription(foodDesc);
-
-  // Fallback to interpreted main ingredient if no direct match yet
-  if (score === 0) {
-    const queryMain = query.main_ingredient.toLowerCase();
-    const foodMain = parsedFood.main_ingredient?.toLowerCase() || '';
-    
-    if (foodMain === queryMain) {
-      score += 70;
-      reasons.push('התאמת רכיב ראשי (פרשנות)');
-    } else if (foodMain.includes(queryMain)) {
-      score += 50;
-      reasons.push('התאמה חלקית לרכיב ראשי (פרשנות)');
-    }
-  }
-
-  if (score === 0) {
+  if (!evalResult.matched) {
     return { food, interpreted_meaning: foodDesc, relevance_score: 0, reason: 'אין התאמה' };
   }
 
-  // Attributes matching (Processing, Subtype, etc.) - only if we have a base match
+  let score = evalResult.score;
+  const reasons: string[] = ['התאמת חיפוש תקנית'];
+
+  const parsedFood = parseFoodDescription(foodDesc);
+
   if (query.processing && parsedFood.processing) {
     if (query.processing === parsedFood.processing) {
       score += 30;

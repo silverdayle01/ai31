@@ -6,9 +6,10 @@ import { motion, AnimatePresence } from 'motion/react';
 import { X, Info, ChevronDown, ChevronUp, FileText, Maximize2, Minimize2, LayoutGrid, ShieldAlert, Download, Layers, Sparkles, Loader2, Calendar, Clock, Printer, CheckCircle2, Building2, Plus, Minus, Eye, FileCode, Database } from 'lucide-react';
 import { ALL_NUTRIENTS } from '../constants/nutrients';
 import { NUTRITION_LABELING_REQUIREMENTS, LabelRequirement } from '../constants/labelingRequirements';
-import { RecipeIngredient, EntityDetail, CustomServing } from '../types';
+import { RecipeIngredient, EntityDetail, CustomServing, SubIngredient } from '../types';
 import { renderSvgLabelFromProps } from '../utils/svgLabelGenerator';
 import { PackagingAiService, ShelfLifeRecommendation } from '../services/ai/packaging-service';
+import { formatAdditiveName } from '../utils/recipe-utils';
 
 interface PrinterPreset {
   id: string;
@@ -248,6 +249,171 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
   const [fopSodiumOverride, setFopSodiumOverride] = useState<boolean | null>(null);
   const [fopSatFatOverride, setFopSatFatOverride] = useState<boolean | null>(null);
   const [fopGreenSelected, setFopGreenSelected] = useState<boolean>(false);
+
+  const formatSubIngredientsHtml = (
+    subs: SubIngredient[], 
+    allergenUsageLocal: any = allergenUsage, 
+    isIngInProdNameLocal?: (name: string) => boolean,
+    containsAllergensLocal: string[] = containsAllergens
+  ): string => {
+    const isIngInProductNameFn = isIngInProdNameLocal || isIngredientInProductName;
+    if (!subs || subs.length === 0) return '';
+
+    // Step 1: Filter to only those where showOnLabel !== false
+    const validSubs = subs.filter(s => s.showOnLabel !== false);
+    if (validSubs.length === 0) return '';
+
+    // Step 2: Separate additives and normal sub-ingredients
+    const subAdditiveGroups: Record<string, SubIngredient[]> = {};
+    const normalSubItems: { 
+      text: string; 
+      isAllergen: boolean; 
+      weight: number; 
+    }[] = [];
+
+    validSubs.forEach(s => {
+      const isAdditive = s.isAdditive || !!s.eNumber;
+      if (isAdditive) {
+        const role = s.technologicalRole || 'תוסף מזון';
+        if (!subAdditiveGroups[role]) {
+          subAdditiveGroups[role] = [];
+        }
+        subAdditiveGroups[role].push(s);
+      } else {
+        const isAllergen = (containsAllergensLocal.includes(s.foodId || '') || 
+                           containsAllergensLocal.includes(s.nameHe)) ||
+                           (allergenUsageLocal && Object.values(allergenUsageLocal).some((usage: any) => usage.contains?.has(s.nameHe)));
+        
+        // QUID calculation: use s.percentage if available, else s.weightPer100g
+        const qidPct = s.percentage !== undefined ? s.percentage : (s.weightPer100g !== undefined ? Math.round(s.weightPer100g) : 0);
+        const needsQid = s.showQidOnLabel !== undefined ? s.showQidOnLabel : (isIngInProductNameFn ? isIngInProductNameFn(s.nameHe) : false);
+        const qidValue = (needsQid && qidPct > 0) ? ` (${qidPct}%)` : '';
+        
+        // Handle recursive sub-ingredients if any
+        let nestedSubText = '';
+        if (s.subIngredients && s.subIngredients.length > 0) {
+          nestedSubText = ` (${formatSubIngredientsHtml(s.subIngredients, allergenUsageLocal, isIngInProductNameFn, containsAllergensLocal)})`;
+        }
+
+        const allergenWrappedText = isAllergen ? `<b style="font-weight:905">${s.nameHe}</b>` : s.nameHe;
+
+        normalSubItems.push({
+          text: `${allergenWrappedText}${qidValue}${nestedSubText}`,
+          isAllergen,
+          weight: s.weight || s.weightPer100g || 0
+        });
+      }
+    });
+
+    // Step 3: Add grouped additives
+    const processedSubGroups: { text: string; weight: number; isAllergen: boolean }[] = [...normalSubItems];
+
+    Object.entries(subAdditiveGroups).forEach(([role, group], idx) => {
+      const names = group.map(s => {
+        const fullFormatted = formatAdditiveName(s.nameHe, s.eNumber);
+        const cleanAllergens = containsAllergensLocal;
+        const sAllergen = (cleanAllergens.includes(s.foodId || '') || 
+                          cleanAllergens.includes(s.nameHe)) ||
+                          (allergenUsageLocal && Object.values(allergenUsageLocal).some((usage: any) => usage.contains?.has(s.nameHe)));
+        return sAllergen ? `<b style="font-weight:905">${fullFormatted}</b>` : fullFormatted;
+      }).join(', ');
+      
+      const isAnyAllergen = group.some(s => (containsAllergensLocal.includes(s.foodId || '') || 
+                                            containsAllergensLocal.includes(s.nameHe)) ||
+                                            (allergenUsageLocal && Object.values(allergenUsageLocal).some((usage: any) => usage.contains?.has(s.nameHe))));
+      const combinedWeight = group.reduce((sum, s) => sum + (s.weight || s.weightPer100g || 0), 0);
+      
+      processedSubGroups.push({
+        text: `${role} (${names})`,
+        isAllergen: isAnyAllergen,
+        weight: combinedWeight
+      });
+    });
+
+    // Step 4: Sort by weight descending
+    const sortedSubItems = processedSubGroups.sort((a, b) => b.weight - a.weight);
+
+    // Return as a comma-separated string
+    return sortedSubItems.map(item => item.text).join(', ');
+  };
+
+  const formatSubIngredientsPlain = (
+    subs: SubIngredient[], 
+    allergenUsageLocal: any = allergenUsage, 
+    isIngInProdNameLocal?: (name: string) => boolean,
+    containsAllergensLocal: string[] = containsAllergens
+  ): string => {
+    const isIngInProductNameFn = isIngInProdNameLocal || isIngredientInProductName;
+    if (!subs || subs.length === 0) return '';
+
+    // Step 1: Filter to only those where showOnLabel !== false
+    const validSubs = subs.filter(s => s.showOnLabel !== false);
+    if (validSubs.length === 0) return '';
+
+    // Step 2: Separate additives and normal sub-ingredients
+    const subAdditiveGroups: Record<string, SubIngredient[]> = {};
+    const normalSubItems: { 
+      text: string; 
+      isAllergen: boolean; 
+      weight: number; 
+    }[] = [];
+
+    validSubs.forEach(s => {
+      const isAdditive = s.isAdditive || !!s.eNumber;
+      if (isAdditive) {
+        const role = s.technologicalRole || 'תוסף מזון';
+        if (!subAdditiveGroups[role]) {
+          subAdditiveGroups[role] = [];
+        }
+        subAdditiveGroups[role].push(s);
+      } else {
+        const isAllergen = (containsAllergensLocal.includes(s.foodId || '') || 
+                           containsAllergensLocal.includes(s.nameHe)) ||
+                           (allergenUsageLocal && Object.values(allergenUsageLocal).some((usage: any) => usage.contains?.has(s.nameHe)));
+        
+        // QUID calculation
+        const qidPct = s.percentage !== undefined ? s.percentage : (s.weightPer100g !== undefined ? Math.round(s.weightPer100g) : 0);
+        const needsQid = s.showQidOnLabel !== undefined ? s.showQidOnLabel : (isIngInProductNameFn ? isIngInProductNameFn(s.nameHe) : false);
+        const qidValue = (needsQid && qidPct > 0) ? ` (${qidPct}%)` : '';
+        
+        // Handle recursive sub-ingredients if any
+        let nestedSubText = '';
+        if (s.subIngredients && s.subIngredients.length > 0) {
+          nestedSubText = ` (${formatSubIngredientsPlain(s.subIngredients, allergenUsageLocal, isIngInProductNameFn, containsAllergensLocal)})`;
+        }
+
+        normalSubItems.push({
+          text: `${s.nameHe}${qidValue}${nestedSubText}`,
+          isAllergen,
+          weight: s.weight || s.weightPer100g || 0
+        });
+      }
+    });
+
+    // Step 3: Add grouped additives
+    const processedSubGroups: { text: string; weight: number; isAllergen: boolean }[] = [...normalSubItems];
+
+    Object.entries(subAdditiveGroups).forEach(([role, group], idx) => {
+      const names = group.map(s => formatAdditiveName(s.nameHe, s.eNumber)).join(', ');
+      
+      const isAnyAllergen = group.some(s => (containsAllergensLocal.includes(s.foodId || '') || 
+                                            containsAllergensLocal.includes(s.nameHe)) ||
+                                            (allergenUsageLocal && Object.values(allergenUsageLocal).some((usage: any) => usage.contains?.has(s.nameHe))));
+      const combinedWeight = group.reduce((sum, s) => sum + (s.weight || s.weightPer100g || 0), 0);
+      
+      processedSubGroups.push({
+        text: `${role} (${names})`,
+        isAllergen: isAnyAllergen,
+        weight: combinedWeight
+      });
+    });
+
+    // Step 4: Sort by weight descending
+    const sortedSubItems = processedSubGroups.sort((a, b) => b.weight - a.weight);
+
+    // Return as a comma-separated string
+    return sortedSubItems.map(item => item.text).join(', ');
+  };
 
   const [fopSugarScale, setFopSugarScale] = useState<number>(1.0);
   const [fopSatFatScale, setFopSatFatScale] = useState<number>(1.0);
@@ -819,14 +985,14 @@ M 111.00 99.00 L 115.00 99.00 L 117.00 100.00 L 121.00 104.00 L 121.00 106.00 L 
         additiveGroups[role].push(ing);
       } else {
         const isAllergen = Object.values(allergenUsage).some((usage: any) => usage.contains?.has(ing.nameHe));
-        const needsQid = isIngredientInProductName(ing.nameHe);
+        const needsQid = ing.showQidOnLabel !== undefined ? ing.showQidOnLabel : isIngredientInProductName(ing.nameHe);
         const qidBase = netWeight && netWeight > 0 ? netWeight : totalWeight;
         const qidPct = Math.round((ing.weight / (qidBase || 1)) * 100);
         const qidValue = needsQid ? ` (${qidPct}%)` : '';
         
         let subText = '';
         if (ing.subIngredients && ing.subIngredients.length > 0) {
-          subText = ` (${ing.subIngredients.map(s => s.nameHe).join(', ')})`;
+          subText = ` (${formatSubIngredientsPlain(ing.subIngredients)})`;
         }
         
         processedGroups.push({
@@ -841,11 +1007,7 @@ M 111.00 99.00 L 115.00 99.00 L 117.00 100.00 L 121.00 104.00 L 121.00 106.00 L 
 
     // Add grouped additives as single entries
     Object.entries(additiveGroups).forEach(([role, group], idx) => {
-      const names = group.map(ing => {
-        const cleanName = ing.nameHe.includes(' - ') ? ing.nameHe.split(' - ')[1] : ing.nameHe;
-        const eNum = ing.eNumber ? ` ${ing.eNumber}` : '';
-        return `${cleanName}${eNum}`;
-      }).join(', ');
+      const names = group.map(ing => formatAdditiveName(ing.nameHe, ing.eNumber)).join(', ');
       
       const isAnyAllergen = group.some(ing => Object.values(allergenUsage).some((usage: any) => usage.contains?.has(ing.nameHe)));
       const combinedWeight = group.reduce((sum, ing) => sum + ing.weight, 0);
@@ -1430,25 +1592,84 @@ M 111.00 99.00 L 115.00 99.00 L 117.00 100.00 L 121.00 104.00 L 121.00 106.00 L 
             ingSection.style.lineHeight = '1.3';
             
             const resolvedContainsLocal = resolveLabelAllergenIds(containsAllergens, recipeName);
-            const ingContent = ingredients.map(ing => {
-              let n = ing.nameHe;
-              const isAllergen = containsAllergens.includes(ing.foodId || '') || 
-                                 containsAllergens.includes(ing.nameHe) ||
-                                 resolvedContainsLocal.includes(ing.foodId || '') ||
-                                 allergens.some(a => {
-                                   if (!resolvedContainsLocal.includes(a.id!)) return false;
-                                   const usage = allergenUsage[a.id!];
-                                   return usage?.contains.has(ing.nameHe) || usage?.contains.has(ing.nameHe.replace(/\s*\(\d+(\.\d+)?%\)/, ''));
-                                 });
-              if (isAllergen) n = `<b style="font-weight:900">${n}</b>`;
+            const labelIngredients = ingredients.filter(ing => ing.showOnLabel !== false);
+            
+            const processedGroups: { text: string; weight: number; isAllergen: boolean }[] = [];
+            const additiveGroups: Record<string, RecipeIngredient[]> = {};
+            
+            labelIngredients.forEach(ing => {
+              if (ing.isAdditive) {
+                const role = ing.technologicalRole || 'תוסף מזון';
+                if (!additiveGroups[role]) {
+                  additiveGroups[role] = [];
+                }
+                additiveGroups[role].push(ing);
+              } else {
+                const isAllergen = containsAllergens.includes(ing.foodId || '') || 
+                                   containsAllergens.includes(ing.nameHe) ||
+                                   resolvedContainsLocal.includes(ing.foodId || '') ||
+                                   allergens.some(a => {
+                                     if (!resolvedContainsLocal.includes(a.id!)) return false;
+                                     const usage = allergenUsage[a.id!];
+                                     return usage?.contains.has(ing.nameHe) || usage?.contains.has(ing.nameHe.replace(/\s*\(\d+(\.\d+)?%\)/, ''));
+                                   });
+                
+                const needsQid = ing.showQidOnLabel !== undefined ? ing.showQidOnLabel : (isIngredientInProductName ? isIngredientInProductName(ing.nameHe) : false);
+                const qidBase = netWeight && netWeight > 0 ? netWeight : totalWeight;
+                const qidPct = Math.round((ing.weight / (qidBase || 1)) * 100);
+                const qidValue = needsQid ? ` (${qidPct}%)` : '';
+                
+                let subText = '';
+                if (ing.subIngredients && ing.subIngredients.length > 0) {
+                  subText = ` (${formatSubIngredientsHtml(ing.subIngredients, allergenUsage, isIngredientInProductName, containsAllergens)})`;
+                }
+                
+                const boldedName = isAllergen ? `<b style="font-weight:900">${ing.nameHe}</b>` : ing.nameHe;
+                
+                processedGroups.push({
+                  text: `${boldedName}${qidValue}${subText}`,
+                  isAllergen,
+                  weight: ing.weight
+                });
+              }
+            });
+            
+            Object.entries(additiveGroups).forEach(([role, group]) => {
+              const names = group.map(ing => {
+                const fullFormatted = formatAdditiveName(ing.nameHe, ing.eNumber);
+                const isAllergen = containsAllergens.includes(ing.foodId || '') || 
+                                   containsAllergens.includes(ing.nameHe) ||
+                                   resolvedContainsLocal.includes(ing.foodId || '') ||
+                                   allergens.some(a => {
+                                     if (!resolvedContainsLocal.includes(a.id!)) return false;
+                                     const usage = allergenUsage[a.id!];
+                                     return usage?.contains.has(ing.nameHe) || usage?.contains.has(ing.nameHe.replace(/\s*\(\d+(\.\d+)?%\)/, ''));
+                                   });
+                return isAllergen ? `<b style="font-weight:900">${fullFormatted}</b>` : fullFormatted;
+              }).join(', ');
               
-              const needsQid = isIngredientInProductName ? isIngredientInProductName(ing.nameHe) : false;
-              const qidBase = netWeight && netWeight > 0 ? netWeight : totalWeight;
-              const qidPct = Math.round((ing.weight / (qidBase || 1)) * 100);
-              const qidValue = needsQid ? ` (${qidPct}%)` : '';
+              const isAnyAllergen = group.some(ing => 
+                containsAllergens.includes(ing.foodId || '') || 
+                containsAllergens.includes(ing.nameHe) ||
+                resolvedContainsLocal.includes(ing.foodId || '') ||
+                allergens.some(a => {
+                  if (!resolvedContainsLocal.includes(a.id!)) return false;
+                  const usage = allergenUsage[a.id!];
+                  return usage?.contains.has(ing.nameHe) || usage?.contains.has(ing.nameHe.replace(/\s*\(\d+(\.\d+)?%\)/, ''));
+                })
+              );
               
-              return n + qidValue;
-            }).join(', ');
+              const combinedWeight = group.reduce((sum, ing) => sum + ing.weight, 0);
+              
+              processedGroups.push({
+                text: `${role} (${names})`,
+                isAllergen: isAnyAllergen,
+                weight: combinedWeight
+              });
+            });
+            
+            const displayItems = processedGroups.sort((a, b) => b.weight - a.weight);
+            const ingContent = displayItems.map(item => item.text).join(', ');
             
             let html = `<strong>רכיבים:</strong> ${ingContent}`;
             if (isArabicEnabled) {
@@ -1784,7 +2005,7 @@ M 111.00 99.00 L 115.00 99.00 L 117.00 100.00 L 121.00 104.00 L 121.00 106.00 L 
 
           const qidBase = netWeight || totalWeight || 1;
           const qidPct = Math.round((ing.weight / qidBase) * 100);
-          const isQidNeeded = isIngredientInProductName ? isIngredientInProductName(ing.nameHe) : false;
+          const isQidNeeded = ing.showQidOnLabel !== undefined ? ing.showQidOnLabel : (isIngredientInProductName ? isIngredientInProductName(ing.nameHe) : false);
           const qidValue = isQidNeeded ? ` (${qidPct}%)` : '';
 
           return `<span style="font-weight: ${isAllergen ? 'bold' : 'normal'}">${ing.nameHe}${qidValue}${idx < ingredients.length - 1 ? ', ' : '.'}</span>`;
@@ -3062,14 +3283,14 @@ M 111.00 99.00 L 115.00 99.00 L 117.00 100.00 L 121.00 104.00 L 121.00 106.00 L 
             }
             return false;
           });
-          const needsQid = isIngredientInProductName ? isIngredientInProductName(ing.nameHe) : false;
+          const needsQid = ing.showQidOnLabel !== undefined ? ing.showQidOnLabel : (isIngredientInProductName ? isIngredientInProductName(ing.nameHe) : false);
           const qidBase = netWeight && netWeight > 0 ? netWeight : totalWeight;
           const qidPct = Math.round((ing.weight / (qidBase || 1)) * 100);
           const qidValue = needsQid ? ` (${qidPct}%)` : '';
           
           let subText = '';
           if (ing.subIngredients && ing.subIngredients.length > 0) {
-            subText = ` (${ing.subIngredients.map(s => s.nameHe).join(', ')})`;
+            subText = ` (${formatSubIngredientsPlain(ing.subIngredients)})`;
           }
           
           processedGroups.push({
@@ -3083,11 +3304,7 @@ M 111.00 99.00 L 115.00 99.00 L 117.00 100.00 L 121.00 104.00 L 121.00 106.00 L 
       });
 
       Object.entries(additiveGroups).forEach(([role, group], idx) => {
-        const names = group.map(ing => {
-          const cleanName = ing.nameHe.includes(' - ') ? ing.nameHe.split(' - ')[1] : ing.nameHe;
-          const eNum = ing.eNumber ? ` ${ing.eNumber}` : '';
-          return `${cleanName}${eNum}`;
-        }).join(', ');
+        const names = group.map(ing => formatAdditiveName(ing.nameHe, ing.eNumber)).join(', ');
         
         const isAnyAllergen = group.some(ing => Object.values(allergenUsage).some((usage: any) => {
           if (!usage || !usage.contains) return false;
@@ -3856,14 +4073,14 @@ M 111.00 99.00 L 115.00 99.00 L 117.00 100.00 L 121.00 104.00 L 121.00 106.00 L 
           }
           return false;
         });
-        const needsQid = isIngredientInProductName ? isIngredientInProductName(ing.nameHe) : false;
+        const needsQid = ing.showQidOnLabel !== undefined ? ing.showQidOnLabel : (isIngredientInProductName ? isIngredientInProductName(ing.nameHe) : false);
         const qidBase = netWeight && netWeight > 0 ? netWeight : totalWeight;
         const qidPct = Math.round((ing.weight / (qidBase || 1)) * 100);
         const qidValue = needsQid ? ` (${qidPct}%)` : '';
         
         let subText = '';
         if (ing.subIngredients && ing.subIngredients.length > 0) {
-          subText = ` (${ing.subIngredients.map(s => s.nameHe).join(', ')})`;
+          subText = ` (${formatSubIngredientsPlain(ing.subIngredients)})`;
         }
         
         processedGroups.push({
@@ -3877,11 +4094,7 @@ M 111.00 99.00 L 115.00 99.00 L 117.00 100.00 L 121.00 104.00 L 121.00 106.00 L 
     });
 
     Object.entries(additiveGroups).forEach(([role, group], idx) => {
-      const names = group.map(ing => {
-        const cleanName = ing.nameHe.includes(' - ') ? ing.nameHe.split(' - ')[1] : ing.nameHe;
-        const eNum = ing.eNumber ? ` ${ing.eNumber}` : '';
-        return `${cleanName}${eNum}`;
-      }).join(', ');
+      const names = group.map(ing => formatAdditiveName(ing.nameHe, ing.eNumber)).join(', ');
       
       const isAnyAllergen = group.some(ing => Object.values(allergenUsage).some((usage: any) => {
         if (!usage || !usage.contains) return false;

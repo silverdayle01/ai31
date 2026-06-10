@@ -75,6 +75,7 @@ import { AuditReport } from './AuditReport';
 import { IngredientsSection } from './IngredientsSection';
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
+import { evaluateSearchMatch } from '../utils/search-engine';
 
 // AI helper for server-side analysis
 const formatAiError = (error: any): string => {
@@ -831,6 +832,10 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
     setComplianceResult(null);
     setIsComplianceApplied(false);
 
+    // Automatically mark matching ingredients QUID checkboxes before AI/compliance check
+    const updatedIngredients = autoMarkQidForFeaturedIngredients(selectedIngredients, name);
+    setSelectedIngredients(updatedIngredients);
+
     try {
       const finalProductWeight = netWeight && netWeight > 0 ? netWeight : totalWeight;
       const weightType = netWeight && netWeight > 0 ? 'משקל סופי אחרי בישול/עיבוד' : 'סה"כ משקל חומרי גלם';
@@ -1013,10 +1018,10 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
     }
   };
 
-  const isIngredientInProductName = (ingName: string | undefined) => {
-    if (selectedIngredients.length <= 1) return false;
-    if (!name || !ingName) return false;
-    const recipeName = name.toLowerCase().trim();
+  const isIngredientInProductName = (ingName: string | undefined, currentName?: string) => {
+    const testName = currentName !== undefined ? currentName : name;
+    if (!testName || !ingName) return false;
+    const recipeName = testName.toLowerCase().trim();
     const ingredientName = ingName.toLowerCase().trim();
     
     // Check for exact substring first
@@ -1030,6 +1035,38 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
     return ingWords.some(iWord => 
       recipeWords.some(rWord => rWord.includes(iWord) || iWord.includes(rWord))
     );
+  };
+
+  const autoMarkQidForFeaturedIngredients = (ingredientsList: RecipeIngredient[], currentName: string) => {
+    if (ingredientsList.length === 0) return ingredientsList;
+    return ingredientsList.map(ing => {
+      const isMatch = isIngredientInProductName(ing.nameHe, currentName);
+      let updatedSubIngredients = ing.subIngredients;
+      if (ing.subIngredients && ing.subIngredients.length > 0) {
+        updatedSubIngredients = ing.subIngredients.map(sub => {
+          const isSubMatch = isIngredientInProductName(sub.nameHe, currentName);
+          if (isSubMatch) {
+            return { ...sub, showQidOnLabel: true };
+          }
+          return sub;
+        });
+      }
+
+      if (isMatch) {
+        return {
+          ...ing,
+          showQidOnLabel: true,
+          subIngredients: updatedSubIngredients
+        };
+      }
+      if (updatedSubIngredients !== ing.subIngredients) {
+        return {
+          ...ing,
+          subIngredients: updatedSubIngredients
+        };
+      }
+      return ing;
+    });
   };
 
   const parsePercentFromName = (ingName: string | undefined): number | undefined => {
@@ -1076,94 +1113,14 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
   };
 
   const autoSyncRecipeName = (currentName: string, ingredients: RecipeIngredient[], netW: number, totalW: number): string => {
-    if (!currentName || ingredients.length === 0) return currentName;
+    if (!currentName) return currentName;
     
-    if (ingredients.length === 1) {
-      // In case there is only 1 ingredient, there is no need to indicate QUID on the recipe name.
-      // Clean up any existing QUID (e.g. "Honey (100%)" or "Honey 100%" to just "Honey")
-      let cleanName = currentName;
-      cleanName = cleanName.replace(/\s*\(\s*\d+(?:\.\d+)?\s*%\s*\)/g, '');
-      cleanName = cleanName.replace(/\s*\d+(?:\.\d+)?\s*%/g, '');
-      return cleanName;
-    }
+    // Clean up any existing QUID/percentages from the recipe name to keep it free of percentages
+    let cleanName = currentName;
+    cleanName = cleanName.replace(/\s*\(\s*\d+(?:\.\d+)?\s*%\s*\)/g, '');
+    cleanName = cleanName.replace(/\s*\d+(?:\.\d+)?\s*%/g, '');
     
-    let updatedName = currentName;
-    const currentNet = netW || totalW;
-    if (currentNet <= 0) return currentName;
-    
-    // Sort ingredients by length of name descending to process longer/more specific phrases first
-    const sortedIngs = [...ingredients]
-      .filter(ing => ing && ing.nameHe)
-      .sort((a, b) => b.nameHe.length - a.nameHe.length);
-    
-    for (const ing of sortedIngs) {
-      const calculatedPct = Math.round((ing.weight / currentNet) * 100);
-      const correctQidStr = `(${calculatedPct}%)`;
-      
-      const ingNameHeNorm = ing.nameHe.trim();
-      
-      // Check for exact substring first
-      if (updatedName.includes(ingNameHeNorm)) {
-        const escapedIng = ingNameHeNorm.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&');
-        const regexWithParens = new RegExp(`(${escapedIng})\\s*\\(\\s*\\d+(?:\\.\\d+)?\\s*%\\s*\\)`, 'i');
-        const regexWithoutParens = new RegExp(`(${escapedIng})\\s*\\d+(?:\\.\\d+)?\\s*%`, 'i');
-        
-        if (regexWithParens.test(updatedName)) {
-          updatedName = updatedName.replace(regexWithParens, `$1 ${correctQidStr}`);
-        } else if (regexWithoutParens.test(updatedName)) {
-          updatedName = updatedName.replace(regexWithoutParens, `$1 ${correctQidStr}`);
-        } else {
-          const insertRegex = new RegExp(`(${escapedIng})`, 'i');
-          updatedName = updatedName.replace(insertRegex, `$1 ${correctQidStr}`);
-        }
-        continue;
-      }
-      
-      // Check significant words for partial / typos matching
-      const ingWords = ingNameHeNorm.split(/[\s,.\-()]+/).filter(w => w.length >= 3);
-      if (ingWords.length === 0) continue;
-      
-      const nameWords = updatedName.split(/\s+/);
-      let startIndex = -1;
-      let endIndex = -1;
-      
-      for (let i = 0; i < nameWords.length; i++) {
-        const cleanWord = nameWords[i].replace(/[.,\-()]/g, '').trim();
-        if (!cleanWord) continue;
-        
-        const matchesAnyIngWord = ingWords.some(iWord => {
-          return cleanWord.includes(iWord) || iWord.includes(cleanWord) || getLevenshteinDistance(cleanWord, iWord) <= 1;
-        });
-        
-        if (matchesAnyIngWord) {
-          if (startIndex === -1) {
-            startIndex = i;
-          }
-          endIndex = i;
-        } else {
-          if (startIndex !== -1) {
-            break;
-          }
-        }
-      }
-      
-      if (startIndex !== -1 && endIndex !== -1) {
-        if (endIndex + 1 < nameWords.length) {
-          const nextWord = nameWords[endIndex + 1];
-          if (/^\(?[0-9]+%?\)?[.,]?$/.test(nextWord) || nextWord.includes('%')) {
-            endIndex++;
-          }
-        }
-        
-        updatedName = [
-          ...nameWords.slice(0, startIndex),
-          `${ingNameHeNorm} ${correctQidStr}`,
-          ...nameWords.slice(endIndex + 1)
-        ].join(' ');
-      }
-    }
-    
-    return updatedName;
+    return cleanName;
   };
 
   const syncNameWithIngredientPercentage = (ingName: string, correctPercentage: number) => {
@@ -1765,6 +1722,53 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
     });
   }, [selectedIngredients, netWeight, totalWeight]);
 
+  // Automatically mark matching ingredients as QUID (showQidOnLabel = true)
+  // in real time whenever the commercial recipe name or ingredients list changes.
+  useEffect(() => {
+    if (!name || selectedIngredients.length === 0) return;
+    
+    let changed = false;
+    const updatedIngredients = selectedIngredients.map(ing => {
+      const isMatch = isIngredientInProductName(ing.nameHe, name);
+      let updatedSubIngredients = ing.subIngredients;
+      let subChanged = false;
+      if (ing.subIngredients && ing.subIngredients.length > 0) {
+        const mappedSub = ing.subIngredients.map(sub => {
+          const isSubMatch = isIngredientInProductName(sub.nameHe, name);
+          if (isSubMatch && !sub.showQidOnLabel) {
+            subChanged = true;
+            return { ...sub, showQidOnLabel: true };
+          }
+          return sub;
+        });
+        if (subChanged) {
+          updatedSubIngredients = mappedSub;
+          changed = true;
+        }
+      }
+
+      if (isMatch && !ing.showQidOnLabel) {
+        changed = true;
+        return {
+          ...ing,
+          showQidOnLabel: true,
+          subIngredients: updatedSubIngredients
+        };
+      }
+      if (subChanged) {
+        return {
+          ...ing,
+          subIngredients: updatedSubIngredients
+        };
+      }
+      return ing;
+    });
+
+    if (changed) {
+      setSelectedIngredients(updatedIngredients);
+    }
+  }, [name, selectedIngredients]);
+
   // Handle newly created ingredient from search
   useEffect(() => {
     if (newlyCreatedIngredient && onClearNewlyCreatedIngredient) {
@@ -1784,6 +1788,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
       setIsCompositeIngredient(!!initialRecipe.isCompositeIngredient);
       setLinkedFoodId(initialRecipe.linkedFoodId);
       setStatus(initialRecipe.status || 'draft');
+      setDevelopmentStatus(initialRecipe.status || 'draft');
       
       // Ensure instanceId, water_100g and solids are present for all ingredients
       const processedIngredients = initialRecipe.ingredients.map((ing, idx) => {
@@ -2030,31 +2035,35 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
 
   const filteredItems = useMemo(() => {
     if (!searchTerm.trim()) return [];
-    const term = searchTerm.toLowerCase();
     
-    const foodResults = foods.filter(f => {
+    const foodResults = foods.map(f => {
       const normalizedFCategory = normalizeCategory(f.category);
       const matchesCategory = searchCategory === 'הכל' || normalizedFCategory === searchCategory;
       const matchesSource = searchSource === 'all' || f.source === searchSource;
-      if (!matchesCategory || !matchesSource) return false;
+      if (!matchesCategory || !matchesSource) return null;
 
-      const nameMatch = f.nameHe?.toLowerCase().includes(term) || f.nameEn?.toLowerCase().includes(term);
-      const aliasMatch = f.aliases?.he?.some(a => a.toLowerCase().includes(term));
+      const evalResult = evaluateSearchMatch(searchTerm, [f.nameHe, f.nameEn, ...(f.aliases?.he || [])]);
+      if (!evalResult.matched) return null;
 
-      return nameMatch || aliasMatch;
-    }).map(f => {
       return { 
         type: 'food' as const, 
         data: f,
-        matchedName: f.nameHe || f.nameEn || ''
+        matchedName: f.nameHe || f.nameEn || '',
+        score: evalResult.score
       };
-    });
+    }).filter((item): item is NonNullable<typeof item> => item !== null);
 
-    const additiveResults = additives.filter(a =>
-      a.e_number.toLowerCase().includes(term) ||
-      a.name_he.toLowerCase().includes(term) ||
-      a.name_en?.toLowerCase().includes(term)
-    ).map(a => ({ type: 'additive' as const, data: a, matchedName: `${a.e_number} - ${a.name_he}` }));
+    const additiveResults = additives.map(a => {
+      const evalResult = evaluateSearchMatch(searchTerm, [a.e_number, a.name_he, a.name_en]);
+      if (!evalResult.matched) return null;
+
+      return { 
+        type: 'additive' as const, 
+        data: a, 
+        matchedName: `${a.e_number} - ${a.name_he}`,
+        score: evalResult.score
+      };
+    }).filter((item): item is NonNullable<typeof item> => item !== null);
 
     const combined = [...foodResults, ...additiveResults];
     const seenIds = new Set<string>();
@@ -2068,100 +2077,12 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
       }
     }
 
-    // Sort unique results to prioritize items starting with the search term, then by word starts
+    // Sort unique results to prioritize items based on the search engine score
     uniqueResults.sort((a, b) => {
-      // Helper to check if an item starts with the term (main names or any alias)
-      const checkStarts = (item: typeof a) => {
-        if (item.type === 'food') {
-          const f = item.data;
-          const mainHe = f.nameHe?.toLowerCase().trim() || '';
-          const mainEn = f.nameEn?.toLowerCase().trim() || '';
-          if (mainHe.startsWith(term) || mainEn.startsWith(term)) return true;
-          return !!f.aliases?.he?.some(alias => alias.toLowerCase().trim().startsWith(term));
-        } else {
-          const add = item.data;
-          const nameHe = add.name_he?.toLowerCase().trim() || '';
-          const nameEn = add.name_en?.toLowerCase().trim() || '';
-          const eNum = add.e_number?.toLowerCase().trim() || '';
-          return nameHe.startsWith(term) || nameEn.startsWith(term) || eNum.startsWith(term);
-        }
-      };
-
-      // Helper to check if a word starts with the term inside the item (preceded by a space)
-      const checkWordStarts = (item: typeof a) => {
-        const spaceTerm = " " + term;
-        if (item.type === 'food') {
-          const f = item.data;
-          const mainHe = f.nameHe?.toLowerCase().trim() || '';
-          const mainEn = f.nameEn?.toLowerCase().trim() || '';
-          if (mainHe.includes(spaceTerm) || mainEn.includes(spaceTerm)) return true;
-          return !!f.aliases?.he?.some(alias => alias.toLowerCase().trim().includes(spaceTerm));
-        } else {
-          const add = item.data;
-          const nameHe = add.name_he?.toLowerCase().trim() || '';
-          const nameEn = add.name_en?.toLowerCase().trim() || '';
-          const eNum = add.e_number?.toLowerCase().trim() || '';
-          return nameHe.includes(spaceTerm) || nameEn.includes(spaceTerm) || eNum.includes(spaceTerm);
-        }
-      };
-
-      // Helper to find the dynamic minimum length of the matched name/alias
-      const getMinMatchedLength = (item: typeof a) => {
-        let minLen = Infinity;
-        if (item.type === 'food') {
-          const f = item.data;
-          const mainHe = f.nameHe?.toLowerCase().trim() || '';
-          const mainEn = f.nameEn?.toLowerCase().trim() || '';
-          if (mainHe.includes(term)) minLen = Math.min(minLen, mainHe.length);
-          if (mainEn.includes(term)) minLen = Math.min(minLen, mainEn.length);
-          f.aliases?.he?.forEach(alias => {
-            const aliasNormalized = alias.toLowerCase().trim();
-            if (aliasNormalized.includes(term)) {
-              minLen = Math.min(minLen, aliasNormalized.length);
-            }
-          });
-        } else {
-          const add = item.data;
-          const nameHe = add.name_he?.toLowerCase().trim() || '';
-          const nameEn = add.name_en?.toLowerCase().trim() || '';
-          const eNum = add.e_number?.toLowerCase().trim() || '';
-          if (nameHe.includes(term)) minLen = Math.min(minLen, nameHe.length);
-          if (nameEn.includes(term)) minLen = Math.min(minLen, nameEn.length);
-          if (eNum.includes(term)) minLen = Math.min(minLen, eNum.length);
-        }
-        return minLen === Infinity ? 9999 : minLen;
-      };
-
-      const startsWithA = checkStarts(a);
-      const startsWithB = checkStarts(b);
-
-      if (startsWithA && !startsWithB) return -1;
-      if (!startsWithA && startsWithB) return 1;
-
-      // Both start with the search term: prioritize shorter matched names (closest match/more specific)
-      if (startsWithA && startsWithB) {
-        const lenA = getMinMatchedLength(a);
-        const lenB = getMinMatchedLength(b);
-        if (lenA !== lenB) return lenA - lenB;
-        // Fallback to alphabetical primary names
-        const nameA = String(a.matchedName).toLowerCase().trim();
-        const nameB = String(b.matchedName).toLowerCase().trim();
-        return nameA.localeCompare(nameB);
+      if (b.score !== a.score) {
+        return b.score - a.score;
       }
-
-      // Neither starts with the term: check word starts
-      const wordStartsA = checkWordStarts(a);
-      const wordStartsB = checkWordStarts(b);
-
-      if (wordStartsA && !wordStartsB) return -1;
-      if (!wordStartsA && wordStartsB) return 1;
-
-      // If both are word starts or neither is, sort by matched length specificity
-      const lenA = getMinMatchedLength(a);
-      const lenB = getMinMatchedLength(b);
-      if (lenA !== lenB) return lenA - lenB;
-
-      // Final fallback to alphabetical comparison
+      // Fallback to alphabetical primary names
       const nameA = String(a.matchedName).toLowerCase().trim();
       const nameB = String(b.matchedName).toLowerCase().trim();
       return nameA.localeCompare(nameB);
@@ -3385,7 +3306,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
       showOnLabel: true,
       isAdditive: false
     };
-    setSelectedIngredients([...selectedIngredients, newIng]);
+    setSelectedIngredients(autoMarkQidForFeaturedIngredients([...selectedIngredients, newIng], name));
     setSearchTerm('');
 
     // Active auto-scanning logic when ingredient is added
@@ -3417,7 +3338,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
       technologicalRole: additive.category_he || 'תוסף מזון',
       eNumber: additive.e_number
     };
-    setSelectedIngredients([...selectedIngredients, newIng]);
+    setSelectedIngredients(autoMarkQidForFeaturedIngredients([...selectedIngredients, newIng], name));
     setSearchTerm('');
 
     // Active auto-scanning logic when additive is added
@@ -3489,6 +3410,12 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
   const updateIngredientShowOnLabel = (index: number, show: boolean) => {
     const newIngs = [...selectedIngredients];
     newIngs[index].showOnLabel = show;
+    setSelectedIngredients(newIngs);
+  };
+
+  const updateIngredientShowQidOnLabel = (index: number, show: boolean) => {
+    const newIngs = [...selectedIngredients];
+    newIngs[index].showQidOnLabel = show;
     setSelectedIngredients(newIngs);
   };
 
@@ -4080,7 +4007,13 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
           weightPer100g: Number(weightPer100g.toFixed(2)),
           percentage: ing.percentage, // Copy AS IS from recipe
           QUIDString: ing.QUIDString, // Copy AS IS from recipe
-          subIngredients: ing.subIngredients
+          subIngredients: ing.subIngredients,
+          isAdditive: ing.isAdditive,
+          technologicalRole: ing.technologicalRole,
+          eNumber: ing.eNumber,
+          showQidOnLabel: ing.showQidOnLabel,
+          showOnLabel: ing.showOnLabel,
+          weight: ing.weight
         };
       });
 
@@ -4278,7 +4211,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
     if (netWeight !== initialRecipe.netWeight) return true;
     if (selectedCookingFactorId !== (initialRecipe.cooking_factor_id || '')) return true;
     if (selectedFoodCategoryId !== (initialRecipe.food_category_id || '')) return true;
-    if (status !== (initialRecipe.status || 'draft')) return true;
+    if (developmentStatus !== (initialRecipe.status || 'draft')) return true;
     if (isCompositeIngredient !== !!initialRecipe.isCompositeIngredient) return true;
     if (isLiquid !== !!initialRecipe.isLiquid) return true;
     if (labelInstructions.trim() !== (initialRecipe.labelInstructions || '').trim()) return true;
@@ -4361,7 +4294,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
         food_category_id: selectedFoodCategoryId || null,
         ingredients: selectedIngredients.map(ing => {
           const currentNet = netWeight || totalWeight;
-          const isQidNeeded = isIngredientInProductName(ing.nameHe);
+          const isQidNeeded = ing.showQidOnLabel !== undefined ? ing.showQidOnLabel : isIngredientInProductName(ing.nameHe);
           const parsedPercentageFromName = parsePercentFromName(ing.nameHe);
           
           const percentageValue = parsedPercentageFromName !== undefined ? parsedPercentageFromName : (currentNet > 0 ? (ing.weight / currentNet) * 100 : 0);
@@ -4401,7 +4334,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
         nutrientsSummary,
         userId: (initialRecipe?.userId && isAdmin) ? initialRecipe.userId : userId,
         isCompositeIngredient,
-        status,
+        status: developmentStatus,
         linkedFoodId: linkedFoodId || null,
         isPublic,
         sharedWith,
@@ -4896,7 +4829,9 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                 setIsComplianceApplied(false);
                               }}
                               onBlur={() => {
-                                setName(prev => autoSyncRecipeName(prev, selectedIngredients, netWeight, totalWeight));
+                                const syncedName = autoSyncRecipeName(name, selectedIngredients, netWeight, totalWeight);
+                                setName(syncedName);
+                                setSelectedIngredients(prev => autoMarkQidForFeaturedIngredients(prev, syncedName));
                               }}
                               className="w-full bg-white border border-stone-200 rounded-xl px-4 py-3 text-base font-semibold text-stone-900 focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/10 outline-none transition-all placeholder:text-stone-400 relative z-10"
                               placeholder="הזן שם מסחרי למתכון..."
@@ -5043,7 +4978,9 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                          onClick={() => {
                                            if (complianceResult.correctedName) {
                                              setNameBeforeCompliance(name);
-                                             setName(complianceResult.correctedName);
+                                             const corrected = complianceResult.correctedName;
+                                             setName(corrected);
+                                             setSelectedIngredients(prev => autoMarkQidForFeaturedIngredients(prev, corrected));
                                              setIsComplianceApplied(true);
                                              setComplianceResult(prev => prev ? { ...prev, isValid: true } : null);
                                            }
@@ -5097,6 +5034,8 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                         setExpandedIngredientIndices={setExpandedIngredientIndices}
                         updateIngredientWeight={updateIngredientWeight}
                         updateIngredientShowOnLabel={updateIngredientShowOnLabel}
+                        updateIngredientShowQidOnLabel={updateIngredientShowQidOnLabel}
+                        isIngredientInProductName={isIngredientInProductName}
                         updateIngredientNutrient={updateIngredientNutrient}
                         removeIngredient={removeIngredient}
                         addIngredient={addIngredient}
@@ -8093,7 +8032,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                     
                     const qidBase = netWeight || totalWeight || 1;
                     const qidPct = Math.round((ing.weight / qidBase) * 100);
-                    const isQidNeeded = isIngredientInProductName(ing.nameHe);
+                    const isQidNeeded = ing.showQidOnLabel !== undefined ? ing.showQidOnLabel : isIngredientInProductName(ing.nameHe);
                     const qidValue = isQidNeeded ? ` (${qidPct}%)` : '';
                     
                     return (

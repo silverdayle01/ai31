@@ -28,6 +28,12 @@ export interface SubIngredient {
   percentage?: number;
   QUIDString?: string;
   subIngredients?: SubIngredient[];
+  isAdditive?: boolean;
+  technologicalRole?: string;
+  eNumber?: string;
+  showQidOnLabel?: boolean;
+  showOnLabel?: boolean;
+  weight?: number;
 }
 
 export interface Food {
@@ -79,6 +85,7 @@ export interface RecipeIngredient {
   percentage?: number;
   QUIDString?: string;
   showOnLabel?: boolean;
+  showQidOnLabel?: boolean;
   isAdditive?: boolean;
   technologicalRole?: string;
   eNumber?: string;
@@ -122,7 +129,7 @@ export interface Recipe {
   containsAllergens?: string[];
   mayContainAllergens?: string[];
   declarations?: string[]; // IDs of selected declarations
-  status: 'draft' | 'active';
+  status: 'draft' | 'active' | 'archived';
   allergenExplanations?: Record<string, {
     source: 'manual' | 'ai' | 'keyword' | 'ingredient' | 'environment';
     explanation: string;

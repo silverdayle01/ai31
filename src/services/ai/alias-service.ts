@@ -1,12 +1,6 @@
 
-import { GoogleGenAI, Type } from "@google/genai";
-
 export class AliasAiService {
-  private ai: GoogleGenAI;
-
-  constructor() {
-    this.ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-  }
+  constructor() {}
 
   async generateHebrewAliases(description: string): Promise<{ professional_name: string, aliases: string[] }> {
     const results = await this.generateHebrewAliasesBatch([description]);
@@ -30,7 +24,7 @@ System Role:
 The Logic:
 לכל description באנגלית, עליך לייצר:
 1. שם רכיב מקצועי ראשי (professional_name): השם המדויק והמלא ביותר כפי שחובה לסמנו ברשימת רכיבים בישראל.
-   - חובה לכלול את כל המאפיינים: סוג, תהליך (פיסטור, המסה, ייבוש), סגנון (אמריקאי, שוויצרי) ותוספות (מועשר בוויטמינים).
+   - חובה לכלול את כל המאפיינים: סוג, תהליך (פיסטור, המסה, ייבוש), סגנון (אמריקאי, שוויצרי) ותתוספות (מועשר בוויטמינים).
    - דוגמה: "גבינה מותכת בסגנון אמריקאי מועשרת בוויטמין D" (ולא רק "גבינה").
 2. תיאור מקצועי בעברית (professional_description): תיאור מפורט של המוצר, כולל מצב פיזי, שיטת עיבוד ומאפיינים בולטים.
    - דוגמה: "גבינה חצי קשה מותכת, מיוצרת מחלב בקר מפוסטר, בתוספת מלחים מתחלבים וויטמינים."
@@ -60,30 +54,41 @@ Required Output (JSON format):
 ]
 `;
 
-        const response = await this.ai.models.generateContent({
-          model: "gemini-flash-latest",
-          contents: prompt,
-          config: {
-            responseMimeType: "application/json",
-            responseSchema: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  professional_name: { type: Type.STRING },
-                  professional_description: { type: Type.STRING },
-                  aliases: {
-                    type: Type.ARRAY,
-                    items: { type: Type.STRING }
-                  }
-                },
-                required: ["professional_name", "professional_description", "aliases"]
+        const response = await fetch('/api/ai/analyze', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            prompt: prompt,
+            model: "gemini-3.5-flash",
+            config: {
+              responseMimeType: "application/json",
+              responseSchema: {
+                type: 'ARRAY',
+                items: {
+                  type: 'OBJECT',
+                  properties: {
+                    professional_name: { type: 'STRING' },
+                    professional_description: { type: 'STRING' },
+                    aliases: {
+                      type: 'ARRAY',
+                      items: { type: 'STRING' }
+                    }
+                  },
+                  required: ["professional_name", "professional_description", "aliases"]
+                }
               }
             }
-          }
+          })
         });
 
-        const results = JSON.parse(response.text);
+        if (!response.ok) {
+          throw new Error(`API error: ${response.status}`);
+        }
+
+        const data = await response.json();
+        const results = JSON.parse(data.text);
         if (!Array.isArray(results)) {
           throw new Error("AI response is not an array");
         }

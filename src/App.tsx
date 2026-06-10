@@ -126,11 +126,11 @@ import {
   Hash,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { GoogleGenAI, Type, ThinkingLevel } from "@google/genai";
 import { UsdaImportService } from './services/usda/usda-import-service';
 import { FoodRepository } from './services/usda/food-repository';
 import { UsdaFood } from './services/usda/usda-types';
 import { smartSearch, SearchResult, translateDescription } from './utils/food-search';
+import { evaluateSearchMatch } from './utils/search-engine';
 import { getNumericId } from './utils/recipe-utils';
 import { 
   Food, 
@@ -1269,7 +1269,7 @@ function App() {
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [recipeViewMode, setRecipeViewMode] = useState<'grid' | 'table'>('grid');
   const [recipeSearchTerm, setRecipeSearchTerm] = useState('');
-  const [recipeSortConfig, setRecipeSortConfig] = useState<{ key: string; direction: 'asc' | 'desc' }>({ key: 'name', direction: 'asc' });
+  const [recipeSortConfig, setRecipeSortConfig] = useState<{ key: string; direction: 'asc' | 'desc' }>({ key: 'updatedAt', direction: 'desc' });
   const [foodViewMode, setFoodViewMode] = useState<'grid' | 'table'>('grid');
   const [foodSortConfig, setFoodSortConfig] = useState<{ key: string; direction: 'asc' | 'desc' }>({ key: 'nameHe', direction: 'asc' });
   const [quotaError, setQuotaError] = useState<string | null>(null);
@@ -1348,6 +1348,22 @@ function App() {
         const field = recipeSortConfig.key.replace('nutrient_', '');
         valA = a.nutrientsSummary[field] || 0;
         valB = b.nutrientsSummary[field] || 0;
+      }
+
+      // Handle Timestamp fields comparison
+      if (recipeSortConfig.key === 'updatedAt' || recipeSortConfig.key === 'createdAt') {
+        const getTime = (val: any) => {
+          if (!val) return 0;
+          if (typeof val.toDate === 'function') return val.toDate().getTime();
+          if (val.seconds !== undefined) return val.seconds * 1000 + (val.nanoseconds || 0) / 1000000;
+          const parsed = new Date(val);
+          return isNaN(parsed.getTime()) ? 0 : parsed.getTime();
+        };
+        const timeA = getTime(valA);
+        const timeB = getTime(valB);
+        if (timeA < timeB) return recipeSortConfig.direction === 'asc' ? -1 : 1;
+        if (timeA > timeB) return recipeSortConfig.direction === 'asc' ? 1 : -1;
+        return 0;
       }
 
       if (valA < valB) return recipeSortConfig.direction === 'asc' ? -1 : 1;
@@ -3392,12 +3408,6 @@ function App() {
       // 3. Fallback to AI processing if not JSON/Table or parsing failed OR if input is primarily English
       if (importedIngredients.length === 0) {
         console.log('Falling back to AI processing (or English input detected)');
-        const apiKey = process.env.GEMINI_API_KEY;
-        if (!apiKey) {
-          throw new Error('Gemini API key is missing');
-        }
-        
-        const ai = new GoogleGenAI({ apiKey });
         
         // Split text into chunks by lines to avoid cutting an ingredient in half
         const CHUNK_SIZE = 10000;
@@ -3427,41 +3437,69 @@ function App() {
 
           while (retryCount < maxRetries && !success) {
             try {
-              const response = await ai.models.generateContent({
-                model: "gemini-flash-latest",
-                contents: `
-                  You are a professional nutrition data extractor and translator. 
-                  Extract ingredients from the provided text and translate ALL fields to natural, professional Hebrew.
-                  
-                  For EACH ingredient found, create an object with:
-                  - name: The FULL professional Hebrew name (exactly as it appears on a food label).
-                    Example: "גבינה מותכת בסגנון אמריקאי מועשרת בוויטמין D"
-                  - aliases: A JSON array of 3-5 common Hebrew nicknames or short names. 
-                    IMPORTANT: Aliases must be specific. Do NOT return generic names like "גבינה" if the description is more specific.
-                    Example: ["גבינה אמריקאית", "גבינה מותכת", "גבינה מועשרת", "פרוסות גבינה"]
-                  - description: Any additional Hebrew details or context.
-                  - ingredients: A Hebrew list of ingredients (if available).
-                  - category: One of [Vegetables, Fruits, Meat, Fish, Dairy, Grains, Spices, Oils, Legumes, Nuts, Sweets, Beverages, Snacks, Other]. Choose the best fit.
-                  - unit: The unit of measurement in Hebrew (e.g., "100 גרם", "יחידה", "כף"). Default to "100 גרם".
-                  - nutrients: A map of nutrient IDs to numeric values (numbers only). 
-                    IDs: [energy_kcal, protein_g, carbs_g, sugars_g, fat_g, saturated_fat_g, sodium_mg, fiber_g, cholesterol_mg, trans_fat_g, calcium_mg, iron_mg, magnesium_mg, potassium_mg, zinc_mg, phosphorus_mg]
-                  
-                  IMPORTANT: 
-                  1. If a nutrient value is missing, omit it from the nutrients object.
-                  2. ALL text fields MUST be in Hebrew.
-                  3. Return a JSON array of these objects.
-                  
-                  Text to process:
-                  ${chunk}
-                `,
-                config: {
-                  thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-                  responseMimeType: "application/json",
-                  maxOutputTokens: 8192
-                }
+              const response = await fetch('/api/ai/analyze', {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({
+                  prompt: `
+                    You are a professional nutrition data extractor and translator. 
+                    Extract ingredients from the provided text and translate ALL fields to natural, professional Hebrew.
+                    
+                    For EACH ingredient found, create an object with:
+                    - name: The FULL professional Hebrew name (exactly as it appears on a food label).
+                      Example: "גבינה מותכת בסגנון אמריקאי מועשרת בוויטמין D"
+                    - aliases: A JSON array of 3-5 common Hebrew nicknames or short names. 
+                      IMPORTANT: Aliases must be specific. Do NOT return generic names like "גבינה" if the description is more specific.
+                      Example: ["גבינה אמריקאית", "גבינה מותכת", "גבינה מועשרת", "פרוסות גבינה"]
+                    - description: Any additional Hebrew details or context.
+                    - ingredients: A Hebrew list of ingredients (if available).
+                    - category: One of [Vegetables, Fruits, Meat, Fish, Dairy, Grains, Spices, Oils, Legumes, Nuts, Sweets, Beverages, Snacks, Other]. Choose the best fit.
+                    - unit: The unit of measurement in Hebrew (e.g., "100 גרם", "יחידה", "כף"). Default to "100 גרם".
+                    - nutrients: A map of nutrient IDs to numeric values (numbers only). 
+                      IDs: [energy_kcal, protein_g, carbs_g, sugars_g, fat_g, saturated_fat_g, sodium_mg, fiber_g, cholesterol_mg, trans_fat_g, calcium_mg, iron_mg, magnesium_mg, potassium_mg, zinc_mg, phosphorus_mg]
+                    
+                    IMPORTANT: 
+                    1. If a nutrient value is missing, omit it from the nutrients object.
+                    2. ALL text fields MUST be in Hebrew.
+                    3. Return a JSON array of these objects.
+                    
+                    Text to process:
+                    ${chunk}
+                  `,
+                  model: "gemini-3.5-flash",
+                  config: {
+                    responseMimeType: "application/json",
+                    responseSchema: {
+                      type: 'ARRAY',
+                      items: {
+                        type: 'OBJECT',
+                        properties: {
+                          name: { type: 'STRING' },
+                          aliases: {
+                            type: 'ARRAY',
+                            items: { type: 'STRING' }
+                          },
+                          description: { type: 'STRING' },
+                          ingredients: { type: 'STRING' },
+                          category: { type: 'STRING' },
+                          unit: { type: 'STRING' },
+                          nutrients: { type: 'OBJECT' }
+                        },
+                        required: ["name", "aliases", "description"]
+                      }
+                    }
+                  }
+                })
               });
 
-              const textResponse = response.text;
+              if (!response.ok) {
+                throw new Error(`API error: ${response.status}`);
+              }
+
+              const data = await response.json();
+              const textResponse = data.text;
               if (textResponse) {
                 const cleaned = cleanJsonResponse(textResponse);
                 const parsed = JSON.parse(cleaned);
@@ -3962,37 +4000,47 @@ function App() {
 
     while (retryCount < maxRetries) {
       try {
-        const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-        const response = await ai.models.generateContent({
-          model: "gemini-flash-latest",
-          contents: `
-            Translate the following food information from English to Hebrew.
-            Name: ${food.nameEn}
-            Description: ${food.description || 'N/A'}
-            Ingredients: ${food.ingredientsText || 'N/A'}
-            
-            Return a JSON object with:
-            - nameHe: The Hebrew name.
-            - descriptionHe: The Hebrew description.
-            - ingredientsTextHe: The Hebrew ingredients list.
-            
-            Ensure the translation is natural and accurate for a nutrition context.
-          `,
-          config: {
-            responseMimeType: "application/json",
-            responseSchema: {
-              type: Type.OBJECT,
-              properties: {
-                nameHe: { type: Type.STRING },
-                descriptionHe: { type: Type.STRING },
-                ingredientsTextHe: { type: Type.STRING }
-              },
-              required: ["nameHe", "descriptionHe", "ingredientsTextHe"]
+        const response = await fetch('/api/ai/analyze', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            prompt: `
+              Translate the following food information from English to Hebrew.
+              Name: ${food.nameEn}
+              Description: ${food.description || 'N/A'}
+              Ingredients: ${food.ingredientsText || 'N/A'}
+              
+              Return a JSON object with:
+              - nameHe: The Hebrew name.
+              - descriptionHe: The Hebrew description.
+              - ingredientsTextHe: The Hebrew ingredients list.
+              
+              Ensure the translation is natural and accurate for a nutrition context.
+            `,
+            model: "gemini-3.5-flash",
+            config: {
+              responseMimeType: "application/json",
+              responseSchema: {
+                type: "OBJECT",
+                properties: {
+                  nameHe: { type: "STRING" },
+                  descriptionHe: { type: "STRING" },
+                  ingredientsTextHe: { type: "STRING" }
+                },
+                required: ["nameHe", "descriptionHe", "ingredientsTextHe"]
+              }
             }
-          }
+          })
         });
 
-        const result = JSON.parse(response.text);
+        if (!response.ok) {
+          throw new Error(`API error: ${response.status}`);
+        }
+
+        const data = await response.json();
+        const result = JSON.parse(data.text);
         
         // Update Firestore
         const foodRef = doc(db, 'foods', food.id);
@@ -4058,27 +4106,39 @@ function App() {
 
       while (retryCount < maxRetries) {
         try {
-          const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY! });
-          const response = await ai.models.generateContent({
-            model: "gemini-flash-latest",
-            contents: `You are a professional Food Technologist and database expert. Translate the following Hebrew food name to its standard English name as it would appear in a professional food database like USDA (FoodData Central).
-            
-            Your goal is to be inclusive of all relevant forms of the ingredient.
-            Include:
-            1. The primary English names (e.g., "חומוס" -> "Chickpeas", "Garbanzo beans").
-            2. Common processed forms or derivatives (e.g., "Hummus" for spread, "Chickpea flour").
-            3. Database formatting (e.g., "Chickpeas, canned", "Garbanzo beans, mature seeds").
-            4. Technical synonyms used in databases (e.g., "Sugars, granulated", "Oil, vegetable").
-            
-            CRITICAL: 
-            - Do NOT include broad category names like "Beans", "Legumes", "Vegetables", or "Grains" as standalone variations.
-            - Only include specific names that identify this exact ingredient.
-            - If the ingredient is "חומוס", do NOT return "Beans" as a variation; return "Chickpeas" or "Garbanzo beans".
-            
-            Hebrew name: "${term}"
-            Return ONLY a comma-separated list of 4-6 English variations that cover the whole spectrum of this ingredient.`,
+          const response = await fetch('/api/ai/analyze', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+              prompt: `You are a professional Food Technologist and database expert. Translate the following Hebrew food name to its standard English name as it would appear in a professional food database like USDA (FoodData Central).
+              
+              Your goal is to be inclusive of all relevant forms of the ingredient.
+              Include:
+              1. The primary English names (e.g., "חומוס" -> "Chickpeas", "Garbanzo beans").
+              2. Common processed forms or derivatives (e.g., "Hummus" for spread, "Chickpea flour").
+              3. Database formatting (e.g., "Chickpeas, canned", "Garbanzo beans, mature seeds").
+              4. Technical synonyms used in databases (e.g., "Sugars, granulated", "Oil, vegetable").
+              
+              CRITICAL: 
+              - Do NOT include broad category names like "Beans", "Legumes", "Vegetables", or "Grains" as standalone variations.
+              - Only include specific names that identify this exact ingredient.
+              - If the ingredient is "חומוס", do NOT return "Beans" as a variation; return "Chickpeas" or "Garbanzo beans".
+              
+              Hebrew name: "${term}"
+              Translate this food recipe name from Hebrew to professional English: "${term}"
+              Return ONLY a comma-separated list of 4-6 English variations that cover the whole spectrum of this ingredient.`,
+              model: "gemini-3.5-flash"
+            })
           });
-          const translation = response.text?.trim() || '';
+
+          if (!response.ok) {
+            throw new Error(`API error: ${response.status}`);
+          }
+
+          const data = await response.json();
+          const translation = data.text?.trim() || '';
           if (translation) {
             translationCache.current[term] = translation;
             setTranslatedSearchTerm(translation);
@@ -5667,6 +5727,17 @@ function App() {
 
         {activeTab === 'recipes' && (
               <div className="space-y-6 font-heebo bg-[#F6F8FB] -m-4 sm:-m-10 p-4 sm:p-10 min-h-screen">
+                {/* Title Section */}
+                <div className="flex items-center gap-3 text-right">
+                  <div className="p-2.5 bg-blue-50 text-[#2563EB] rounded-2xl border border-blue-105/50">
+                    <BookOpen className="w-7 h-7" />
+                  </div>
+                  <div>
+                    <h1 className="text-2xl font-black text-[#0F172A] m-0">מנהל מתכונים</h1>
+                    <p className="text-xs font-semibold text-[#64748B] mt-0.5">צפייה, עריכה ויצירת מתכונים לחומרי גלם ומוצרים</p>
+                  </div>
+                </div>
+
                 {/* Search Bar, Quota Display & Create Recipe Button */}
                 <div className="flex flex-col lg:flex-row gap-4 items-stretch">
                   <div className="flex-1 bg-white border border-[#E2E8F0] p-4 rounded-3xl shadow-sm relative">
@@ -5692,54 +5763,79 @@ function App() {
                   </div>
 
                   {/* סה"כ מתכונים ומכסת מתכונים בצד שמאל של החיפוש */}
-                  <div className="flex items-center gap-5 bg-white border border-[#E2E8F0] p-4 px-6 rounded-3xl shadow-sm shrink-0 min-h-[70px]">
-                    <div className="flex flex-col text-right">
-                      <span className="text-[10px] font-black text-[#64748B] uppercase tracking-widest leading-none">סה״כ מתכונים</span>
-                      <div className="flex items-baseline gap-1 mt-1.5">
-                        <span className="text-xl font-black text-[#0F172A] font-sans">
-                          {recipes.filter(r => r.userId === user?.uid).length}
-                        </span>
-                        {isAdmin && (
-                          <span className="text-[10px] text-[#64748B] font-bold">
-                            (מתוך {recipes.length} במעבדה)
+                  {(() => {
+                    const statsRecipes = isAdmin ? recipes : recipes.filter(r => r.userId === user?.uid);
+                    const totalCount = statsRecipes.length;
+                    const draftCount = statsRecipes.filter(r => !r.status || r.status === 'draft').length;
+                    const activeCount = statsRecipes.filter(r => r.status === 'active').length;
+                    const archivedCount = statsRecipes.filter(r => r.status === 'archived').length;
+
+                    return (
+                      <div className="flex flex-col md:flex-row md:items-center gap-5 bg-white border border-[#E2E8F0] p-4 px-6 rounded-3xl shadow-sm shrink-0">
+                        <div className="flex flex-col text-right">
+                          <span className="text-[10px] font-black text-[#64748B] uppercase tracking-widest leading-none mb-1.5">
+                            חלוקת סה״כ מתכונים ({totalCount})
                           </span>
-                        )}
-                      </div>
-                    </div>
-                    
-                    <div className="w-px h-8 bg-[#E2E8F0] self-center" />
-                    
-                    <div className="flex flex-col text-right">
-                      <span className="text-[10px] font-black text-[#64748B] uppercase tracking-widest leading-none">מכסת מתכונים לכל היותר</span>
-                      <div className="flex flex-col mt-1">
-                        <span className="text-sm font-black text-[#0F172A] flex items-center leading-none">
-                          {currentUserProfile?.recipeCreationLimit === null || currentUserProfile?.recipeCreationLimit === undefined ? (
-                            <span className="text-[10px] font-black text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-lg border border-emerald-100/50 uppercase">ללא הגבלה</span>
-                          ) : (
-                            <span className="text-xs font-black text-[#64748B]">
-                              {recipes.filter(r => r.userId === user?.uid).length} / {currentUserProfile.recipeCreationLimit}
-                            </span>
-                          )}
-                        </span>
-                        {currentUserProfile?.recipeCreationLimit !== null && currentUserProfile?.recipeCreationLimit !== undefined && (
-                          <div className="w-24 bg-[#F8FAFC] h-1.5 rounded-full overflow-hidden mt-1.5 border border-[#E2E8F0]">
-                            <div 
-                              className={`h-full rounded-full transition-all duration-300 ${
-                                (recipes.filter(r => r.userId === user?.uid).length / currentUserProfile.recipeCreationLimit) >= 0.9 
-                                  ? 'bg-red-500' 
-                                  : (recipes.filter(r => r.userId === user?.uid).length / currentUserProfile.recipeCreationLimit) >= 0.7 
-                                    ? 'bg-amber-500' 
-                                    : 'bg-emerald-500'
-                              }`}
-                              style={{ 
-                                width: `${Math.min(100, (recipes.filter(r => r.userId === user?.uid).length / currentUserProfile.recipeCreationLimit) * 100)}%` 
-                              }}
-                            />
+                          <div className="flex items-center gap-4 flex-wrap sm:flex-nowrap">
+                            {/* בפיתוח (Draft/Undefined) */}
+                            <div className="flex flex-col text-center bg-[#FFF7ED] border border-amber-200/50 px-3 py-1.5 rounded-2xl min-w-[70px]">
+                              <span className="text-xs font-black text-amber-700">בפיתוח</span>
+                              <span className="text-lg font-black text-amber-800 font-sans mt-0.5 leading-none">
+                                {draftCount}
+                              </span>
+                            </div>
+
+                            {/* מאושרים לייצור (Active) */}
+                            <div className="flex flex-col text-center bg-[#EEFDF2] border border-emerald-250/50 px-3 py-1.5 rounded-2xl min-w-[70px]">
+                              <span className="text-xs font-black text-emerald-700">מאושר לייצור</span>
+                              <span className="text-lg font-black text-emerald-800 font-sans mt-0.5 leading-none">
+                                {activeCount}
+                              </span>
+                            </div>
+
+                            {/* בארכיון (Archived) */}
+                            <div className="flex flex-col text-center bg-stone-50 border border-stone-200 px-3 py-1.5 rounded-2xl min-w-[70px]">
+                              <span className="text-xs font-black text-stone-600">בארכיון</span>
+                              <span className="text-lg font-black text-stone-700 font-sans mt-0.5 leading-none">
+                                {archivedCount}
+                              </span>
+                            </div>
                           </div>
-                        )}
+
+                          {isAdmin && (
+                            <div className="text-[10px] text-[#64748B] font-bold mt-2 bg-blue-50 border border-blue-100 p-1.5 rounded-xl flex items-center justify-center gap-2 leading-none">
+                              <span className="text-[#2563EB]">★ מנהל מערכת: מוצגים נתוני כלל המשתמשים במעבדה</span>
+                            </div>
+                          )}
+                        </div>
+                        
+                        <div className="hidden md:block w-px h-10 bg-[#E2E8F0] self-center" />
+                        
+                        <div className="flex flex-col text-right">
+                          <span className="text-[10px] font-black text-[#64748B] uppercase tracking-widest leading-none">מכסת מתכונים לכל היותר</span>
+                          <div className="flex flex-col mt-1">
+                            <span className="text-sm font-black text-[#0F172A] flex items-center leading-none">
+                              {currentUserProfile?.recipeCreationLimit === null || currentUserProfile?.recipeCreationLimit === undefined ? (
+                                <span className="text-[10px] font-black text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-lg border border-emerald-100/50 uppercase">ללא הגבלה</span>
+                              ) : (
+                                <span className="text-xs font-black text-[#64748B]">
+                                  {recipes.filter(r => r.userId === user?.uid).length} / {currentUserProfile.recipeCreationLimit}
+                                </span>
+                              )}
+                            </span>
+                            {currentUserProfile?.recipeCreationLimit !== null && currentUserProfile?.recipeCreationLimit !== undefined && (
+                              <div className="w-24 bg-stone-100 h-1 rounded-full overflow-hidden mt-1.5">
+                                <div 
+                                  className="bg-blue-600 h-full rounded-full transition-all duration-500"
+                                  style={{ width: `${Math.min(100, (recipes.filter(r => r.userId === user?.uid).length / (currentUserProfile.recipeCreationLimit || 1)) * 100)}%` }}
+                                />
+                              </div>
+                            )}
+                          </div>
+                        </div>
                       </div>
-                    </div>
-                  </div>
+                    );
+                  })()}
 
                   {hasPermission('recipes', 'write') && (
                     <button
@@ -5842,19 +5938,7 @@ function App() {
                                 </span>
                               </div>
 
-                              {/* 2. סטטוס פרויקט */}
-                              <div className="flex items-center justify-between gap-2 border-b border-[#E2E8F0] pb-2.5">
-                                <span className="text-xs font-bold text-[#64748B]">סטטוס פרויקט</span>
-                                <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full font-black text-[10px] whitespace-nowrap leading-tight ${
-                                  recipe.status === 'active' 
-                                    ? 'bg-emerald-100/80 text-emerald-700 border border-emerald-250' 
-                                    : 'bg-[#FFF7ED] text-amber-800 border border-amber-200/50'
-                                }`}>
-                                  {recipe.status === 'active' ? '● פעיל' : '○ טיוטה'}
-                                </span>
-                              </div>
-
-                              {/* 3. שם פרויקט */}
+                              {/* 2. שם פרויקט */}
                               <div className="flex items-center justify-between gap-2 border-b border-[#E2E8F0] pb-2.5">
                                 <span className="text-xs font-bold text-[#64748B]">שם פרויקט</span>
                                 <span className="text-xs font-extrabold text-[#0F172A] flex items-center gap-1">
@@ -5863,11 +5947,25 @@ function App() {
                                 </span>
                               </div>
 
-                              {/* 4. שם מתכון */}
-                              <div className="flex flex-col gap-1.5 pb-1">
+                              {/* 3. שם מתכון */}
+                              <div className="flex flex-col gap-1.5 pb-2.5 border-b border-[#E2E8F0]">
                                 <span className="text-[10px] font-bold text-[#64748B]">שם מתכון</span>
                                 <span className="text-lg font-black text-[#0F172A] leading-tight group-hover:text-[#2563EB] transition-colors font-heebo">
                                   {recipe.name}
+                                </span>
+                              </div>
+
+                              {/* 4. סטטוס מתכון */}
+                              <div className="flex items-center justify-between gap-2 pb-1">
+                                <span className="text-xs font-bold text-[#64748B]">סטטוס מתכון</span>
+                                <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full font-black text-[10px] whitespace-nowrap leading-tight ${
+                                  recipe.status === 'active' 
+                                    ? 'bg-emerald-100/80 text-emerald-700 border border-emerald-250' 
+                                    : recipe.status === 'archived'
+                                      ? 'bg-stone-100/80 text-stone-600 border border-stone-200'
+                                      : 'bg-[#FFF7ED] text-amber-800 border border-amber-200/50'
+                                }`}>
+                                  {recipe.status === 'active' ? '● מאושר לייצור' : recipe.status === 'archived' ? '◑ בארכיון' : '○ בפיתוח'}
                                 </span>
                               </div>
 
@@ -6057,9 +6155,13 @@ function App() {
                         </td>
                         <td className="p-6 text-sm">
                           <span className={`inline-flex items-center px-3 py-1 rounded-full text-[10px] font-black ${
-                            recipe.status === 'active' ? 'bg-emerald-100 text-emerald-700' : 'bg-stone-100 text-stone-500'
+                            recipe.status === 'active' 
+                              ? 'bg-emerald-100 text-emerald-700' 
+                              : recipe.status === 'archived'
+                                ? 'bg-stone-100 text-stone-500'
+                                : 'bg-amber-100/80 text-amber-800'
                           }`}>
-                            {recipe.status === 'active' ? '● פעיל' : '○ טיוטה'}
+                            {recipe.status === 'active' ? '● מאושר לייצור' : recipe.status === 'archived' ? '◑ בארכיון' : '○ בפיתוח'}
                           </span>
                         </td>
                         <td className="p-6 text-stone-600 font-medium">{recipe.totalWeight.toLocaleString()}</td>
@@ -6790,9 +6892,13 @@ function App() {
                                 <td className="p-4 text-center text-xs font-bold text-stone-600">{r.netWeight || r.totalWeight || 0} גרם</td>
                                 <td className="p-4 text-center">
                                   <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider ${
-                                    r.status === 'active' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'
+                                    r.status === 'active' 
+                                      ? 'bg-emerald-50 text-emerald-700' 
+                                      : r.status === 'archived'
+                                        ? 'bg-stone-50 text-stone-600'
+                                        : 'bg-amber-50 text-amber-700'
                                   }`}>
-                                    {r.status === 'active' ? 'פעיל' : 'טיוטה'}
+                                    {r.status === 'active' ? 'מאושר לייצור' : r.status === 'archived' ? 'בארכיון' : 'בפיתוח'}
                                   </span>
                                 </td>
                                 <td className="p-4 text-xs font-bold text-stone-400">
@@ -7880,7 +7986,13 @@ function App() {
                         
                         {subIngredientSearch && (
                           <div className="absolute top-full left-0 right-0 mt-2 bg-white border border-stone-200 rounded-2xl shadow-xl z-50 max-h-60 overflow-y-auto">
-                            {foods.filter(f => (f.nameHe || '').includes(subIngredientSearch) || (f.nameEn || '').includes(subIngredientSearch)).slice(0, 5).map((f, fIdx) => (
+                            {foods
+                              .map(f => ({ food: f, evalResult: evaluateSearchMatch(subIngredientSearch, [f.nameHe, f.nameEn, f.category]) }))
+                              .filter(item => item.evalResult.matched)
+                              .sort((a, b) => b.evalResult.score - a.evalResult.score)
+                              .map(item => item.food)
+                              .slice(0, 5)
+                              .map((f, fIdx) => (
                               <button
                                 key={`${f.id}-${fIdx}`}
                                 type="button"
@@ -9028,7 +9140,13 @@ function App() {
                         
                         {subIngredientSearch && (
                           <div className="absolute top-full left-0 right-0 mt-2 bg-white border border-stone-200 rounded-2xl shadow-xl z-50 max-h-60 overflow-y-auto">
-                            {foods.filter(f => (f.nameHe || '').includes(subIngredientSearch) || (f.nameEn || '').includes(subIngredientSearch)).slice(0, 5).map((f, fIdx) => (
+                            {foods
+                              .map(f => ({ food: f, evalResult: evaluateSearchMatch(subIngredientSearch, [f.nameHe, f.nameEn, f.category]) }))
+                              .filter(item => item.evalResult.matched)
+                              .sort((a, b) => b.evalResult.score - a.evalResult.score)
+                              .map(item => item.food)
+                              .slice(0, 5)
+                              .map((f, fIdx) => (
                               <button
                                 key={`${f.id}-${fIdx}`}
                                 type="button"

@@ -1,8 +1,72 @@
 import React from 'react';
 import { Download } from 'lucide-react';
-import { RecipeIngredient } from '../types';
+import { RecipeIngredient, SubIngredient } from '../types';
 import { LabelRequirement } from '../constants/labelingRequirements';
 import { ALL_NUTRIENTS } from '../constants/nutrients';
+import { formatAdditiveName } from './recipe-utils';
+
+const formatSubIngredientsPlainSVG = (
+  subs: SubIngredient[], 
+  allergenUsageLocal?: any, 
+  isIngInProdNameLocal?: (name: string) => boolean
+): string => {
+  if (!subs || subs.length === 0) return '';
+
+  const validSubs = subs.filter(s => s.showOnLabel !== false);
+  if (validSubs.length === 0) return '';
+
+  const subAdditiveGroups: Record<string, SubIngredient[]> = {};
+  const normalSubItems: { 
+    text: string; 
+    isAllergen: boolean; 
+    weight: number; 
+  }[] = [];
+
+  validSubs.forEach(s => {
+    const isAdditive = s.isAdditive || !!s.eNumber;
+    if (isAdditive) {
+      const role = s.technologicalRole || 'תוסף מזון';
+      if (!subAdditiveGroups[role]) {
+        subAdditiveGroups[role] = [];
+      }
+      subAdditiveGroups[role].push(s);
+    } else {
+      const isAllergen = allergenUsageLocal && Object.values(allergenUsageLocal).some((usage: any) => usage.contains?.has(s.nameHe));
+      const qidPct = s.percentage !== undefined ? s.percentage : (s.weightPer100g !== undefined ? Math.round(s.weightPer100g) : 0);
+      const needsQid = s.showQidOnLabel !== undefined ? s.showQidOnLabel : (isIngInProdNameLocal ? isIngInProdNameLocal(s.nameHe) : false);
+      const qidValue = (needsQid && qidPct > 0) ? ` (${qidPct}%)` : '';
+      
+      let nestedSubText = '';
+      if (s.subIngredients && s.subIngredients.length > 0) {
+        nestedSubText = ` (${formatSubIngredientsPlainSVG(s.subIngredients, allergenUsageLocal, isIngInProdNameLocal)})`;
+      }
+
+      normalSubItems.push({
+        text: `${s.nameHe}${qidValue}${nestedSubText}`,
+        isAllergen: !!isAllergen,
+        weight: s.weight || s.weightPer100g || 0
+      });
+    }
+  });
+
+  const processedSubGroups: { text: string; weight: number; isAllergen: boolean }[] = [...normalSubItems];
+
+  Object.entries(subAdditiveGroups).forEach(([role, group], idx) => {
+    const names = group.map(s => formatAdditiveName(s.nameHe, s.eNumber)).join(', ');
+    
+    const isAnyAllergen = group.some(s => allergenUsageLocal && Object.values(allergenUsageLocal).some((usage: any) => usage.contains?.has(s.nameHe)));
+    const combinedWeight = group.reduce((sum, s) => sum + (s.weight || s.weightPer100g || 0), 0);
+    
+    processedSubGroups.push({
+      text: `${role} (${names})`,
+      isAllergen: isAnyAllergen,
+      weight: combinedWeight
+    });
+  });
+
+  const sortedSubItems = processedSubGroups.sort((a, b) => b.weight - a.weight);
+  return sortedSubItems.map(item => item.text).join(', ');
+};
 
 export interface SvgLabelGeneratorProps {
   flatDims: { width: number; height: number };
@@ -285,7 +349,7 @@ export const renderSvgLabelFromProps = (props: SvgLabelGeneratorProps) => {
             
             let subText = '';
             if (ing.subIngredients && ing.subIngredients.length > 0) {
-              subText = ` (${ing.subIngredients.map(s => s.nameHe).join(', ')})`;
+              subText = ` (${formatSubIngredientsPlainSVG(ing.subIngredients, allergenUsage, isIngredientInProductName)})`;
             }
             
             processedGroups.push({
@@ -297,11 +361,7 @@ export const renderSvgLabelFromProps = (props: SvgLabelGeneratorProps) => {
         });
         
         Object.entries(additiveGroups).forEach(([role, group]) => {
-          const names = group.map(ing => {
-            const cleanName = ing.nameHe.includes(' - ') ? ing.nameHe.split(' - ')[1] : ing.nameHe;
-            const eNum = ing.eNumber ? ` ${ing.eNumber}` : '';
-            return `${cleanName}${eNum}`;
-          }).join(', ');
+          const names = group.map(ing => formatAdditiveName(ing.nameHe, ing.eNumber)).join(', ');
           
           const isAnyAllergen = allergenUsage && group.some(ing => Object.values(allergenUsage).some((usage: any) => usage.contains?.has(ing.nameHe)));
           const combinedWeight = group.reduce((sum, ing) => sum + ing.weight, 0);

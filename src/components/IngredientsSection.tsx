@@ -39,6 +39,8 @@ interface IngredientsSectionProps {
   setExpandedIngredientIndices: React.Dispatch<React.SetStateAction<number[]>>;
   updateIngredientWeight: (idx: number, weight: any) => void;
   updateIngredientShowOnLabel: (idx: number, show: boolean) => void;
+  updateIngredientShowQidOnLabel?: (idx: number, show: boolean) => void;
+  isIngredientInProductName?: (name: string | undefined) => boolean;
   updateIngredientNutrient?: (ingIdx: number, nutrientCode: string, newValue: number) => void;
   removeIngredient: (idx: number) => void;
   addIngredient: (item: any) => void;
@@ -105,6 +107,8 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
   setExpandedIngredientIndices,
   updateIngredientWeight,
   updateIngredientShowOnLabel,
+  updateIngredientShowQidOnLabel,
+  isIngredientInProductName,
   updateIngredientNutrient,
   removeIngredient,
   addIngredient,
@@ -143,8 +147,7 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
       (ing.nameHe && (ing.nameHe.toLowerCase().includes('צבע מאכל') || ing.nameHe.includes('תוסף מזון') || ing.nameHe.match(/E\d+/i))) ||
       dbCategory.toLowerCase() === 'additive' ||
       dbCategory === 'צבעי מאכל ותוספי מזון' ||
-      ing.technologicalRole === 'תוסף מזון' || ing.technologicalRole === 'צבע מאכל' || ing.technologicalRole === 'חומר משמר' ||
-      ing.technologicalRole === 'מייצב ומסמיך' || ing.technologicalRole === 'מווסת חומציות' || ing.technologicalRole === 'נוגד חמצון';
+      !!ing.technologicalRole;
 
     if (isAdditiveType) {
       const activeAdditive = matchingAdditive || {
@@ -709,15 +712,13 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
                               </th>
                             );
                           })}
-                          {isTableColumnsExpanded && (
-                            <th className="sticky top-0 z-30 bg-[#f8fafc] p-2 md:p-3 text-center w-24 border-b border-stone-200 group/qid relative">
-                              <div className="flex flex-col items-center gap-0.5">
-                                <div className="flex items-center gap-1 justify-center">
-                                  <span className="font-rubik text-xs font-black text-[#1e293b] uppercase tracking-wider">אחוז QUID</span>
-                                </div>
+                          <th className="sticky top-0 z-30 bg-[#f8fafc] p-2 md:p-3 text-center w-36 border-b border-stone-200 group/qid relative">
+                            <div className="flex flex-col items-center gap-0.5">
+                              <div className="flex items-center gap-1 justify-center">
+                                <span className="font-rubik text-xs font-black text-[#1e293b] uppercase tracking-wider">אחוז QUID</span>
                               </div>
-                            </th>
-                          )}
+                            </div>
+                          </th>
                           <th className="sticky top-0 z-30 bg-[#f8fafc] p-2 md:p-3 text-center w-20 border-b border-stone-200">
                             <div className="flex flex-col items-center gap-0.5">
                               <span className="font-rubik text-xs font-black text-[#1e293b] uppercase tracking-wider">בתווית?</span>
@@ -733,7 +734,7 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
                       <tbody className="divide-y divide-stone-100">
                         {filteredSelectedIngredients.length === 0 ? (
                           <tr>
-                            <td colSpan={visibleNutrients.length + (isTableColumnsExpanded ? 6 : 5)} className="p-16 text-center text-stone-400 font-bold bg-stone-50/50">
+                            <td colSpan={visibleNutrients.length + 6} className="p-16 text-center text-stone-400 font-bold bg-stone-50/50">
                               <div className="flex flex-col items-center gap-3">
                                 <Search className="w-10 h-10 text-stone-300 stroke-[1.5]" />
                                 <p className="text-base text-stone-500">לא נמצאו רכיבים התואמים את החיפוש</p>
@@ -792,8 +793,10 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
                                       <Eye className="w-3.5 h-3.5 shrink-0 text-emerald-500 hover:text-emerald-600 cursor-pointer" />
                                       <span className="truncate block">{ing.nameHe}</span>
                                     </button>
-                                    {ing.isAdditive && (
-                                      <span className="text-[9px] font-bold bg-amber-50 text-amber-700 px-1.5 py-0.5 rounded-md border border-amber-100">תוסף</span>
+                                    {(ing.isAdditive || !!ing.eNumber || !!ing.technologicalRole) && (
+                                      <span className="text-[10px] font-bold bg-amber-50 text-amber-700 px-1.5 py-0.5 rounded-md border border-amber-100 whitespace-nowrap" title="תפקיד טכנולוגי תקני">
+                                        תוסף: {ing.technologicalRole || 'תוסף מזון'} {ing.eNumber ? `(${ing.eNumber})` : ''}
+                                      </span>
                                     )}
                                     {ing.brand && (
                                       <span className="text-[9px] font-bold bg-stone-100 text-stone-500 px-1.5 py-0.5 rounded-md border border-stone-200/50 truncate max-w-[80px]">{ing.brand}</span>
@@ -802,14 +805,26 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
                                   
                                   {ing.subIngredients && ing.subIngredients.length > 0 && (
                                     <div className="flex flex-wrap gap-1 mt-0.5">
-                                      {ing.subIngredients.map((sub: SubIngredient, sIdx: number) => (
-                                        <span 
-                                          key={`sub-${ing.instanceId}-${sIdx}`} 
-                                          className="text-[9px] font-bold bg-stone-50 text-stone-500 border border-stone-150 px-1.5 py-0.5 rounded-md block shrink-0"
-                                        >
-                                          {sub.nameHe} {sub.QUIDString}
-                                        </span>
-                                      ))}
+                                      {ing.subIngredients.map((sub: SubIngredient, sIdx: number) => {
+                                        const isSubAdditive = sub.isAdditive || !!sub.eNumber || !!sub.technologicalRole;
+                                        return (
+                                          <span 
+                                            key={`sub-${ing.instanceId}-${sIdx}`} 
+                                            className={`text-[9px] font-bold px-1.5 py-0.5 rounded-md block shrink-0 border ${
+                                              isSubAdditive
+                                                ? 'bg-amber-50 text-amber-700 border-amber-105'
+                                                : 'bg-stone-50 text-stone-500 border-stone-150'
+                                            }`}
+                                          >
+                                            {sub.nameHe} {sub.QUIDString}
+                                            {isSubAdditive && (
+                                              <span className="text-[8px] font-black mr-1 text-amber-600">
+                                                ({sub.technologicalRole || 'תוסף מזון'})
+                                              </span>
+                                            )}
+                                          </span>
+                                        );
+                                      })}
                                     </div>
                                   )}
 
@@ -902,13 +917,26 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
                               })}
 
                               {/* QUID percent calculate cell */}
-                              {isTableColumnsExpanded && (
-                                <td className="p-2 md:p-3 text-center">
-                                  <span className="font-rubik text-xs md:text-sm font-black text-stone-800 tabular-nums">
+                              <td className="p-2 md:p-3 text-center bg-stone-50/20">
+                                <div className="flex flex-col items-center gap-1.5 justify-center">
+                                  <span className="font-rubik text-xs md:text-sm font-black text-stone-850 tabular-nums">
                                     {totalWeight > 0 ? `${Math.round(((ing.weight || 0) / totalWeight) * 100)}%` : '0%'}
                                   </span>
-                                </td>
-                              )}
+                                  <label className="flex items-center gap-1 text-[9px] font-bold text-stone-550 cursor-pointer select-none" title="האם להציג את האחוז בסוגריים ברשימת הרכיבים">
+                                    <input 
+                                      type="checkbox"
+                                      checked={ing.showQidOnLabel !== undefined ? ing.showQidOnLabel : (isIngredientInProductName ? isIngredientInProductName(ing.nameHe) : false)}
+                                      onChange={(e) => {
+                                        if (updateIngredientShowQidOnLabel) {
+                                          updateIngredientShowQidOnLabel(ing.originalIndex, e.target.checked);
+                                        }
+                                      }}
+                                      className="w-3 h-3 text-emerald-600 border-stone-300 rounded focus:ring-emerald-500 cursor-pointer"
+                                    />
+                                    <span className="whitespace-nowrap">סוגריים</span>
+                                  </label>
+                                </div>
+                              </td>
 
                               {/* Checkbox show on label */}
                               <td className="p-2 md:p-3 text-center">
@@ -991,13 +1019,11 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
                             })}
 
                             {/* QUID percent calculate cell */}
-                            {isTableColumnsExpanded && (
-                              <td className="p-3 text-center bg-stone-50/40">
-                                <span className="font-rubik text-xs md:text-sm font-black text-[#1e293b] tabular-nums">
-                                  100%
-                                </span>
-                              </td>
-                            )}
+                            <td className="p-3 text-center bg-stone-50/40">
+                              <span className="font-rubik text-xs md:text-sm font-black text-[#1e293b] tabular-nums">
+                                100%
+                              </span>
+                            </td>
 
                             {/* Show on label Column */}
                             <td className="p-3 text-center bg-stone-50/40">
@@ -1067,15 +1093,22 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
                                 {ing.originalIndex + 1}
                               </span>
                               <div className="flex flex-col">
-                                <button
-                                  type="button"
-                                  onClick={() => handleViewIngredientDetails(ing)}
-                                  className="font-black text-stone-880 text-sm leading-tight hover:text-emerald-600 hover:underline text-right transition-all flex items-center gap-1 min-w-0"
-                                  title="לחץ להצגת נתוני הרכיב"
-                                >
-                                  <Eye className="w-3.5 h-3.5 shrink-0 text-emerald-500" />
-                                  <span className="truncate block font-black text-stone-800 text-sm leading-tight">{ing.nameHe}</span>
-                                </button>
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleViewIngredientDetails(ing)}
+                                    className="font-black text-stone-880 text-sm leading-tight hover:text-emerald-600 hover:underline text-right transition-all flex items-center gap-1 min-w-0"
+                                    title="לחץ להצגת נתוני הרכיב"
+                                  >
+                                    <Eye className="w-3.5 h-3.5 shrink-0 text-emerald-500" />
+                                    <span className="truncate block font-black text-stone-800 text-sm leading-tight">{ing.nameHe}</span>
+                                  </button>
+                                  {(ing.isAdditive || !!ing.eNumber || !!ing.technologicalRole) && (
+                                    <span className="text-[9px] font-bold bg-amber-50 text-amber-700 px-1.5 py-0.5 rounded-md border border-amber-100 whitespace-nowrap">
+                                      {ing.technologicalRole || 'תוסף מזון'} {ing.eNumber ? `(${ing.eNumber})` : ''}
+                                    </span>
+                                  )}
+                                </div>
                                 {ing.brand && <span className="text-[10px] text-stone-400 font-bold truncate max-w-[120px] mt-0.5">{ing.brand}</span>}
                               </div>
                             </div>
@@ -1117,9 +1150,24 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
                             {/* QUID inside card */}
                             <div className="flex items-center justify-between">
                               <span className="text-xs text-stone-400 font-bold">אחוז במתכון (QUID):</span>
-                              <span className="font-rubik text-sm font-black text-emerald-600">
-                                {totalWeight > 0 ? `${Math.round(((ing.weight || 0) / totalWeight) * 100)}%` : '0%'}
-                              </span>
+                              <div className="flex items-center gap-3">
+                                <span className="font-rubik text-sm font-black text-emerald-600">
+                                  {totalWeight > 0 ? `${Math.round(((ing.weight || 0) / totalWeight) * 100)}%` : '0%'}
+                                </span>
+                                <label className="flex items-center gap-1 text-[10px] text-stone-500 font-bold cursor-pointer select-none">
+                                  <input 
+                                    type="checkbox"
+                                    checked={ing.showQidOnLabel !== undefined ? ing.showQidOnLabel : (isIngredientInProductName ? isIngredientInProductName(ing.nameHe) : false)}
+                                    onChange={(e) => {
+                                      if (updateIngredientShowQidOnLabel) {
+                                        updateIngredientShowQidOnLabel(ing.originalIndex, e.target.checked);
+                                      }
+                                    }}
+                                    className="w-3.5 h-3.5 text-emerald-600 border-stone-300 rounded focus:ring-emerald-500 cursor-pointer"
+                                  />
+                                  <span>בסוגריים בתווית?</span>
+                                </label>
+                              </div>
                             </div>
 
                             {/* Allergens within Card Falls Fallback */}
@@ -1171,18 +1219,30 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
                                     <div className="space-y-2 mb-4">
                                       <p className="text-[10px] font-black text-amber-600 uppercase tracking-widest">רכיבים מורכבים:</p>
                                       <div className="flex flex-wrap gap-1">
-                                        {ing.subIngredients.map((sub: SubIngredient, sIdx: number) => (
-                                          <span key={`sub-${ing.instanceId || idx}-${sIdx}`} className="text-[9px] font-bold bg-amber-50 text-amber-700 px-2 py-1 rounded-lg border border-amber-100">
-                                            {sub.nameHe} {sub.QUIDString}
-                                          </span>
-                                        ))}
+                                        {ing.subIngredients.map((sub: SubIngredient, sIdx: number) => {
+                                          const isSubAdditive = sub.isAdditive || !!sub.eNumber || !!sub.technologicalRole;
+                                          return (
+                                            <span key={`sub-${ing.instanceId || idx}-${sIdx}`} className={`text-[9px] font-bold px-2 py-1 rounded-lg border ${
+                                              isSubAdditive
+                                                ? 'bg-amber-50 text-amber-700 border-amber-100'
+                                                : 'bg-stone-50 text-stone-500 border-stone-200'
+                                            }`}>
+                                              {sub.nameHe} {sub.QUIDString}
+                                              {isSubAdditive && (
+                                                <span className="text-[8px] mr-1 text-amber-600 font-black">
+                                                  ({sub.technologicalRole || 'תוסף מזון'})
+                                                </span>
+                                              )}
+                                            </span>
+                                          );
+                                        })}
                                       </div>
                                     </div>
                                   )}
                                   
                                   <div className="border-t border-stone-100 pt-3 flex items-center justify-between text-xs text-stone-550">
                                     <span className="font-bold">תפקיד טכנולוגי:</span>
-                                    <span>{ing.isAdditive ? ing.technologicalRole : 'רכיב מזון רגיל'}</span>
+                                    <span>{(ing.isAdditive || !!ing.eNumber || !!ing.technologicalRole) ? (ing.technologicalRole || 'תוסף מזון') : 'רכיב מזון רגיל'}</span>
                                   </div>
                                   <div className="pt-2 flex items-center justify-between text-xs text-stone-550">
                                     <span className="font-bold">מציג בתווית:</span>
@@ -1341,14 +1401,24 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
                             רכיב זה מוגדר כרכיב מורכב. להלן אחוז התרומה הפנימי של כל תת-רכיב במוצר המקורי:
                           </p>
                           <div className="space-y-2">
-                            {selectedDetailIngredient.subIngredients.map((sub, sIdx) => (
-                              <div key={sIdx} className="flex items-center justify-between text-xs bg-white border border-amber-100 p-2.5 rounded-xl shadow-xs font-sans">
-                                <span className="font-bold text-stone-800">{sub.nameHe}</span>
-                                <span className="font-mono text-amber-700 bg-amber-50 px-2 py-0.5 rounded border border-amber-100 text-[10px] font-extrabold">
-                                  {sub.QUIDString || `${sub.weightPer100g}%`}
-                                </span>
-                              </div>
-                            ))}
+                            {selectedDetailIngredient.subIngredients.map((sub, sIdx) => {
+                              const isSubAdditive = sub.isAdditive || !!sub.eNumber || !!sub.technologicalRole;
+                              return (
+                                <div key={sIdx} className="flex items-center justify-between text-xs bg-white border border-amber-100 p-2.5 rounded-xl shadow-xs font-sans">
+                                  <div className="flex flex-col">
+                                    <span className="font-bold text-stone-800">{sub.nameHe}</span>
+                                    {isSubAdditive && (
+                                      <span className="text-[9px] font-black text-amber-700 bg-amber-50 self-start px-1.5 py-0.5 rounded border border-amber-100/50 mt-1">
+                                        תוסף: {sub.technologicalRole || 'תוסף מזון'} {sub.eNumber ? `(${sub.eNumber})` : ''}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <span className="font-mono text-amber-700 bg-amber-50 px-2 py-0.5 rounded border border-amber-100 text-[10px] font-extrabold">
+                                    {sub.QUIDString || `${sub.weightPer100g}%`}
+                                  </span>
+                                </div>
+                              );
+                            })}
                           </div>
                         </div>
                       )}

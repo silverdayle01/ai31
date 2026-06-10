@@ -68,26 +68,10 @@ export const FoodAdditivesManager: React.FC<FoodAdditivesManagerProps> = ({
   const [isCleaning, setIsCleaning] = useState(false);
   const [isFixingRoles, setIsFixingRoles] = useState(false);
 
+  // Automatic background fixes are disabled to strictly use the technological role as-is, without any interpretation or name change.
   useEffect(() => {
-    // Automatic fix for roles: 'משמר' -> 'חומר משמר'
-    if (isAdmin && additives.length > 0) {
-      const needsFix = additives.filter(a => a.category_he === 'משמר');
-      if (needsFix.length > 0) {
-        const performAutoFix = async () => {
-          console.log(`Auto-fixing ${needsFix.length} roles...`);
-          for (const item of needsFix) {
-            if (item.id) {
-              await updateDoc(doc(db, 'food_additives', item.id), {
-                category_he: 'חומר משמר',
-                updated_at: serverTimestamp()
-              });
-            }
-          }
-        };
-        performAutoFix();
-      }
-    }
-  }, [additives, isAdmin]);
+    // Disabled background auto-fix
+  }, []);
 
   const handleFixRoles = async () => {
     if (!isAdmin || isFixingRoles) return;
