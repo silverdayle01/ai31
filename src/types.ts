@@ -86,6 +86,7 @@ export interface RecipeIngredient {
   QUIDString?: string;
   showOnLabel?: boolean;
   showQidOnLabel?: boolean;
+  isServingScenario?: boolean;
   isAdditive?: boolean;
   technologicalRole?: string;
   eNumber?: string;

@@ -355,7 +355,8 @@ export const renderSvgLabelFromProps = (props: SvgLabelGeneratorProps) => {
             processedGroups.push({
               text: `${ing.nameHe}${qidValue}${subText}`,
               isAllergen: isAllergenCheck,
-              weight: ing.weight
+              weight: ing.weight,
+              isServingScenario: !!ing.isServingScenario
             });
           }
         });
@@ -369,13 +370,17 @@ export const renderSvgLabelFromProps = (props: SvgLabelGeneratorProps) => {
           processedGroups.push({
             text: `${role} (${names})`,
             isAllergen: isAnyAllergen,
-            weight: combinedWeight
+            weight: combinedWeight,
+            isServingScenario: group.some(ing => ing.isServingScenario)
           });
         });
         
-        const sortedItems = processedGroups.sort((a, b) => b.weight - a.weight);
-        const localSortedItemsText = sortedItems.map(item => item.isAllergen ? `<strong>${item.text}</strong>` : item.text).join(', ');
-        const ingredientsTextCombined = 'רכיבים: ' + localSortedItemsText;
+        const standardItems = processedGroups
+          .filter(item => !item.isServingScenario)
+          .sort((a, b) => b.weight - a.weight);
+
+        const standardSortedText = standardItems.map(item => item.isAllergen ? `<strong>${item.text}</strong>` : item.text).join(', ');
+        const ingredientsTextCombined = 'רכיבים: ' + standardSortedText;
         
         const ingredientsFontSize = 12 * scale;
         const ingredientsSpacing = 16 * scale;

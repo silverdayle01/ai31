@@ -87,3 +87,29 @@
 ::-webkit-scrollbar-thumb {
   @apply bg-stone-300 rounded-full hover:bg-stone-400 transition-colors;
 }
+
+/* Custom Hover Effects for Israeli Nutritional Stickers (FOP Stamps) */
+.stamp-item-hover-wrap,
+.stamp-container-item {
+  display: inline-block;
+  vertical-align: middle;
+  border-radius: 50%;
+  background: white;
+  transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.3s ease;
+  cursor: pointer;
+}
+
+.stamp-item-hover-wrap:hover,
+.stamp-container-item:hover {
+  transform: scale(1.1) !important;
+  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.15), 0 8px 10px -6px rgba(0, 0, 0, 0.15) !important;
+  z-index: 10;
+}
+
+.stamp-item-hover-wrap svg,
+.stamp-container-item svg {
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+}
+

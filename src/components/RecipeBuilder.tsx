@@ -98,9 +98,13 @@ const callAiAnalyze = async (prompt: string, config?: any) => {
   }
 
   try {
+    const customKey = localStorage.getItem('custom_gemini_api_key') || '';
     const response = await fetch('/api/ai/analyze', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 
+        'Content-Type': 'application/json',
+        ...(customKey ? { 'x-gemini-api-key': customKey } : {})
+      },
       body: JSON.stringify({ prompt, config })
     });
     
@@ -477,6 +481,36 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
   const [showAllergenRules, setShowAllergenRules] = useState(false);
   const [showShelfLifeRules, setShowShelfLifeRules] = useState(false);
   const [showDeclarationRules, setShowDeclarationRules] = useState(false);
+
+  const handleFocusSection = (sectionKey: string) => {
+    let targetId = '';
+    if (sectionKey === "ingredients") {
+      targetId = "ingredients-section-container";
+    } else if (sectionKey === "allergens") {
+      setShowAllergensSection(true);
+      targetId = "allergens-section";
+    } else if (sectionKey === "declarations") {
+      setShowDeclarationsSection(true);
+      targetId = "declarations-section";
+    } else if (sectionKey === "kosher") {
+      targetId = "kosher-section";
+    } else if (sectionKey === "entities") {
+      targetId = "entities-section";
+    }
+
+    if (targetId) {
+      setTimeout(() => {
+        const element = document.getElementById(targetId);
+        if (element) {
+          element.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          element.classList.add('ring-4', 'ring-emerald-500/30', 'transition-all', 'duration-500');
+          setTimeout(() => {
+            element.classList.remove('ring-4', 'ring-emerald-550/30', 'ring-4', 'ring-emerald-500/30');
+          }, 2000);
+        }
+      }, 100);
+    }
+  };
 
   const handleShelfLifeAiRecommend = async () => {
     setIsShelfLifeAiRecommending(true);
@@ -1040,6 +1074,14 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
   const autoMarkQidForFeaturedIngredients = (ingredientsList: RecipeIngredient[], currentName: string) => {
     if (ingredientsList.length === 0) return ingredientsList;
     return ingredientsList.map(ing => {
+      if (ing.isServingScenario) {
+        return {
+          ...ing,
+          showQidOnLabel: false,
+          percentage: undefined,
+          QUIDString: undefined
+        };
+      }
       const isMatch = isIngredientInProductName(ing.nameHe, currentName);
       let updatedSubIngredients = ing.subIngredients;
       if (ing.subIngredients && ing.subIngredients.length > 0) {
@@ -1155,8 +1197,10 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
       return;
     }
     let updatedName = name;
-    selectedIngredients.forEach(ing => {
-      const isQidNeeded = isIngredientInProductName(ing.nameHe);
+    selectedIngredients
+      .filter(ing => !ing.isServingScenario)
+      .forEach(ing => {
+        const isQidNeeded = isIngredientInProductName(ing.nameHe);
       if (!isQidNeeded) return;
       
       const currentNet = netWeight || totalWeight;
@@ -1248,8 +1292,10 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
   const allergenUsage = useMemo<Record<string, { contains: Set<string>, mayContain: Set<string> }>>(() => {
     const usage: Record<string, { contains: Set<string>, mayContain: Set<string> }> = {};
 
-    selectedIngredients.forEach(ing => {
-      const ingName = ing.nameHe.toLowerCase();
+    selectedIngredients
+      .filter(ing => !ing.isServingScenario)
+      .forEach(ing => {
+        const ingName = ing.nameHe.toLowerCase();
       
       // 1. Keyword analysis
       const triggeredByKeywords = new Set<string>();
@@ -1601,13 +1647,14 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
 
   // Determine whether there's any active choking hazard warning requirement in current recipe
   const hasActiveChokingHazard = () => {
-    if (selectedIngredients.length === 0) return false;
+    const activeIngredients = selectedIngredients.filter(ing => !ing.isServingScenario);
+    if (activeIngredients.length === 0) return false;
 
     // 1. Swallowing / choking fruit or candy check
     const chokingKeywords = [
       'ענבים', 'פופקורן', 'סוכריות קשות', 'סוכריה קשה', 'צימוק', 'צימוקים', 'חמוציות', 'עגבניות שרי'
     ];
-    const hasWholeChokingFruitOrCandy = selectedIngredients.some(ing => {
+    const hasWholeChokingFruitOrCandy = activeIngredients.some(ing => {
       const nameLower = ing.nameHe.toLowerCase();
       return chokingKeywords.some(kw => nameLower.includes(kw)) && !isGroundOrProcessedForChoking(ing.nameHe);
     });
@@ -1636,7 +1683,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
 
     // 3. Fallback raw ingredient names in recipe in case allergen is not ticked but ingredient name implies whole nuts
     const rawNutsKeywords = ['שקד', 'בוטן', 'שומשום', 'פקאן', 'פיסטוק', 'אגוז לוז', 'אגוז מלך', 'קשיו', 'מקדמיה', 'ברזיל'];
-    const hasWholeNutInIngredients = selectedIngredients.some(ing => {
+    const hasWholeNutInIngredients = activeIngredients.some(ing => {
       const nameLower = ing.nameHe.toLowerCase();
       return rawNutsKeywords.some(kw => nameLower.includes(kw)) && !isGroundOrProcessedForChoking(ing.nameHe);
     });
@@ -1659,12 +1706,34 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
   }, [selectedIngredients, containsAllergens, selectedDeclarations, declarations]);
 
   const isOrderCorrect = useMemo(() => {
-    if (selectedIngredients.length <= 1) return true;
-    for (let i = 0; i < selectedIngredients.length - 1; i++) {
-      if (selectedIngredients[i].weight < selectedIngredients[i + 1].weight) {
-        return false;
+    let foundServing = false;
+    for (const ing of selectedIngredients) {
+      if (ing.isServingScenario) {
+        foundServing = true;
+      } else if (foundServing) {
+        return false; // Non-serving-scenario ingredient appeared after a serving-scenario ingredient
       }
     }
+
+    const standardIngs = selectedIngredients.filter(ing => !ing.isServingScenario);
+    const servingIngs = selectedIngredients.filter(ing => ing.isServingScenario);
+
+    if (standardIngs.length > 1) {
+      for (let i = 0; i < standardIngs.length - 1; i++) {
+        if (standardIngs[i].weight < standardIngs[i + 1].weight) {
+          return false;
+        }
+      }
+    }
+
+    if (servingIngs.length > 1) {
+      for (let i = 0; i < servingIngs.length - 1; i++) {
+        if (servingIngs[i].weight < servingIngs[i + 1].weight) {
+          return false;
+        }
+      }
+    }
+
     return true;
   }, [selectedIngredients]);
 
@@ -1681,8 +1750,9 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
   };
 
   const autoSortIngredients = () => {
-    const sorted = [...selectedIngredients].sort((a, b) => b.weight - a.weight);
-    setSelectedIngredients(sorted);
+    const standard = [...selectedIngredients].filter(ing => !ing.isServingScenario).sort((a, b) => b.weight - a.weight);
+    const serving = [...selectedIngredients].filter(ing => ing.isServingScenario).sort((a, b) => b.weight - a.weight);
+    setSelectedIngredients([...standard, ...serving]);
     setError(null);
   };
 
@@ -2021,7 +2091,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
       const category = foodCategories.find(c => c.id === selectedFoodCategoryId);
       if (category?.evaporation_factor !== undefined) {
          // Formula: NetWeight = TotalWeight - (TotalWater * evaporation_factor)
-         const totalWater = selectedIngredients.reduce((sum, ing) => sum + (ing.weight * (ing.water_100g || 0) / 100), 0);
+         const totalWater = selectedIngredients.filter(ing => !ing.isServingScenario).reduce((sum, ing) => sum + (ing.weight * (ing.water_100g || 0) / 100), 0);
          const waterLoss = totalWater * category.evaporation_factor;
          newNetWeight = Math.round(totalWeight - waterLoss);
       }
@@ -2034,12 +2104,16 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
 
   // Automatically calculate total weight whenever ingredients change
   useEffect(() => {
-    const calculatedWeight = selectedIngredients.reduce((sum, ing) => sum + (ing.weight || 0), 0);
+    const calculatedWeight = selectedIngredients
+      .filter(ing => !ing.isServingScenario)
+      .reduce((sum, ing) => sum + (ing.weight || 0), 0);
     setTotalWeight(calculatedWeight);
   }, [selectedIngredients]);
 
   const totalSolids = useMemo(() => {
-    return selectedIngredients.reduce((sum, ing) => sum + (ing.solids || 0), 0);
+    return selectedIngredients
+      .filter(ing => !ing.isServingScenario)
+      .reduce((sum, ing) => sum + (ing.solids || 0), 0);
   }, [selectedIngredients]);
 
   const theoreticalWeight = useMemo(() => {
@@ -3447,15 +3521,50 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
     setSelectedIngredients(newIngs);
   };
 
+  const updateIngredientServingScenario = (index: number, isServingScenario: boolean) => {
+    const newIngs = [...selectedIngredients];
+    newIngs[index].isServingScenario = isServingScenario;
+    setSelectedIngredients(newIngs);
+  };
+
   const nutrientsSummary = useMemo(() => {
     const summary: Record<string, number> = {};
-    selectedIngredients.forEach(ing => {
-      ing.nutrients.forEach(n => {
-        summary[n.code] = (summary[n.code] || 0) + (n.value * ing.weight / 100);
+    selectedIngredients
+      .filter(ing => !ing.isServingScenario)
+      .forEach(ing => {
+        ing.nutrients.forEach(n => {
+          summary[n.code] = (summary[n.code] || 0) + (n.value * ing.weight / 100);
+        });
       });
-    });
     return summary;
   }, [selectedIngredients]);
+
+  const postDilutionSummary = useMemo(() => {
+    const summary: Record<string, number> = {};
+    selectedIngredients
+      .filter(ing => !ing.isServingScenario)
+      .forEach(ing => {
+        ing.nutrients.forEach(n => {
+          summary[n.code] = (summary[n.code] || 0) + (n.value * ing.weight / 100);
+        });
+      });
+    return summary;
+  }, [selectedIngredients]);
+
+  const postDilutionNetWeight = useMemo(() => {
+    const servingScenarioWeightSum = selectedIngredients
+      .filter(ing => ing.isServingScenario)
+      .reduce((sum, ing) => sum + ing.weight, 0);
+    return (netWeight || totalWeight) + servingScenarioWeightSum;
+  }, [selectedIngredients, netWeight, totalWeight]);
+
+  const hasServingScenarioIngredients = useMemo(() => {
+    return selectedIngredients.some(ing => ing.isServingScenario);
+  }, [selectedIngredients]);
+
+  const calculateSummaryCustomCaloriesPost = () => {
+    return calculateFormulatedTotal(postDilutionSummary);
+  };
 
   const isNutrientMandatory = (req: LabelRequirement) => {
     // 1. MUST items from JSON
@@ -4321,6 +4430,13 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
         cooking_factor_id: selectedCookingFactorId || null,
         food_category_id: selectedFoodCategoryId || null,
         ingredients: selectedIngredients.map(ing => {
+          if (ing.isServingScenario) {
+            return {
+              ...ing,
+              percentage: undefined,
+              QUIDString: undefined
+            };
+          }
           const currentNet = netWeight || totalWeight;
           const isQidNeeded = ing.showQidOnLabel !== undefined ? ing.showQidOnLabel : isIngredientInProductName(ing.nameHe);
           const parsedPercentageFromName = parsePercentFromName(ing.nameHe);
@@ -5032,52 +5148,55 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                         )}
                       </AnimatePresence>
 
-                      <IngredientsSection
-                        selectedIngredients={selectedIngredients}
-                        searchTerm={searchTerm}
-                        setSearchTerm={setSearchTerm}
-                        filteredItems={filteredItems}
-                        isFilterPopoverOpen={isFilterPopoverOpen}
-                        setIsFilterPopoverOpen={setIsFilterPopoverOpen}
-                        searchCategory={searchCategory}
-                        setSearchCategory={setSearchCategory}
-                        searchSource={searchSource}
-                        setSearchSource={setSearchSource}
-                        isIngredientsExpanded={isIngredientsExpanded}
-                        setIsIngredientsExpanded={setIsIngredientsExpanded}
-                        ingredientFilterQuery={ingredientFilterQuery}
-                        setIngredientFilterQuery={setIngredientFilterQuery}
-                        ingredientsViewMode={ingredientsViewMode}
-                        setIngredientsViewMode={setIngredientsViewMode}
-                        isTableColumnsExpanded={isTableColumnsExpanded}
-                        setIsTableColumnsExpanded={setIsTableColumnsExpanded}
-                        isOrderCorrect={isOrderCorrect}
-                        autoSortIngredients={autoSortIngredients}
-                        filteredSelectedIngredients={filteredSelectedIngredients}
-                        totalWeight={totalWeight}
-                        netWeight={netWeight}
-                        isLiquid={isLiquid}
-                        visibleNutrients={visibleNutrients}
-                        expandedIngredientIndices={expandedIngredientIndices}
-                        setExpandedIngredientIndices={setExpandedIngredientIndices}
-                        updateIngredientWeight={updateIngredientWeight}
-                        updateIngredientShowOnLabel={updateIngredientShowOnLabel}
-                        updateIngredientShowQidOnLabel={updateIngredientShowQidOnLabel}
-                        isIngredientInProductName={isIngredientInProductName}
-                        updateIngredientNutrient={updateIngredientNutrient}
-                        removeIngredient={removeIngredient}
-                        addIngredient={addIngredient}
-                        addAdditive={addAdditive}
-                        moveIngredient={moveIngredient}
-                        onAddNewIngredient={onAddNewIngredient}
-                        allergens={allergens}
-                        expandedAllergens={expandedAllergens}
-                        foods={foods}
-                        onViewFood={onViewFood}
-                        additives={additives}
-                        additiveLimits={additiveLimits}
-                        foodCategories={foodCategories}
-                      />
+                      <div id="ingredients-section-container" className="rounded-3xl transition-all duration-500">
+                        <IngredientsSection
+                          selectedIngredients={selectedIngredients}
+                          searchTerm={searchTerm}
+                          setSearchTerm={setSearchTerm}
+                          filteredItems={filteredItems}
+                          isFilterPopoverOpen={isFilterPopoverOpen}
+                          setIsFilterPopoverOpen={setIsFilterPopoverOpen}
+                          searchCategory={searchCategory}
+                          setSearchCategory={setSearchCategory}
+                          searchSource={searchSource}
+                          setSearchSource={setSearchSource}
+                          isIngredientsExpanded={isIngredientsExpanded}
+                          setIsIngredientsExpanded={setIsIngredientsExpanded}
+                          ingredientFilterQuery={ingredientFilterQuery}
+                          setIngredientFilterQuery={setIngredientFilterQuery}
+                          ingredientsViewMode={ingredientsViewMode}
+                          setIngredientsViewMode={setIngredientsViewMode}
+                          isTableColumnsExpanded={isTableColumnsExpanded}
+                          setIsTableColumnsExpanded={setIsTableColumnsExpanded}
+                          isOrderCorrect={isOrderCorrect}
+                          autoSortIngredients={autoSortIngredients}
+                          filteredSelectedIngredients={filteredSelectedIngredients}
+                          totalWeight={totalWeight}
+                          netWeight={netWeight}
+                          isLiquid={isLiquid}
+                          visibleNutrients={visibleNutrients}
+                          expandedIngredientIndices={expandedIngredientIndices}
+                          setExpandedIngredientIndices={setExpandedIngredientIndices}
+                          updateIngredientWeight={updateIngredientWeight}
+                          updateIngredientShowOnLabel={updateIngredientShowOnLabel}
+                          updateIngredientShowQidOnLabel={updateIngredientShowQidOnLabel}
+                           updateIngredientServingScenario={updateIngredientServingScenario}
+                          isIngredientInProductName={isIngredientInProductName}
+                          updateIngredientNutrient={updateIngredientNutrient}
+                          removeIngredient={removeIngredient}
+                          addIngredient={addIngredient}
+                          addAdditive={addAdditive}
+                          moveIngredient={moveIngredient}
+                          onAddNewIngredient={onAddNewIngredient}
+                          allergens={allergens}
+                          expandedAllergens={expandedAllergens}
+                          foods={foods}
+                          onViewFood={onViewFood}
+                          additives={additives}
+                          additiveLimits={additiveLimits}
+                          foodCategories={foodCategories}
+                        />
+                      </div>
 
                       {/* Row 3: Buttons for preparation and label instructions modals */}
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-2 pt-4 border-t border-stone-100">
@@ -5667,41 +5786,41 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                             exit={{ height: 0, opacity: 0 }}
                             className="overflow-hidden"
                           >
-                            <div className="p-6 bg-emerald-50/50 rounded-2xl border border-emerald-100 space-y-6">
+                            <div className="p-6 bg-emerald-50/50 rounded-2xl border border-emerald-100 space-y-6 text-right">
                               <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
                                 <div className="md:col-span-4 space-y-2">
-                                  <label className="text-[10px] font-black text-stone-400 uppercase tracking-widest block px-1">תיאור מנה (יחידה, כוס וכו')</label>
+                                  <label className="text-[10px] font-black text-stone-400 uppercase tracking-widest block px-1 text-right">תיאור מנה (יחידה, כוס וכו')</label>
                                   <input 
                                     type="text" 
                                     value={newServingDesc}
                                     onChange={(e) => setNewServingDesc(e.target.value)}
                                     placeholder="תיאור המנה..."
-                                    className="w-full bg-white border border-emerald-100 rounded-xl px-4 py-2.5 text-sm font-bold text-stone-900 outline-none focus:ring-2 focus:ring-emerald-500 transition-all placeholder:text-stone-300"
+                                    className="w-full bg-white border border-emerald-100 rounded-xl px-4 py-2.5 text-sm font-bold text-stone-900 outline-none focus:ring-2 focus:ring-emerald-500 transition-all placeholder:text-stone-300 text-right"
                                   />
                                 </div>
 
                                 <div className="md:col-span-3 space-y-2">
-                                  <label className="text-[10px] font-black text-stone-400 uppercase tracking-widest block px-1">משקל מנה (גרם/מ"ל)</label>
+                                  <label className="text-[10px] font-black text-stone-400 uppercase tracking-widest block px-1 text-right">משקל מנה (גרם/מ"ל)</label>
                                   <div className="relative">
                                     <input 
                                       type="number" 
                                       value={newServingWeight || ''}
                                       onChange={(e) => setNewServingWeight(e.target.value ? Number(e.target.value) : undefined)}
                                       placeholder="0"
-                                      className="w-full bg-white border border-emerald-100 rounded-xl px-4 py-2.5 text-sm font-bold text-stone-900 outline-none focus:ring-2 focus:ring-emerald-500 transition-all"
+                                      className="w-full bg-white border border-emerald-100 rounded-xl px-4 py-2.5 text-sm font-bold text-stone-900 outline-none focus:ring-2 focus:ring-emerald-500 transition-all text-right"
                                     />
                                     <div className="absolute left-3 top-1/2 -translate-y-1/2 text-[10px] font-black text-stone-300 uppercase">{isLiquid ? 'מ"ל' : "ג'"}</div>
                                   </div>
                                 </div>
 
                                 <div className="md:col-span-3 space-y-2">
-                                  <label className="text-[10px] font-black text-stone-400 uppercase tracking-widest block px-1">מספר מנות (אופציונלי)</label>
+                                  <label className="text-[10px] font-black text-stone-400 uppercase tracking-widest block px-1 text-right">מספר מנות (אופציונלי)</label>
                                   <input 
                                     type="number" 
                                     value={newServingNum || ''}
                                     onChange={(e) => setNewServingNum(e.target.value ? Number(e.target.value) : undefined)}
                                     placeholder="1"
-                                    className="w-full bg-white border border-emerald-100 rounded-xl px-4 py-2.5 text-sm font-bold text-stone-900 outline-none focus:ring-2 focus:ring-emerald-500 transition-all"
+                                    className="w-full bg-white border border-emerald-100 rounded-xl px-4 py-2.5 text-sm font-bold text-stone-900 outline-none focus:ring-2 focus:ring-emerald-500 transition-all text-right"
                                   />
                                 </div>
 
@@ -5722,7 +5841,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                       }
                                     }}
                                     disabled={!newServingWeight || newServingWeight <= 0}
-                                    className="w-full h-[42px] flex items-center justify-center gap-2 bg-emerald-600 text-white rounded-xl hover:bg-emerald-700 disabled:opacity-30 transition-all shadow-md active:scale-95 text-xs font-black uppercase tracking-widest"
+                                    className="w-full h-[42px] flex items-center justify-center gap-2 bg-emerald-600 text-white rounded-xl hover:bg-emerald-700 disabled:opacity-30 transition-all shadow-md active:scale-95 text-xs font-black uppercase tracking-widest text-center"
                                   >
                                     <Plus className="w-4 h-4" />
                                     הוסף מנה
@@ -5784,8 +5903,8 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                       </AnimatePresence>
                     </div>
 
-                {currentServingInput > 0 && (
-                  <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-3">
+                {showServingOnLabel && currentServingInput > 0 && (
+                  <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-3 mt-4">
                     {dashboardNutrients.map(nutrient => {
                       if (nutrient.id === 'energy_kcal') {
                         const standardAmount = nutrientsSummary['energy_kcal'] || 0;
@@ -5793,6 +5912,12 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                         const standardInServing = standardAmount * currentServingInput / (netWeight || totalWeight);
                         const formulatedInServing = formulatedAmount * currentServingInput / (netWeight || totalWeight);
                         
+                        // Post-dilution equivalents
+                        const standardAmountPost = postDilutionSummary['energy_kcal'] || 0;
+                        const formulatedAmountPost = calculateSummaryCustomCaloriesPost();
+                        const standardInServingPost = standardAmountPost * currentServingInput / postDilutionNetWeight;
+                        const formulatedInServingPost = formulatedAmountPost * currentServingInput / postDilutionNetWeight;
+
                         const labelName = LABEL_TO_CODE[nutrient.id];
                         const labelReq = labelName ? NUTRITION_LABELING_REQUIREMENTS.find(r => r.item_he === labelName) : null;
                         const isMandatory = labelReq ? isNutrientMandatory(labelReq) : false;
@@ -5832,14 +5957,14 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                      {isMandatory ? 'חובה' : isSelected ? 'בתווית' : '+ תווית'}
                                    </div>
                                  </div>
-                              )}
-                            </div>
-                            <div className="grid grid-cols-2 gap-2">
-                              <button 
-                                onClick={() => setCalorieCalculationMethod('standard')}
-                                className={`p-2 rounded-xl border transition-all text-right group relative overflow-hidden ${calorieCalculationMethod === 'standard' ? 'bg-emerald-50 border-emerald-200 ring-2 ring-emerald-500/5' : 'bg-stone-50/50 border-stone-100 hover:border-emerald-100'}`}
-                              >
-                                <p className={`text-[8px] font-black uppercase leading-none mb-1 ${calorieCalculationMethod === 'standard' ? 'text-emerald-500' : 'text-stone-400'}`}>לפי רכיבים</p>
+                               )}
+                             </div>
+                             <div className="grid grid-cols-2 gap-2">
+                               <button 
+                                 onClick={() => setCalorieCalculationMethod('standard')}
+                                 className={`p-2 rounded-xl border transition-all text-right group relative overflow-hidden ${calorieCalculationMethod === 'standard' ? 'bg-emerald-50 border-emerald-200 ring-2 ring-emerald-500/5' : 'bg-stone-50/50 border-stone-100 hover:border-emerald-100'}`}
+                               >
+                                 <p className={`text-[8px] font-black uppercase leading-none mb-1 ${calorieCalculationMethod === 'standard' ? 'text-emerald-500' : 'text-stone-400'}`}>לפי רכיבים</p>
                                 <div className="flex flex-col items-start">
                                   <span className={`text-base font-black leading-none ${calorieCalculationMethod === 'standard' ? 'text-emerald-900' : 'text-stone-700'}`}>
                                     {formatNutrientValue(standardInServing)}
@@ -5973,7 +6098,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
       ) : null}
 
             {/* Nutritional Value Management (Formerly Allergens) Section */}
-            <div className="bg-stone-50 rounded-3xl p-6 border border-stone-200 mb-8 overflow-hidden">
+            <div id="allergens-section" className="bg-stone-50 rounded-3xl p-6 border border-stone-200 mb-8 overflow-hidden transition-all duration-500">
             <button 
               onClick={() => setShowAllergensSection(!showAllergensSection)}
               className="w-full flex items-center justify-between mb-2 group"
@@ -6963,7 +7088,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
           </div>
 
           {/* Declarations Management Section */}
-          <div className="bg-stone-50 rounded-3xl p-6 border border-stone-200 mb-8 overflow-hidden">
+          <div id="declarations-section" className="bg-stone-50 rounded-3xl p-6 border border-stone-200 mb-8 overflow-hidden transition-all duration-500">
             <button 
               onClick={() => setShowDeclarationsSection(!showDeclarationsSection)}
               className="w-full flex items-center justify-between mb-2 group"
@@ -7612,7 +7737,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
           </div>
 
           {/* Section 4: Producer / Marketer / Importer Details */}
-          <div className="bg-white rounded-[2.5rem] border border-stone-100 shadow-sm p-8 space-y-6">
+          <div id="entities-section" className="bg-white rounded-[2.5rem] border border-stone-100 shadow-sm p-8 space-y-6 transition-all duration-500">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 bg-emerald-50 text-emerald-600 rounded-2xl flex items-center justify-center border border-emerald-100">
                   <Building2 className="w-5 h-5" />
@@ -7706,7 +7831,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
           </div>
 
           {/* Section 3: Kosher */}
-          <div className="bg-white rounded-[2.5rem] border border-stone-100 shadow-sm p-8 space-y-6">
+          <div id="kosher-section" className="bg-white rounded-[2.5rem] border border-stone-100 shadow-sm p-8 space-y-6 transition-all duration-500">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 bg-emerald-50 text-emerald-600 rounded-2xl flex items-center justify-center border border-emerald-100">
                   <CheckCircle2 className="w-5 h-5" />
@@ -7852,6 +7977,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                   onRemoveServing={(id) => setServingSizes(servingSizes.filter(s => s.id !== id))}
                   selectedNutrients={selectedLabelNutrients}
                   getLabelValue={getLabelValue}
+                  onFocusSection={handleFocusSection}
                   onSaveVersion={initialRecipe?.id ? handleSaveLabelVersion : undefined}
                   labelVersions={labelVersions}
                   onLoadVersion={handleLoadLabelVersion}
@@ -8050,7 +8176,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                 {/* Ingredients */}
                 <div style={{ fontSize: `${fonts.ingredients_address}mm`, lineHeight: '1.2' }}>
                   <span style={{ fontWeight: 'bold' }}>רכיבים: </span>
-                  {selectedIngredients.map((ing, idx) => {
+                  {selectedIngredients.filter(ing => !ing.isServingScenario).map((ing, idx, arr) => {
                     // Check if this ingredient contains any of the selected "contains" allergens
                     const isAllergen = allergens.some(a => {
                       if (!containsAllergens.includes(a.id!)) return false;
@@ -8065,7 +8191,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                     
                     return (
                       <span key={`${ing.instanceId || idx}-${idx}`} style={{ fontWeight: isAllergen ? 'bold' : 'normal' }}>
-                        {ing.nameHe}{qidValue}{idx < selectedIngredients.length - 1 ? ', ' : '.'}
+                        {ing.nameHe}{qidValue}{idx < arr.length - 1 ? ', ' : '.'}
                       </span>
                     );
                   })}

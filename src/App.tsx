@@ -3437,10 +3437,12 @@ function App() {
 
           while (retryCount < maxRetries && !success) {
             try {
+              const customKey = localStorage.getItem('custom_gemini_api_key') || '';
               const response = await fetch('/api/ai/analyze', {
                 method: 'POST',
                 headers: {
-                  'Content-Type': 'application/json'
+                  'Content-Type': 'application/json',
+                  ...(customKey ? { 'x-gemini-api-key': customKey } : {})
                 },
                 body: JSON.stringify({
                   prompt: `
@@ -4000,10 +4002,12 @@ function App() {
 
     while (retryCount < maxRetries) {
       try {
+        const customKey = localStorage.getItem('custom_gemini_api_key') || '';
         const response = await fetch('/api/ai/analyze', {
           method: 'POST',
           headers: {
-            'Content-Type': 'application/json'
+            'Content-Type': 'application/json',
+            ...(customKey ? { 'x-gemini-api-key': customKey } : {})
           },
           body: JSON.stringify({
             prompt: `
@@ -4106,10 +4110,12 @@ function App() {
 
       while (retryCount < maxRetries) {
         try {
+          const customKey = localStorage.getItem('custom_gemini_api_key') || '';
           const response = await fetch('/api/ai/analyze', {
             method: 'POST',
             headers: {
-              'Content-Type': 'application/json'
+              'Content-Type': 'application/json',
+              ...(customKey ? { 'x-gemini-api-key': customKey } : {})
             },
             body: JSON.stringify({
               prompt: `You are a professional Food Technologist and database expert. Translate the following Hebrew food name to its standard English name as it would appear in a professional food database like USDA (FoodData Central).

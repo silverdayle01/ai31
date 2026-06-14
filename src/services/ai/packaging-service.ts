@@ -25,9 +25,13 @@ export interface ShelfLifeRecommendation {
 export class PackagingAiService {
   async recommendPackaging(name: string, description: string, weight: number): Promise<PackagingRecommendation | null> {
     try {
+      const customKey = localStorage.getItem('custom_gemini_api_key') || '';
       const response = await fetch('/api/ai/recommend-packaging', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 
+          'Content-Type': 'application/json',
+          ...(customKey ? { 'x-gemini-api-key': customKey } : {})
+        },
         body: JSON.stringify({ name, description, weight })
       });
       
@@ -56,9 +60,13 @@ export class PackagingAiService {
 
   async recommendShelfLife(name: string, description: string, ingredients: string[], existingDeclarations: string[], availableDeclarations?: any[]): Promise<ShelfLifeRecommendation | null> {
     try {
+      const customKey = localStorage.getItem('custom_gemini_api_key') || '';
       const response = await fetch('/api/ai/recommend-shelf-life', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 
+          'Content-Type': 'application/json',
+          ...(customKey ? { 'x-gemini-api-key': customKey } : {})
+        },
         body: JSON.stringify({ name, description, ingredients, existingDeclarations, availableDeclarations })
       });
       

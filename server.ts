@@ -50,6 +50,23 @@ const ai = new GoogleGenAI({
   }
 });
 
+// Helper to resolve the correct GoogleGenAI client dynamically
+const getAiClient = (req: express.Request) => {
+  const customKey = req.headers["x-gemini-api-key"] || req.headers["X-Gemini-Api-Key"] || req.headers["x-custom-api-key"] || req.headers["X-Custom-Api-Key"];
+  if (customKey && typeof customKey === "string" && customKey.trim()) {
+    console.log("[Gemini API] Using custom API key supplied by client Header");
+    return new GoogleGenAI({
+      apiKey: customKey.trim(),
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build-custom',
+        }
+      }
+    });
+  }
+  return ai;
+};
+
 // Helper for retrying with exponential backoff
 async function retryWithBackoff<T>(fn: () => Promise<T>, maxRetries = 3): Promise<T> {
   let lastError: any;
@@ -746,8 +763,11 @@ app.get("/api/font-standards", (req, res) => {
     };
 
     // If API Key is missing, go straight to fallback
-    if (!process.env.GEMINI_API_KEY) {
-      console.log("[Gemini API] GEMINI_API_KEY is missing. Using local heuristic fallback.");
+    const customKey = req.headers["x-gemini-api-key"] || req.headers["X-Gemini-Api-Key"] || req.headers["x-custom-api-key"] || req.headers["X-Custom-Api-Key"];
+    const hasKey = (typeof customKey === "string" && customKey.trim().length > 0) || !!process.env.GEMINI_API_KEY;
+
+    if (!hasKey) {
+      console.log("[Gemini API] No API Key (neither custom nor server-side). Using local heuristic fallback.");
       return res.json(getLocalHeuristicFallback());
     }
 
@@ -757,7 +777,8 @@ app.get("/api/font-standards", (req, res) => {
         config.responseSchema = mapStringToSchemaType(config.responseSchema);
       }
 
-      const result = await retryWithBackoff(() => ai.models.generateContent({
+      const activeAi = getAiClient(req);
+      const result = await retryWithBackoff(() => activeAi.models.generateContent({
         model: model,
         contents: prompt,
         config: { 
@@ -839,8 +860,11 @@ app.get("/api/font-standards", (req, res) => {
       };
     };
 
-    if (!process.env.GEMINI_API_KEY) {
-      console.log("[Gemini ShelfLife] GEMINI_API_KEY is missing. Using local fallback.");
+    const customKey = req.headers["x-gemini-api-key"] || req.headers["X-Gemini-Api-Key"] || req.headers["x-custom-api-key"] || req.headers["X-Custom-Api-Key"];
+    const hasKey = (typeof customKey === "string" && customKey.trim().length > 0) || !!process.env.GEMINI_API_KEY;
+
+    if (!hasKey) {
+      console.log("[Gemini ShelfLife] No API Key (neither custom nor server-side). Using local fallback.");
       return res.json(getLocalShelfLifeFallback());
     }
 
@@ -868,7 +892,8 @@ app.get("/api/font-standards", (req, res) => {
         ${Array.isArray(availableDeclarations) ? availableDeclarations.map((d: any) => `- ${d.text || d}`).join('\n') : ''}
       `;
 
-      const result = await retryWithBackoff(() => ai.models.generateContent({
+      const activeAi = getAiClient(req);
+      const result = await retryWithBackoff(() => activeAi.models.generateContent({
         model: "gemini-3.5-flash",
         contents: prompt,
         config: {
@@ -935,8 +960,11 @@ app.get("/api/font-standards", (req, res) => {
       };
     };
 
-    if (!process.env.GEMINI_API_KEY) {
-      console.log("[Gemini Packaging] GEMINI_API_KEY is missing. Using local fallback.");
+    const customKey = req.headers["x-gemini-api-key"] || req.headers["X-Gemini-Api-Key"] || req.headers["x-custom-api-key"] || req.headers["X-Custom-Api-Key"];
+    const hasKey = (typeof customKey === "string" && customKey.trim().length > 0) || !!process.env.GEMINI_API_KEY;
+
+    if (!hasKey) {
+      console.log("[Gemini Packaging] No API Key (neither custom nor server-side). Using local fallback.");
       return res.json(getLocalPackagingFallback());
     }
 
@@ -963,7 +991,8 @@ app.get("/api/font-standards", (req, res) => {
         - כל המידות בס"מ.
       `;
 
-      const result = await retryWithBackoff(() => ai.models.generateContent({
+      const activeAi = getAiClient(req);
+      const result = await retryWithBackoff(() => activeAi.models.generateContent({
         model: "gemini-3.5-flash",
         contents: prompt,
         config: {
