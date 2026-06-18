@@ -2734,7 +2734,7 @@ Only output the raw valid JSON. Do not write anything outside the JSON.`;
     const nutrientDef = ALL_NUTRIENTS.find(n => n.id === nutrientId);
     if (!nutrientDef) return null;
 
-    const isServing = showCalculationDetails.type === 'serving';
+    const isServing = showCalculationDetails.type === 'serving' && hasServingScenarioIngredients;
 
     // 1. Define contributing elements, total weights, and nutrient values
     const contributingItems: Array<{
@@ -3430,7 +3430,7 @@ Only output the raw valid JSON. Do not write anything outside the JSON.`;
                       )}
 
                       {/* Specialized Energy Analysis & Formulas for Recipe vs. Serving - Pancake Batter Example */}
-                      {nutrientId === 'energy_kcal' && (
+                      {nutrientId === 'energy_kcal' && hasServingScenarioIngredients && (
                         <div className="bg-white p-6 rounded-3xl border border-amber-200 space-y-6 shadow-md mt-6 animate-in fade-in duration-300">
                           <div className="flex items-center gap-2.5 text-amber-900 font-extrabold text-base border-b border-amber-100 pb-3">
                             <Calculator className="w-6 h-6 text-amber-600 shrink-0" />
@@ -4285,6 +4285,12 @@ Only output the raw valid JSON. Do not write anything outside the JSON.`;
   const hasServingScenarioIngredients = useMemo(() => {
     return selectedIngredients.some(ing => ing.isServingScenario);
   }, [selectedIngredients]);
+
+  useEffect(() => {
+    if (!hasServingScenarioIngredients && activeServing?.isServingScenario) {
+      setCurrentServingInput(100);
+    }
+  }, [hasServingScenarioIngredients, activeServing]);
 
   const calculateSummaryCustomCaloriesPost = () => {
     return calculateFormulatedTotal(postDilutionSummary);
