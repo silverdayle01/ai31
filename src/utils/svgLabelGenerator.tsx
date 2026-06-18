@@ -100,6 +100,10 @@ export interface SvgLabelGeneratorProps {
   sysHighSatFat: boolean;
   fopGreenSelected: boolean;
   greenSvgContent: string;
+  fopSugarScale?: number;
+  fopSodiumScale?: number;
+  fopSatFatScale?: number;
+  fopGreenScale?: number;
   isPrintKosherEnabled: boolean;
   kosherCertifications?: string[];
   kosherType?: string;
@@ -117,6 +121,7 @@ export interface SvgLabelGeneratorProps {
   isPrintDeclarationsEnabled: boolean;
   svgRef: React.RefObject<SVGSVGElement | null>;
   handleDownloadSVG: () => void;
+  handleDownloadVectorPDF?: () => void;
 }
 
 // Local helper definitions to guarantee zero external dependency coupling
@@ -175,6 +180,10 @@ export const renderSvgLabelFromProps = (props: SvgLabelGeneratorProps) => {
     sysHighSatFat,
     fopGreenSelected,
     greenSvgContent,
+    fopSugarScale,
+    fopSodiumScale,
+    fopSatFatScale,
+    fopGreenScale,
     isPrintKosherEnabled,
     kosherCertifications,
     kosherType,
@@ -192,6 +201,7 @@ export const renderSvgLabelFromProps = (props: SvgLabelGeneratorProps) => {
     isPrintDeclarationsEnabled,
     svgRef,
     handleDownloadSVG,
+    handleDownloadVectorPDF,
   } = props;
 
   const widthMm = flatDims.width || 80;
@@ -678,28 +688,80 @@ export const renderSvgLabelFromProps = (props: SvgLabelGeneratorProps) => {
       if (showGreen) stampList.push('green');
       
       const numStamps = stampList.length;
-      const stampWidth = 80 * scale;
-      const stampHeight = 80 * scale;
+      
+      // Calculate base size in mm based on Ministry of Health regulation:
+      // Area = flat width * flat height / 100 in cm2
+      const area = (widthMm * heightMm) / 100;
+      let baseMm = 11;
+      if (area > 320) baseMm = 25;
+      else if (area > 120) baseMm = 20;
+      else if (area > 20) baseMm = 15;
+      
+      const baseStampSize = baseMm * scaleFactor; // base size in SVG coordinates, where 1mm = 7.5 units
+      
+      // Dynamic scale calculations support displaying symbols by default at 100% size,
+      // and obeying custom scales set by user sliders (which initialize to 1.0 = 100%).
+      const getStampWidth = (type: string) => {
+        let uScale = 1.0;
+        if (type === 'sugar') uScale = fopSugarScale ?? 1.0;
+        if (type === 'sodium') uScale = fopSodiumScale ?? 1.0;
+        if (type === 'satFat') uScale = fopSatFatScale ?? 1.0;
+        if (type === 'green') uScale = fopGreenScale ?? 1.0;
+        return baseStampSize * scale * uScale;
+      };
+      
+      const getStampHeight = (type: string) => {
+        let uScale = 1.0;
+        if (type === 'sugar') uScale = fopSugarScale ?? 1.0;
+        if (type === 'sodium') uScale = fopSodiumScale ?? 1.0;
+        if (type === 'satFat') uScale = fopSatFatScale ?? 1.0;
+        if (type === 'green') uScale = fopGreenScale ?? 1.0;
+        return baseStampSize * scale * uScale;
+      };
+      
       const stampGap = 15 * scale;
-      const totalStampsWidth = (numStamps * stampWidth) + ((numStamps - 1) * stampGap);
+      
+      // Calculate total dynamic-width sum of all stamps
+      let totalStampsWidth = 0;
+      stampList.forEach((stampType, idx) => {
+        totalStampsWidth += getStampWidth(stampType);
+        if (idx < numStamps - 1) {
+          totalStampsWidth += stampGap;
+        }
+      });
+      
       const startStampsX = (baseWidth - totalStampsWidth) / 2;
       
-      addSection('בולים_אדומים_ירוקים', 92 * scale, (
+      // Calculate max height for correct layout flow (prevent overlapping / clipping on overflow)
+      let maxStampHeight = baseStampSize * scale;
+      stampList.forEach((stampType) => {
+        const h = getStampHeight(stampType);
+        if (h > maxStampHeight) maxStampHeight = h;
+      });
+      const sectionHeight = maxStampHeight + 12 * scale;
+      
+      let runningX = startStampsX;
+
+      addSection('בולים_אדומים_ירוקים', sectionHeight, (
          <g key="fop-stamps-group">
           {stampList.map((stampType, idx) => {
-            const stampX = startStampsX + (idx * (stampWidth + stampGap));
+            const currentStampWidth = getStampWidth(stampType);
+            const currentStampHeight = getStampHeight(stampType);
+            const stampX = runningX;
+            runningX += currentStampWidth + stampGap;
+
             if (stampType === 'sugar') {
               return (
                 <g 
                   key="stamp-sugar"
                   transform={`translate(${stampX}, ${cursorY})`}
-                  dangerouslySetInnerHTML={{ __html: cleanSvgForEmbedding(sugarSvgContent, stampWidth, stampHeight) }}
+                  dangerouslySetInnerHTML={{ __html: cleanSvgForEmbedding(sugarSvgContent, currentStampWidth, currentStampHeight) }}
                 />
               );
             }
             if (stampType === 'sodium') {
               return (
-                <svg key="stamp-sodium" x={stampX} y={cursorY} width={stampWidth} height={stampHeight} viewBox="0 0 100 100" style={{ direction: 'rtl' }}>
+                <svg key="stamp-sodium" x={stampX} y={cursorY} width={currentStampWidth} height={currentStampHeight} viewBox="0 0 100 100" style={{ direction: 'rtl' }}>
                   <circle cx="50" cy="50" r="46" fill="#e1251b" />
                   <circle cx="50" cy="50" r="28" fill="#ffffff" />
                   <path id={`sodium-path-top-${idx}`} d="M 12 50 A 38 38 0 0 1 88 50" fill="none" />
@@ -726,7 +788,7 @@ export const renderSvgLabelFromProps = (props: SvgLabelGeneratorProps) => {
                 <g 
                   key="stamp-satfat"
                   transform={`translate(${stampX}, ${cursorY})`}
-                  dangerouslySetInnerHTML={{ __html: cleanSvgForEmbedding(satFatSvgContent, stampWidth, stampHeight) }}
+                  dangerouslySetInnerHTML={{ __html: cleanSvgForEmbedding(satFatSvgContent, currentStampWidth, currentStampHeight) }}
                 />
               );
             }
@@ -736,7 +798,7 @@ export const renderSvgLabelFromProps = (props: SvgLabelGeneratorProps) => {
                   <g 
                     key="stamp-green"
                     transform={`translate(${stampX}, ${cursorY})`}
-                    dangerouslySetInnerHTML={{ __html: cleanSvgForEmbedding(greenSvgContent, stampWidth, stampHeight) }}
+                    dangerouslySetInnerHTML={{ __html: cleanSvgForEmbedding(greenSvgContent, currentStampWidth, currentStampHeight) }}
                   />
                 );
               }
@@ -746,8 +808,8 @@ export const renderSvgLabelFromProps = (props: SvgLabelGeneratorProps) => {
                   href="/green_stamp.svg"
                   x={stampX}
                   y={cursorY}
-                  width={stampWidth}
-                  height={stampHeight}
+                  width={currentStampWidth}
+                  height={currentStampHeight}
                 />
               );
             }
@@ -1103,12 +1165,23 @@ export const renderSvgLabelFromProps = (props: SvgLabelGeneratorProps) => {
       <div className="mt-6 flex flex-wrap items-center justify-center gap-4">
         <button
           onClick={handleDownloadSVG}
-          className="flex items-center gap-2 px-6 py-3 bg-indigo-600 hover:bg-indigo-505 text-white rounded-2xl font-black text-xs sm:text-sm shadow-xl transition-all active:scale-95 duration-150 transform hover:-translate-y-0.5"
+          className="flex items-center gap-2 px-6 py-3 bg-indigo-600 hover:bg-indigo-500 text-white rounded-2xl font-black text-xs sm:text-sm shadow-xl transition-all active:scale-95 duration-150 transform hover:-translate-y-0.5"
           title="הורדת קובץ SVG"
         >
           <Download className="w-4 h-4" />
           <span>שמור ושמור קובץ תמונה SVG 💾</span>
         </button>
+
+        {handleDownloadVectorPDF && (
+          <button
+            onClick={handleDownloadVectorPDF}
+            className="flex items-center gap-2 px-6 py-3 bg-emerald-600 hover:bg-emerald-500 text-white rounded-2xl font-black text-xs sm:text-sm shadow-xl transition-all active:scale-95 duration-150 transform hover:-translate-y-0.5"
+            title="יצוא PDF וקטורי מקורי בקנה מידה 100%"
+          >
+            <Download className="w-4 h-4" />
+            <span>יצוא PDF וקטורי (100%) 📏</span>
+          </button>
+        )}
         
         <div className="text-stone-400 text-[10px] font-black uppercase tracking-wider">
           וקטור RTL דינמי ללא חפיפת טקסטים מותאם ל-Inkscape/Illustrator ולדפוס

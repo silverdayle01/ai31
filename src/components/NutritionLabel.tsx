@@ -96,7 +96,7 @@ interface NutritionLabelProps {
   servingSizes: CustomServing[];
   onRemoveServing: (id: string) => void;
   selectedNutrients: Set<string>;
-  getLabelValue: (req: LabelRequirement, weight: number) => string | null;
+  getLabelValue: (req: LabelRequirement, weight: number, colItemId?: string) => string | null;
   onSaveVersion?: (title: string) => Promise<void>;
   labelVersions?: any[];
   onLoadVersion?: (version: any) => void;
@@ -137,7 +137,13 @@ interface NutritionLabelProps {
   isIngredientInProductName?: (name: string, currentName?: string) => boolean;
   showServingOnLabel?: boolean;
   isLiquid?: boolean;
-  onShowCalculationDetails?: (label: string, weight: number) => void;
+  onShowCalculationDetails?: (
+    nutrientId: string,
+    label: string,
+    unit: string,
+    targetWeight?: number,
+    type?: 'base' | 'serving'
+  ) => void;
   recipeName?: string;
   arabicName?: string;
   netWeight?: number;
@@ -395,6 +401,33 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
   onFocusSection,
 }) => {
   const [isInternalExpanded, setIsInternalExpanded] = useState(false);
+
+  const getNutrientIdFromLabel = (itemHe: string): string => {
+    const labelToCode: Record<string, string> = {
+      'אנרגיה': 'energy_kcal',
+      'אנרגיה (קלוריות)': 'energy_kcal',
+      'סך השומנים': 'fat_g',
+      'שומנים': 'fat_g',
+      'חומצות שומן רוויות': 'saturated_fat_g',
+      'חומצות שומן טראנס': 'trans_fat_g',
+      'כולסטרול': 'cholesterol_mg',
+      'נתרן': 'sodium_mg',
+      'סך הפחמימות': 'carbs_g',
+      'פחמימות': 'carbs_g',
+      'סוכרים': 'sugars_g',
+      'רב-כהליים': 'sugar_alcohols_g',
+      'עמילנים': 'starch_g',
+      'סיבים תזונתיים': 'fiber_g',
+      'חלבונים': 'protein_g'
+    };
+    
+    let code = labelToCode[itemHe];
+    if (!code) {
+      const nutrient = ALL_NUTRIENTS.find(n => n.labelHe === itemHe || n.id === itemHe);
+      if (nutrient) code = nutrient.id;
+    }
+    return code || itemHe;
+  };
   const [selectedIngredient, setSelectedIngredient] = useState<any | null>(null);
   const [selectedAllergenId, setSelectedAllergenId] = useState<string | null>(null);
   const [selectedAllergenType, setSelectedAllergenType] = useState<"contains" | "mayContain" | null>(null);
@@ -1395,8 +1428,8 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
         // Since original design diameter size in code is 150px:
         return (baseMm * userScale * pxPerMm) / 150;
       } else {
-        // Normal rendering scales stage proportionally
-        return (baseMm * userScale * scale * 2.8) / 150;
+        // Normal rendering scales stage proportionally matching the official 7.5 px/mm vector standard
+        return (baseMm * userScale * scale * 7.5) / 150;
       }
     };
 
@@ -1463,8 +1496,13 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
       try {
         const response = await fetch("/api/font-standards");
         if (response.ok) {
-          const data = await response.json();
-          setFontStandards(data);
+          const contentType = response.headers.get("content-type");
+          if (contentType && contentType.includes("application/json")) {
+            const data = await response.json();
+            setFontStandards(data);
+          } else {
+            console.warn("Expected JSON response for font standards, but received non-JSON:", contentType);
+          }
         }
       } catch (err) {
         console.error("Failed to fetch font standards", err);
@@ -1609,6 +1647,18 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
       setFopGreenScale(1.0);
     }
   }, [isPrintFopEnabled]);
+
+  // Enforce that when internal expanded view is toggled on,
+  // we default the preview scale to 100% (1.0) and all individual symbol size scales to 100% (1.0) as well.
+  React.useEffect(() => {
+    if (isInternalExpanded) {
+      setZoomLevel(1);
+      setFopSugarScale(1.0);
+      setFopSatFatScale(1.0);
+      setFopSodiumScale(1.0);
+      setFopGreenScale(1.0);
+    }
+  }, [isInternalExpanded]);
 
   const printRef = useRef<HTMLDivElement>(null);
 
@@ -2288,6 +2338,8 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
 
   const allDisplayItems = [...requirements, ...extraNutrients];
 
+  const hasScenarioIngredients = ingredients?.some(ing => ing.isServingScenario) || false;
+
   const displayServingSizes = [
     {
       id: "default-100",
@@ -2295,21 +2347,26 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
       label: `ל-100 ${isLiquid ? 'מ"ל' : "ג'"}${isArabicEnabled ? ` / لكل 100 ${isLiquid ? "مل" : "غرام"}` : ""}`,
       isAutomatic: true,
     },
-    ...servingSizes.map((s) => {
-      const descAr = s.description === "מנה" ? "حصة" : "";
-      const unitAr = isLiquid ? "مل" : "غرام";
-      const labelAr = isArabicEnabled
-        ? ` / ${descAr ? descAr + " " : ""}${s.weight}${unitAr}`
-        : "";
-      return {
-        id: s.id,
-        size: s.weight,
-        isServing: true,
-        label:
-          `${s.description} ${s.weight}${isLiquid ? 'מ"ל' : "ג'"} ${s.numServings ? `(${s.numServings} מנות)` : ""}${labelAr}`.trim(),
-        isAutomatic: false,
-      };
-    }),
+    ...servingSizes
+      .filter((s) => {
+        return hasScenarioIngredients || !s.isServingScenario;
+      })
+      .map((s) => {
+        const descAr = s.description === "מנה" ? "حصة" : "";
+        const unitAr = isLiquid ? "مل" : "غرام";
+        const labelAr = isArabicEnabled
+          ? ` / ${descAr ? descAr + " " : ""}${s.weight}${unitAr}`
+          : "";
+        return {
+          id: s.id,
+          size: s.weight,
+          isServing: true,
+          label:
+            `${s.description} ${s.weight}${isLiquid ? 'מ"ל' : "ג'"} ${s.numServings ? `(${s.numServings} מנות)` : ""}${labelAr}`.trim(),
+          isAutomatic: false,
+          isServingScenario: !!s.isServingScenario,
+        };
+      }),
   ];
 
   const handleDownloadPackaging1To1 = async () => {
@@ -3546,6 +3603,40 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
     }
   };
 
+  const handleDownloadVectorPDF = async () => {
+    if (!svgRef.current) return;
+    setIsSaving(true);
+    try {
+      const { jsPDF } = await import("jspdf");
+      const { svg2pdf } = await import("svg2pdf.js");
+
+      const widthMm = flatDims.width || 80;
+      const heightMm = flatDims.height || 60;
+
+      const pdf = new jsPDF({
+        orientation: widthMm >= heightMm ? "l" : "p",
+        unit: "mm",
+        format: [widthMm, heightMm],
+        compress: true,
+      });
+
+      // Run svg2pdf vector engine on our live rendered DOM SVG
+      await svg2pdf(svgRef.current, pdf, {
+        x: 0,
+        y: 0,
+        width: widthMm,
+        height: heightMm,
+      });
+
+      pdf.save(`תווית_וקטורית_בקנה_מידה_100_${recipeName || "מדבקה"}_${Date.now()}.pdf`);
+    } catch (err) {
+      console.error("Error generating vector PDF download:", err);
+      alert("שגיאה ביצוא PDF וקטורי. אנא נסה שנית.");
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
   const renderInteractiveSvgLabel = () => {
     return renderSvgLabelFromProps({
       flatDims,
@@ -3579,6 +3670,10 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
       sysHighSatFat,
       fopGreenSelected,
       greenSvgContent,
+      fopSugarScale,
+      fopSodiumScale,
+      fopSatFatScale,
+      fopGreenScale,
       isPrintKosherEnabled,
       kosherCertifications,
       kosherType,
@@ -3596,6 +3691,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
       isPrintDeclarationsEnabled,
       svgRef,
       handleDownloadSVG,
+      handleDownloadVectorPDF,
     });
   };
 
@@ -4224,7 +4320,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                   {/* Column Nutrients Values */}
                   {displayServingSizes.map((colItem, cIdx) => {
                     const val =
-                      getLabelValue(req as LabelRequirement, colItem.size) ||
+                      getLabelValue(req as LabelRequirement, colItem.size, colItem.id) ||
                       "-";
                     const isHighestWeightCol =
                       colItem.size === 100 && colItem.isAutomatic;
@@ -4991,7 +5087,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
           const cellValues = displayServingSizes
             .map((colItem) => {
               const val =
-                getLabelValue(req as LabelRequirement, colItem.size) || "-";
+                getLabelValue(req as LabelRequirement, colItem.size, colItem.id) || "-";
               const isBold = colItem.size === 100 && colItem.isAutomatic;
               return `<td class="col-val" style="border-bottom: 1px solid #ddd; ${req.is_child ? "" : "border-bottom: 1.5px solid #000;"} border-right: 1px solid #ddd; padding: ${Math.max(2, Math.round(4 * compScale))}px ${Math.max(3, Math.round(6 * compScale))}px; font-size: ${Math.max(7.5, Math.round(9 * compScale))}pt; text-align: center; ${isBold ? "font-weight: bold; background-color: #fafafa;" : ""}">${val}</td>`;
             })
@@ -5916,7 +6012,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
           return {
             servingLabel: lbl,
             servingSize: sz,
-            value: getLabelValue(req as LabelRequirement, sz) || "0",
+            value: getLabelValue(req as LabelRequirement, sz, colItem.id) || "0",
           };
         });
         const nutrient = ALL_NUTRIENTS.find((n) => n.labelHe === itemHe);
@@ -6011,8 +6107,8 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
 
     const baseMm = getFopRegulationsBaseMm();
     const getHtmlStampScale = (userScale: number) => {
-      // Normal browser viewing size at 'scale: 1'
-      return baseMm * userScale * 1 * 2.8;
+      // Normal browser viewing size matching the official 7.5 px/mm vector standard
+      return baseMm * userScale * 1 * 7.5;
     };
 
     let stampsListHtml = [];
@@ -7066,7 +7162,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                               className="pdf-td pdf-serving-col"
                             >
                               <div className="pdf-serving-val">
-                                {getLabelValue(req as LabelRequirement, size) ||
+                                {getLabelValue(req as LabelRequirement, size, item.id) ||
                                   "-"}
                               </div>
                             </td>
@@ -8516,7 +8612,19 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                                                   return (
                                                     <td
                                                       key={`serving-val-${item.id || sIdx}-${sIdx}`}
-                                                      className="text-center whitespace-nowrap"
+                                                      onClick={() => {
+                                                        const isScenario = !!(item as any).isServingScenario;
+                                                        const isServingCol = !!(item as any).isServing;
+                                                        const mappedId = getNutrientIdFromLabel(req.item_he as string);
+                                                        onShowCalculationDetails?.(
+                                                          mappedId,
+                                                          req.item_he,
+                                                          req.unit as string,
+                                                          item.size,
+                                                          isScenario || isServingCol ? 'serving' : 'base'
+                                                        );
+                                                      }}
+                                                      className="text-center whitespace-nowrap hover:bg-emerald-50/70 hover:text-emerald-700 cursor-pointer group/cell transition-colors"
                                                       style={{
                                                         padding: `${10 * zoomLevel}px ${16 * zoomLevel}px`,
                                                         borderLeft: `${1 * zoomLevel}px solid rgba(0,0,0,0.05)`,
@@ -8528,12 +8636,16 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                                                       }}
                                                       dir="ltr"
                                                     >
-                                                      <div className="flex flex-col items-center">
+                                                      <div className="flex flex-col items-center relative">
                                                         <span>
                                                           {getLabelValue(
                                                             req as LabelRequirement,
                                                             item.size,
+                                                            item.id,
                                                           ) || "-"}
+                                                        </span>
+                                                        <span className="absolute -top-4 left-1/2 -translate-x-1/2 text-[8px] text-emerald-600 font-extrabold opacity-0 group-hover/cell:opacity-100 transition-opacity whitespace-nowrap bg-emerald-50 px-1 py-0.5 rounded no-print">
+                                                          פירוט
                                                         </span>
                                                       </div>
                                                     </td>
@@ -8809,10 +8921,15 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
             className={`
                   mx-auto bg-white border-2 border-black font-sans text-right relative z-[210] overflow-hidden
                   w-full transition-all group p-6 rounded-3xl
-                  ${isInternalExpanded ? "max-w-4xl" : "max-w-sm cursor-pointer hover:border-emerald-500 hover:shadow-2xl"}
+                  ${isInternalExpanded ? "" : "max-w-sm cursor-pointer hover:border-emerald-500 hover:shadow-2xl"}
                 `}
             dir="rtl"
-            style={{ fontFamily: "Arial, sans-serif" }}
+            style={{ 
+              fontFamily: "Arial, sans-serif",
+              maxWidth: isInternalExpanded 
+                ? (viewMode === "svg" ? `${baseWidth * zoomLevel + 120}px` : `${780 * zoomLevel}px`) 
+                : "384px",
+            }}
             onClick={() => !isInternalExpanded && setIsInternalExpanded(true)}
           >
             {/* Header for Expand/Collapse Control */}
@@ -8841,301 +8958,608 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
             </div>
 
             {isInternalExpanded ? (
-              /* Expanded Inline View */
-              <div className="space-y-6">
-                <div className="text-right space-y-2 border-b border-stone-100 pb-4">
-                  <h2 className="text-xl sm:text-2xl font-black text-stone-900">
-                    {recipeName}
-                  </h2>
-                  {isArabicEnabled && arabicName && (
-                    <h3 className="text-sm font-bold text-stone-400" dir="rtl">
-                      {arabicName}
-                    </h3>
-                  )}
-                  <p className="text-lg font-bold text-stone-600">
-                    {isArabicEnabled
-                      ? `תכולה נטו / الوزن الصافي: ${netWeight || totalWeight} ${isLiquid ? 'מ"ל / مل' : "גרם / غرام"}`
-                      : `תכולה נטו: ${netWeight || totalWeight} ${isLiquid ? 'מ"ל' : "גרם"}`}
-                  </p>
-                </div>
+              /* Beautiful Zoomable & Vector-capable Expanded View */
+              (() => {
+                const svgData = renderInteractiveSvgLabel();
+                const svgHeight = svgData.svgHeight;
+                const markup = svgData.markup;
 
-                {renderFopStamps(false, 2)}
-
-                {renderIngredientsList(false, 1)}
-                {renderPreparationInstructions(false, 1)}
-                {renderAllergensList(false, 1)}
-
-                <div className="overflow-x-auto no-scrollbar border border-stone-100 rounded-2xl">
-                  <table
-                    className={`w-full border-collapse text-sm ${!isPrintLabelEnabled ? "opacity-30 grayscale" : ""}`}
-                    dir="rtl"
-                  >
-                    <thead>
-                      <tr className="border-b-4 border-black">
-                        <th className="py-3 text-right font-black px-2 bg-stone-50/50">
-                          <div className="flex flex-col">
-                            <span>סימון תזונתי</span>
-                            {isArabicEnabled && (
-                              <span className="text-[10px] text-stone-400 font-normal">
-                                بطاقة المعلومات الغذائية
-                              </span>
-                            )}
-                          </div>
-                        </th>
-                        {displayServingSizes.map((item, sIdx) => {
-                          const size =
-                            typeof item === "number" ? item : item.size;
-                          const label =
-                            typeof item === "number"
-                              ? `ל-${size} ג'`
-                              : item.label;
-                          return (
-                            <th
-                              key={`inline-head-${size}-${sIdx}`}
-                              className="py-3 text-center font-black border-l border-black/10 px-4 group/col cursor-default hover:bg-stone-100 transition-colors"
-                            >
-                              <div className="flex flex-col">
-                                <span>{label}</span>
-                                <span className="text-[8px] text-stone-300 font-bold opacity-0 group-hover/col:opacity-100 transition-opacity">
-                                  הדגשת עמודה
-                                </span>
-                              </div>
-                            </th>
-                          );
-                        })}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {allDisplayItems
-                        .slice(
-                          0,
-                          isInternalExpanded ? allDisplayItems.length : 6,
-                        )
-                        .map((req, idx) => {
-                          const val100 = getLabelValue(
-                            req as LabelRequirement,
-                            100,
-                          );
-                          if (val100 === null) return null;
-                          const unitHe = translateUnit(req.unit);
-                          return (
-                            <tr
-                              key={`inline-nutr-${req.item_he}-${idx}`}
-                              className={`border-b border-black/10 ${req.is_child ? "bg-stone-50/30" : "font-bold"}`}
-                            >
-                              <td
-                                className={`py-3 px-2 ${req.is_child ? "pr-6" : ""}`}
-                              >
-                                <div className="flex flex-col">
-                                  {(() => {
-                                    if (req.is_child) {
-                                      const idx_in_all =
-                                        allDisplayItems.findIndex(
-                                          (item) =>
-                                            item.item_he === req.item_he,
-                                        );
-                                      const prevItems = allDisplayItems
-                                        .slice(0, idx_in_all)
-                                        .reverse();
-                                      const parent = prevItems.find(
-                                        (item) => !item.is_child,
-                                      );
-                                      const isFirstChild =
-                                        !prevItems[0]?.is_child;
-
-                                      if (isFirstChild && parent) {
-                                        const parentName = String(
-                                          parent.item_he,
-                                        );
-                                        const prefix = parentName.includes(
-                                          "פחמימות",
-                                        )
-                                          ? "מתוכן:"
-                                          : "מתוכם:";
-                                        const prefixAr = "منها:";
-                                        return (
-                                          <div className="flex items-center gap-2 mb-1">
-                                            <span className="text-xs sm:text-sm font-black text-stone-900">
-                                              {prefix}
-                                            </span>
-                                            {isArabicEnabled && (
-                                              <span className="text-[10px] font-bold text-stone-400">
-                                                {prefixAr}
-                                              </span>
-                                            )}
-                                          </div>
-                                        );
-                                      }
-                                    }
-                                    return null;
-                                  })()}
-                                  <div className="flex items-center justify-between gap-2">
-                                    <span
-                                      className={`text-xs sm:text-sm font-bold ${req.is_child ? "text-stone-600" : "text-stone-900 font-black"}`}
-                                    >
-                                      {String(req.item_he).includes(
-                                        `(${unitHe})`,
-                                      )
-                                        ? String(req.item_he)
-                                        : `${req.item_he}${unitHe ? ` (${unitHe})` : ""}`}
-                                    </span>
-                                    {isArabicEnabled && (
-                                      <span
-                                        className="text-xs text-stone-400 font-bold"
-                                        dir="rtl"
-                                      >
-                                        {ALL_NUTRIENTS.find(
-                                          (n) => n.labelHe === req.item_he,
-                                        )?.labelAr ||
-                                          ALL_NUTRIENTS.find(
-                                            (n) => n.label === req.item_he,
-                                          )?.labelAr}{" "}
-                                        {ALL_NUTRIENTS.find(
-                                          (n) => n.labelHe === req.item_he,
-                                        )?.unitAr
-                                          ? `(${ALL_NUTRIENTS.find((n) => n.labelHe === req.item_he)?.unitAr})`
-                                          : ""}
-                                      </span>
-                                    )}
-                                  </div>
-                                </div>
-                              </td>
-                              {displayServingSizes.map((item, sIdx) => {
-                                const size =
-                                  typeof item === "number" ? item : item.size;
-                                return (
-                                  <td
-                                    key={`inline-val-${size}-${sIdx}`}
-                                    onClick={() =>
-                                      onShowCalculationDetails?.(
-                                        req.item_he,
-                                        size,
-                                      )
-                                    }
-                                    className="py-3 px-2 text-center border-l border-black/5 hover:bg-emerald-50 hover:font-black cursor-pointer transition-all group/cell"
-                                    dir="ltr"
-                                  >
-                                    <div className="relative">
-                                      {getLabelValue(
-                                        req as LabelRequirement,
-                                        size,
-                                      ) || "-"}
-                                      <span className="absolute -top-4 left-1/2 -translate-x-1/2 text-[8px] text-emerald-600 font-black opacity-0 group-hover/cell:opacity-100 transition-opacity whitespace-nowrap">
-                                        פירוט חישוב
-                                      </span>
-                                    </div>
-                                  </td>
-                                );
-                              })}
-                            </tr>
-                          );
-                        })}
-                    </tbody>
-                  </table>
-                </div>
-
-                <div className="space-y-4">
-                  {renderKosherInfo(false, 1)}
-                  {renderManufacturerInfo(false, 1)}
-                  {renderShelfLifeLabelBlock(false, 1)}
-                  {renderCategorizedDeclarations(false, 1)}
-                </div>
-
-                <div className="flex flex-col gap-3 w-full animate-fade-in">
-                  <button
-                    type="button"
-                    onClick={handleDownloadHTML}
-                    className="py-4 bg-stone-900 text-white rounded-2xl font-black text-sm flex items-center justify-center gap-3 hover:bg-stone-850 transition-all shadow-lg active:scale-95"
-                  >
-                    <FileCode className="w-5 h-5 text-emerald-400" />
-                    <span>שמור כקובץ HTML 🌐</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setShowJsonViewer(!showJsonViewer)}
-                    className={`py-3 px-4 rounded-xl font-bold text-xs flex items-center justify-center gap-2 border transition-all active:scale-95 ${showJsonViewer ? "bg-amber-50 border-amber-300 text-amber-700" : "bg-stone-100 hover:bg-stone-200 border-stone-200 text-stone-700"}`}
-                  >
-                    <Database className="w-4 h-4 text-emerald-600 animate-pulse" />
-                    <span>
-                      {showJsonViewer
-                        ? "הסתר נתוני הדפסה (JSON) 📂"
-                        : "הצג נתוני הדפסה מלאים כ-JSON 📂"}
-                    </span>
-                  </button>
-
-                  {showJsonViewer && (
-                    <div className="bg-stone-950 border border-stone-800 rounded-2xl p-4 text-white text-right space-y-3 transition-all animate-fade-in">
-                      <div className="flex items-center justify-between border-b border-stone-850 pb-2">
-                        <span className="text-[10px] font-bold text-stone-500 uppercase tracking-wider">
-                          נתוני הדפסה בפורמט JSON תקני
-                        </span>
-                        <div className="flex gap-2">
+                return (
+                  <div className="space-y-6">
+                    {/* Control Bar */}
+                    <div className="bg-stone-50 border border-stone-200 rounded-2xl p-4 flex flex-col md:flex-row items-center justify-between gap-4 no-print shadow-sm">
+                      {/* Select View Mode: HTML vs SVG */}
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-black text-stone-600">סוג תצוגה:</span>
+                        <div className="bg-stone-200/50 p-1 rounded-xl flex gap-1">
                           <button
                             type="button"
-                            onClick={() => {
-                              try {
-                                navigator.clipboard.writeText(
-                                  JSON.stringify(getPrintDataJson(), null, 2),
-                                );
-                                setJsonCopySuccess(true);
-                                setTimeout(
-                                  () => setJsonCopySuccess(false),
-                                  2000,
-                                );
-                              } catch (e) {
-                                console.error("Clipboard copy failed:", e);
-                              }
-                            }}
-                            className="bg-stone-800 hover:bg-stone-700 text-white px-2.5 py-1 text-[11px] font-bold rounded-lg flex items-center gap-1 transition-all"
+                            onClick={() => setViewMode("html")}
+                            className={`px-3 py-1.5 rounded-lg text-xs font-black transition-all ${
+                              viewMode === "html"
+                                ? "bg-stone-900 text-white shadow-sm"
+                                : "text-stone-600 hover:bg-stone-200"
+                            }`}
                           >
-                            <span>
-                              {jsonCopySuccess ? "הועתק! ✓" : "העתק 📋"}
-                            </span>
+                            תצוגת HTML תקנית 🌐
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setViewMode("svg")}
+                            className={`px-3 py-1.5 rounded-lg text-xs font-black transition-all flex items-center gap-1.5 ${
+                              viewMode === "svg"
+                                ? "bg-purple-600 text-white shadow-sm"
+                                : "text-stone-600 hover:bg-stone-200"
+                            }`}
+                          >
+                            <Sparkles className="w-3.5 h-3.5 text-purple-200" />
+                            <span>מדבקת SVG וקטורית 🎨</span>
                           </button>
                         </div>
                       </div>
-                      <p className="text-[11px] text-stone-400 font-bold leading-relaxed">
-                        קובץ JSON זה מכיל את כל נתוני המותג, הרכיבים, סימון
-                        האזהרה והאלרגנים, ערכי הטבלה, תנאי אחסון, כתובות
-                        היצרנים, והצהרות חובה כולל קוד ה-SVG של המדבקות.
-                      </p>
-                      <pre
-                        dir="ltr"
-                        className="font-mono text-[10px] text-teal-400 bg-black/50 p-3 rounded-xl max-h-[180px] overflow-auto select-all text-left border border-white/5"
-                      >
-                        {JSON.stringify(getPrintDataJson(), null, 2)}
-                      </pre>
-                    </div>
-                  )}
 
-                  <div className="pt-2 border-t border-stone-100 flex flex-col items-center gap-1.5 text-center">
-                    {isSaving ? (
-                      <div className="flex items-center gap-2 text-stone-500 font-extrabold text-sm">
-                        <Loader2 className="w-5 h-5 animate-spin text-emerald-600" />
-                        <span>מייצר קובץ PDF...</span>
-                      </div>
-                    ) : (
-                      <>
-                        <a
-                          href="#"
-                          onClick={(e) => {
-                            e.preventDefault();
-                            handleDownloadPDF();
-                          }}
-                          className="text-emerald-600 hover:text-emerald-700 font-black text-sm underline flex items-center gap-1.5 transition-all"
+                      {/* Sizing controls bar for dynamic zoom with plus and minus */}
+                      <div className="flex items-center gap-3">
+                        <span className="text-xs font-black text-stone-600">קנה מידה:</span>
+                        <div className="flex items-center gap-2 bg-stone-100 border border-stone-250 rounded-xl p-1 shadow-inner">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setZoomLevel((prev) => Math.max(prev - 0.1, 0.4));
+                            }}
+                            className="flex items-center justify-center w-8 h-8 bg-stone-800 hover:bg-stone-700 text-stone-200 rounded-lg transition-all active:scale-95 text-sm"
+                            title="הקטן תווית"
+                          >
+                            <Minus className="w-3.5 h-3.5" />
+                          </button>
+
+                          <span className="text-stone-900 font-mono font-black text-xs min-w-[2.5rem] text-center select-none">
+                            {Math.round(zoomLevel * 100)}%
+                          </span>
+
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setZoomLevel((prev) => Math.min(prev + 0.1, 1.8));
+                            }}
+                            className="flex items-center justify-center w-8 h-8 bg-purple-600 hover:bg-purple-500 text-white rounded-lg transition-all active:scale-95 text-sm"
+                            title="הגדל תווית"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => setZoomLevel(1)}
+                          className="px-2.5 py-1.5 bg-stone-200 hover:bg-stone-300 text-stone-700 rounded-lg text-[10px] font-black transition-all"
                         >
-                          <Download className="w-4 h-4 text-emerald-600 animate-bounce" />
-                          <span>קישור ישיר להורדת קובץ ה-PDF המובנה 📥</span>
-                        </a>
-                        <span className="text-stone-400 text-[10px] font-bold">
-                          הורדה ישירה ללא פתיחת דיאלוג הדפסה של הדפדפן
-                        </span>
-                      </>
-                    )}
+                          איפוס (100%)
+                        </button>
+                      </div>
+
+                      {/* Collapse back to shortened view */}
+                      <button
+                        type="button"
+                        onClick={() => setIsInternalExpanded(false)}
+                        className="flex items-center gap-1.5 px-3 py-1.5 bg-stone-100 hover:bg-stone-200 border border-stone-250 rounded-xl text-xs font-black text-stone-600 transition-all ml-auto md:ml-0"
+                      >
+                        <ChevronUp className="w-4 h-4 text-stone-400" />
+                        <span>חזרה למקוצרת</span>
+                      </button>
+                    </div>
+
+                    {/* Content Section */}
+                    <div
+                      className="w-full mx-auto transition-all duration-300 flex justify-center items-start shrink-0"
+                      style={{
+                        maxWidth:
+                          viewMode === "svg"
+                            ? `${baseWidth * zoomLevel + 60}px`
+                            : `${750 * zoomLevel}px`,
+                        width: "100%",
+                      }}
+                    >
+                      <div className="w-full">
+                        {viewMode === "svg" ? (
+                          <div className="flex flex-col items-center justify-center w-full no-print">
+                            <div className="bg-stone-50 shadow-inner rounded-3xl p-6 border border-stone-200/60 flex items-center justify-center w-full overflow-auto max-w-full min-h-[450px]">
+                              <div
+                                style={{
+                                  transform: `scale(${zoomLevel})`,
+                                  transformOrigin: "top center",
+                                  transition: "transform 0.15s ease",
+                                  width: `${baseWidth * zoomLevel}px`,
+                                  height: `${svgHeight * zoomLevel}px`,
+                                  maxHeight: `${svgHeight * zoomLevel}px`,
+                                }}
+                                className="flex justify-center items-start overflow-hidden shrink-0"
+                              >
+                                {markup}
+                              </div>
+                            </div>
+                            <div className="mt-4 flex flex-col sm:flex-row items-center gap-3 p-4 bg-purple-50 text-purple-950 border border-purple-150 rounded-2xl text-xs font-semibold w-full text-right max-w-2xl">
+                              <div className="flex-1">
+                                <span className="flex items-center gap-1.5 font-bold text-purple-900 mb-0.5">
+                                  <Sparkles className="w-4 h-4 text-purple-600 animate-pulse" />
+                                  מדבקת ה-SVG היא וקטורית לחלוטין וניתנת להגדלה/הקטנה בדיוק מושלם!
+                                </span>
+                                <span className="text-stone-500 font-normal">
+                                  השתמשו בכפתור המגירה להורדת קובץ ה-SVG האיכותי לעריכה ב-Illustrator או Inkscape.
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={handleDownloadSVG}
+                                className="px-4 py-2.5 bg-purple-600 hover:bg-purple-700 active:scale-95 text-white font-black rounded-xl transition-all shadow-md flex items-center gap-1.5 text-xs text-center shrink-0 self-center"
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                                <span>הורד קובץ SVG 🎨</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={handleDownloadVectorPDF}
+                                className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white font-black rounded-xl transition-all shadow-md flex items-center gap-1.5 text-xs text-center shrink-0 self-center"
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                                <span>יצוא PDF וקטורי (100%) 📏</span>
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          /* HTML VIEW modeled exactly like portal dynamic zoom scaling */
+                          <>
+                            <div
+                              className="text-center"
+                              style={{
+                                marginBottom: `${30 * zoomLevel}px`,
+                              }}
+                            >
+                              <h2
+                                className="font-black text-stone-900 leading-normal"
+                                style={{
+                                  fontSize: `${36 * zoomLevel}px`,
+                                }}
+                              >
+                                {recipeName}
+                                {isArabicEnabled && arabicName && (
+                                  <span
+                                    className="block text-stone-400 mt-2"
+                                    dir="rtl"
+                                    style={{
+                                      fontSize: `${20 * zoomLevel}px`,
+                                    }}
+                                  >
+                                    {arabicName}
+                                  </span>
+                                )}
+                              </h2>
+                              <div
+                                className="font-black text-stone-600 tracking-tight mt-2"
+                                style={{
+                                  fontSize: `${18 * zoomLevel}px`,
+                                }}
+                              >
+                                {isArabicEnabled
+                                  ? `תכולה נטו / الوزن الصافي: ${netWeight || totalWeight} ${isLiquid ? 'מ"ל / مل' : "גרם / غرام"}`
+                                  : `תכולה נטו: ${netWeight || totalWeight} ${isLiquid ? 'מ"ל' : "גרם"}`}
+                              </div>
+                              {!isPrintLabelEnabled && (
+                                <p
+                                  className="text-amber-500 font-bold mt-2"
+                                  style={{
+                                    fontSize: `${12 * zoomLevel}px`,
+                                  }}
+                                >
+                                  הדפסת הטבלה כבויה - יוצג בתוצאה בלבד
+                                </p>
+                              )}
+                            </div>
+
+                            <div
+                              style={{
+                                display: "flex",
+                                flexDirection: "column",
+                                gap: `${16 * zoomLevel}px`,
+                                marginBottom: `${16 * zoomLevel}px`,
+                              }}
+                            >
+                              {renderIngredientsList(false, zoomLevel)}
+                              {renderPreparationInstructions(
+                                false,
+                                zoomLevel,
+                              )}
+                              {renderAllergensList(false, zoomLevel)}
+                            </div>
+
+                            <div
+                              className="bg-white overflow-hidden border border-stone-200 shadow-sm"
+                              style={{
+                                borderRadius: `${24 * zoomLevel}px`,
+                                borderWidth: `${1 * zoomLevel}px`,
+                                marginBottom: `${24 * zoomLevel}px`,
+                              }}
+                            >
+                              <table
+                                className={`w-full border-collapse ${!isPrintLabelEnabled ? "opacity-30 grayscale" : ""}`}
+                                dir="rtl"
+                                style={{
+                                  fontSize: `${14 * zoomLevel}px`,
+                                }}
+                              >
+                                <thead>
+                                  <tr
+                                    style={{
+                                      borderBottom: `${4 * zoomLevel}px solid black`,
+                                    }}
+                                  >
+                                    <th
+                                      key="head-label"
+                                      className="text-right font-black bg-stone-50/50"
+                                      style={{
+                                        padding: `${12 * zoomLevel}px ${16 * zoomLevel}px`,
+                                      }}
+                                    >
+                                      <div className="flex flex-col">
+                                        <span>סימון תזונתי</span>
+                                        {isArabicEnabled && (
+                                          <span
+                                            style={{
+                                              fontSize: `${10 * zoomLevel}px`,
+                                              color: "#666",
+                                            }}
+                                          >
+                                            بطاقة المعلومات الغذائية
+                                          </span>
+                                        )}
+                                      </div>
+                                    </th>
+                                    {displayServingSizes.map(
+                                      (item, idx) => {
+                                        const is100 =
+                                          item.size === 100 &&
+                                          item.isAutomatic;
+
+                                        return (
+                                          <th
+                                            key={`serving-head-inline-${item.id || idx}-${idx}`}
+                                            className={`text-center font-black group relative ${is100 ? "bg-emerald-50/50" : ""}`}
+                                            style={{
+                                              padding: `${12 * zoomLevel}px ${16 * zoomLevel}px`,
+                                              borderLeft: `${1 * zoomLevel}px solid rgba(0,0,0,0.1)`,
+                                              minWidth: `${100 * zoomLevel}px`,
+                                            }}
+                                          >
+                                            <div className="flex flex-col items-center gap-1">
+                                              <span className="whitespace-pre-line text-xs sm:text-sm">
+                                                {item.label}
+                                              </span>
+                                              {!item.isAutomatic && (
+                                                <button
+                                                  onClick={() =>
+                                                    onRemoveServing(
+                                                      item.id,
+                                                    )
+                                                  }
+                                                  className="opacity-0 group-hover:opacity-100 absolute -top-1 -left-1 bg-red-100 text-red-600 rounded-full p-1 hover:bg-red-200 transition-all no-print"
+                                                  title="הסר עמודה"
+                                                >
+                                                  <X className="w-3 h-3" />
+                                                </button>
+                                              )}
+                                            </div>
+                                          </th>
+                                        );
+                                      },
+                                    )}
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {allDisplayItems.map((req, idx) => {
+                                    const unitHe = translateUnit(
+                                      req.unit,
+                                    );
+                                    const val100 = getLabelValue(
+                                      req as LabelRequirement,
+                                      100,
+                                    );
+
+                                    if (val100 === null) return null;
+
+                                    const nutrient = ALL_NUTRIENTS.find(
+                                      (n) => n.labelHe === req.item_he,
+                                    );
+                                    const labelAr = nutrient?.labelAr;
+
+                                    return (
+                                      <tr
+                                        key={`full-nutr-inline-${req.item_he}-${req.unit}-${idx}`}
+                                        className="transition-colors hover:bg-stone-50/20"
+                                        style={{
+                                          borderBottom: `${1 * zoomLevel}px solid rgba(0,0,0,0.1)`,
+                                          fontWeight: req.is_child
+                                            ? "normal"
+                                            : "bold",
+                                          backgroundColor: req.is_child
+                                            ? "rgba(0,0,0,0.01)"
+                                            : "transparent",
+                                        }}
+                                      >
+                                        <td
+                                          key="cell-label"
+                                          style={{
+                                            padding: `${10 * zoomLevel}px ${16 * zoomLevel}px`,
+                                            paddingRight: req.is_child
+                                              ? `${32 * zoomLevel}px`
+                                              : `${16 * zoomLevel}px`,
+                                            color: !req.is_child
+                                              ? "#1c1917"
+                                              : "#57534e",
+                                          }}
+                                        >
+                                          <div className="nutrient-row flex items-center justify-between gap-4">
+                                            <div className="flex flex-col">
+                                              {(() => {
+                                                if (req.is_child) {
+                                                  const idx_in_all =
+                                                    allDisplayItems.findIndex(
+                                                      (item) =>
+                                                        item.item_he ===
+                                                        req.item_he,
+                                                    );
+                                                  const prevItems =
+                                                    allDisplayItems
+                                                      .slice(
+                                                        0,
+                                                        idx_in_all,
+                                                      )
+                                                      .reverse();
+                                                  const parent =
+                                                    prevItems.find(
+                                                      (item) =>
+                                                        !item.is_child,
+                                                    );
+                                                  const isFirstChild =
+                                                    !prevItems[0]
+                                                      ?.is_child;
+
+                                                  if (
+                                                    isFirstChild &&
+                                                    parent
+                                                  ) {
+                                                    const parentName =
+                                                      String(
+                                                        parent.item_he,
+                                                      );
+                                                    const prefix =
+                                                      parentName.includes(
+                                                        "פחמימות",
+                                                      )
+                                                        ? "מתוכן:"
+                                                        : "מתוכם:";
+                                                    const prefixAr =
+                                                      "منها:";
+                                                    return (
+                                                      <div className="flex items-center gap-3 mb-1">
+                                                        <span
+                                                          className="font-bold text-stone-900"
+                                                          style={{
+                                                            fontSize: `${14 * zoomLevel}px`,
+                                                          }}
+                                                        >
+                                                          {prefix}
+                                                        </span>
+                                                        {isArabicEnabled && (
+                                                          <span
+                                                            className="font-bold text-stone-500"
+                                                            style={{
+                                                              fontSize: `${14 * zoomLevel}px`,
+                                                            }}
+                                                          >
+                                                            {prefixAr}
+                                                          </span>
+                                                        )}
+                                                      </div>
+                                                    );
+                                                  }
+                                                }
+                                                return null;
+                                              })()}
+                                              <span className="label-he flex-1 font-black">
+                                                {String(
+                                                  req.item_he,
+                                                ).includes(`(${unitHe})`)
+                                                  ? String(req.item_he)
+                                                  : `${req.item_he}${unitHe ? ` (${unitHe})` : ""}`}
+                                              </span>
+                                            </div>
+                                            {isArabicEnabled &&
+                                              labelAr && (
+                                                <span
+                                                  className="label-ar text-stone-400 font-bold whitespace-nowrap"
+                                                  dir="rtl"
+                                                  style={{
+                                                    fontSize: `${12 * zoomLevel}px`,
+                                                  }}
+                                                >
+                                                  {labelAr}{" "}
+                                                  {nutrient?.unitAr
+                                                    ? `(${nutrient.unitAr})`
+                                                    : ""}
+                                                </span>
+                                              )}
+                                          </div>
+                                        </td>
+                                        {displayServingSizes.map(
+                                          (item, sIdx) => {
+                                            return (
+                                              <td
+                                                key={`serving-val-inline-${item.id || sIdx}-${sIdx}`}
+                                                onClick={() => {
+                                                  const isScenario = !!(item as any).isServingScenario;
+                                                  const isServingCol = !!(item as any).isServing;
+                                                  const mappedId = getNutrientIdFromLabel(req.item_he as string);
+                                                  onShowCalculationDetails?.(
+                                                    mappedId,
+                                                    req.item_he,
+                                                    req.unit as string,
+                                                    item.size,
+                                                    isScenario || isServingCol ? 'serving' : 'base'
+                                                  );
+                                                }}
+                                                className="text-center whitespace-nowrap hover:bg-emerald-50/70 hover:text-emerald-700 cursor-pointer group/cell transition-colors"
+                                                style={{
+                                                  padding: `${10 * zoomLevel}px ${16 * zoomLevel}px`,
+                                                  borderLeft: `${1 * zoomLevel}px solid rgba(0,0,0,0.05)`,
+                                                  fontWeight:
+                                                    item.size === 100 &&
+                                                    item.isAutomatic
+                                                      ? "900"
+                                                      : "normal",
+                                                }}
+                                                dir="ltr"
+                                              >
+                                                <div className="flex flex-col items-center relative">
+                                                  <span>
+                                                    {getLabelValue(
+                                                      req as LabelRequirement,
+                                                      item.size,
+                                                      item.id,
+                                                    ) || "-"}
+                                                  </span>
+                                                  <span className="absolute -top-4 left-1/2 -translate-x-1/2 text-[8px] text-emerald-600 font-extrabold opacity-0 group-hover/cell:opacity-100 transition-opacity whitespace-nowrap bg-emerald-50 px-1 py-0.5 rounded no-print">
+                                                    פירוט
+                                                  </span>
+                                                </div>
+                                              </td>
+                                            );
+                                          },
+                                        )}
+                                      </tr>
+                                    );
+                                  })}
+                                </tbody>
+                              </table>
+                              {renderFopStamps(false, zoomLevel)}
+                            </div>
+
+                            <div
+                              style={{
+                                display: "flex",
+                                flexDirection: "column",
+                                gap: `${16 * zoomLevel}px`,
+                              }}
+                            >
+                              {renderManufacturerInfo(false, zoomLevel)}
+                              {renderShelfLifeLabelBlock(
+                                false,
+                                zoomLevel,
+                              )}
+                              {renderCategorizedDeclarations(
+                                false,
+                                zoomLevel,
+                              )}
+                            </div>
+                          </>
+                        )}
+
+                        {/* Export Action Bar at the very bottom of Expanded Label */}
+                        <div className="mt-8 pt-6 border-t border-stone-150 flex flex-col gap-4 no-print">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full animate-fade-in font-sans">
+                            <button
+                              type="button"
+                              onClick={handleDownloadHTML}
+                              className="py-4 bg-stone-900 hover:bg-stone-850 text-white rounded-2xl font-black text-sm flex items-center justify-center gap-3 transition-all shadow-lg active:scale-95"
+                            >
+                              <FileCode className="w-5 h-5 text-emerald-400" />
+                              <span>שמור כקובץ HTML 🌐</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => setShowJsonViewer(!showJsonViewer)}
+                              className={`py-4 rounded-2xl font-black text-sm flex items-center justify-center gap-3 border transition-all active:scale-95 ${
+                                showJsonViewer
+                                  ? "bg-amber-50 border-amber-300 text-amber-700"
+                                  : "bg-stone-100 hover:bg-stone-250 border-stone-250 text-stone-700"
+                              }`}
+                            >
+                              <Database className="w-5 h-5 text-emerald-600 animate-pulse" />
+                              <span>
+                                {showJsonViewer
+                                  ? "הסתר נתוני הדפסה (JSON) 📂"
+                                  : "הצג נתוני הדפסה מלאים כ-JSON 📂"}
+                              </span>
+                            </button>
+                          </div>
+
+                          {showJsonViewer && (
+                            <div className="bg-stone-950 border border-stone-800 rounded-2xl p-4 text-white text-right space-y-3 transition-all animate-fade-in font-sans">
+                              <div className="flex items-center justify-between border-b border-stone-850 pb-2">
+                                <span className="text-[10px] font-bold text-stone-500 uppercase tracking-wider">
+                                  נתוני הדפסה בפורמט JSON תקני
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    try {
+                                      navigator.clipboard.writeText(
+                                        JSON.stringify(getPrintDataJson(), null, 2),
+                                      );
+                                      setJsonCopySuccess(true);
+                                      setTimeout(() => setJsonCopySuccess(false), 2000);
+                                    } catch (e) {
+                                      console.error("Clipboard copy failed:", e);
+                                    }
+                                  }}
+                                  className="bg-stone-800 hover:bg-stone-700 text-white px-2.5 py-1 text-[11px] font-bold rounded-lg flex items-center gap-1 transition-all"
+                                >
+                                  {jsonCopySuccess ? "הועתק! ✓" : "העתק 📋"}
+                                </button>
+                              </div>
+                              <pre
+                                dir="ltr"
+                                className="font-mono text-[10px] text-teal-400 bg-black/50 p-3 rounded-xl max-h-[180px] overflow-auto select-all text-left border border-white/5"
+                              >
+                                {JSON.stringify(getPrintDataJson(), null, 2)}
+                              </pre>
+                            </div>
+                          )}
+
+                          <div className="pt-2 flex flex-col items-center gap-1.5 text-center font-sans">
+                            {isSaving ? (
+                              <div className="flex items-center gap-2 text-stone-500 font-extrabold text-sm sm:text-base">
+                                <Loader2 className="w-5 h-5 animate-spin text-emerald-600" />
+                                <span>מייצר קובץ PDF מובנה...</span>
+                              </div>
+                            ) : (
+                              <>
+                                <a
+                                  href="#"
+                                  onClick={(e) => {
+                                    e.preventDefault();
+                                    handleDownloadPDF();
+                                  }}
+                                  className="text-emerald-600 hover:text-emerald-700 font-black text-sm sm:text-base underline flex items-center gap-1.5 transition-all"
+                                >
+                                  <Download className="w-5 h-5 text-emerald-600 animate-bounce" />
+                                  <span>קישור ישיר להורדת קובץ ה-PDF המובנה 📥</span>
+                                </a>
+                                <span className="text-stone-400 text-[10px] font-bold">
+                                  הורדה ישירה ללא פתיחת דיאלוג הדפסה של הדפדפן
+                                </span>
+                              </>
+                            )}
+                          </div>
+                        </div>
+
+                      </div>
+                    </div>
                   </div>
-                </div>
-              </div>
+                );
+              })()
             ) : (
               /* Compact Preview State */
               <div className="space-y-5">

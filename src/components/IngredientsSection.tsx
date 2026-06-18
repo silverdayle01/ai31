@@ -69,6 +69,13 @@ interface IngredientsSectionProps {
   expandedIngredientIndices: number[];
   setExpandedIngredientIndices: React.Dispatch<React.SetStateAction<number[]>>;
   updateIngredientWeight: (idx: number, weight: any) => void;
+  updateIngredientConversion?: (
+    idx: number,
+    useConversion: boolean,
+    amount: number | undefined,
+    unit: string | undefined,
+    density: number | undefined,
+  ) => void;
   updateIngredientShowOnLabel: (idx: number, show: boolean) => void;
   updateIngredientShowQidOnLabel?: (idx: number, show: boolean) => void;
   updateIngredientServingScenario?: (idx: number, show: boolean) => void;
@@ -228,6 +235,7 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
   expandedIngredientIndices,
   setExpandedIngredientIndices,
   updateIngredientWeight,
+  updateIngredientConversion,
   updateIngredientShowOnLabel,
   updateIngredientShowQidOnLabel,
   updateIngredientServingScenario,
@@ -246,6 +254,12 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
   additiveLimits = [],
   foodCategories = [],
 }) => {
+  const [convertingIngredientIndex, setConvertingIngredientIndex] =
+    React.useState<number | null>(null);
+  const [convAmount, setConvAmount] = React.useState<number | undefined>(undefined);
+  const [convUnit, setConvUnit] = React.useState<string>("g");
+  const [convDensity, setConvDensity] = React.useState<number>(1.0);
+
   const [selectedDetailIngredient, setSelectedDetailIngredient] =
     React.useState<RecipeIngredient | null>(null);
   const [selectedDetailAdditive, setSelectedDetailAdditive] =
@@ -458,29 +472,98 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
           </div>
         </td>
 
-        {/* Ingredient Weight editor input */}
+        {/* Ingredient Weight editor input with Conversion option */}
         <td className="p-2 md:p-3 text-center">
-          <div className="flex items-center justify-center gap-1.5 focus-within:scale-[1.03] transition-all">
-            <input
-              type="number"
-              value={ing.weight === undefined ? "" : ing.weight}
-              placeholder="0"
-              min="0"
-              step="any"
-              disabled={!isTableEditingEnabled}
-              onChange={(e) => {
-                const val = e.target.value === "" ? undefined : Number(e.target.value);
-                updateIngredientWeight(ing.originalIndex, val);
-              }}
-              className={`w-20 md:w-24 px-2 py-1.5 text-center font-rubik text-xs md:text-sm font-black rounded-lg outline-none transition-all border shadow-sm ${
-                isTableEditingEnabled
-                  ? "bg-white border-stone-250 hover:border-stone-350 focus:border-emerald-500 text-stone-900 focus:ring-4 focus:ring-emerald-500/10"
-                  : "bg-stone-50/70 border-stone-150 text-stone-550 cursor-not-allowed select-all"
-              }`}
-            />
-            <span className="text-[10px] md:text-xs font-bold text-stone-400 uppercase tracking-widest leading-none">
-              ג'
-            </span>
+          <div className="flex flex-col items-center justify-center gap-1.5">
+            <div className="flex items-center justify-center gap-1 focus-within:scale-[1.03] transition-all">
+              <input
+                type="number"
+                value={ing.weight === undefined ? "" : ing.weight}
+                placeholder="0"
+                min="0"
+                step="any"
+                disabled={!isTableEditingEnabled || ing.useConversion}
+                onChange={(e) => {
+                  const val = e.target.value === "" ? undefined : Number(e.target.value);
+                  updateIngredientWeight(ing.originalIndex, val);
+                }}
+                className={`w-20 md:w-24 px-2 py-1.5 text-center font-rubik text-xs md:text-sm font-black rounded-lg outline-none transition-all border shadow-sm ${
+                  isTableEditingEnabled
+                    ? ing.useConversion
+                      ? "bg-stone-50 border-stone-200 text-stone-400 cursor-not-allowed select-all"
+                      : "bg-white border-stone-250 hover:border-stone-350 focus:border-emerald-500 text-stone-900 focus:ring-4 focus:ring-emerald-500/10"
+                    : "bg-stone-50/70 border-stone-150 text-stone-550 cursor-not-allowed select-all"
+                }`}
+              />
+              <span className="text-[10px] md:text-xs font-bold text-stone-400 uppercase tracking-widest leading-none">
+                ג'
+              </span>
+            </div>
+
+            {/* Custom interactive badge/toggle for conversion on desktop */}
+            <div className="flex flex-col items-center gap-1 select-none font-sans mt-2">
+              <button
+                type="button"
+                disabled={!isTableEditingEnabled}
+                onClick={() => {
+                  if (ing.useConversion) {
+                    if (updateIngredientConversion) {
+                      updateIngredientConversion(
+                        ing.originalIndex,
+                        false,
+                        ing.originalAmount,
+                        ing.originalUnit,
+                        ing.density
+                      );
+                    }
+                  } else {
+                    setConvAmount(ing.originalAmount !== undefined ? ing.originalAmount : (ing.weight || 100));
+                    setConvUnit(ing.originalUnit || "g");
+                    setConvDensity(ing.density !== undefined ? ing.density : 1.0);
+                    setConvertingIngredientIndex(ing.originalIndex);
+                  }
+                }}
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border text-[10px] md:text-xs font-black tracking-wide transition-all cursor-pointer ${
+                  ing.useConversion
+                    ? "bg-emerald-50 border-emerald-250 text-emerald-800 shadow-sm shadow-emerald-100 hover:bg-emerald-100/50"
+                    : "bg-stone-50 border-stone-200/60 text-stone-600 hover:bg-stone-100/85 hover:text-stone-905"
+                }`}
+              >
+                <div className={`w-2.5 h-2.5 rounded-full flex items-center justify-center border transition-all ${
+                  ing.useConversion ? "bg-emerald-600 border-emerald-600" : "bg-white border-stone-300"
+                }`}>
+                  {ing.useConversion && (
+                    <div className="w-1.5 h-1.5 bg-white rounded-full" />
+                  )}
+                </div>
+                <span>המרת משקל</span>
+              </button>
+
+              {ing.useConversion && (
+                <div className="flex flex-col items-center gap-1 mt-0.5 animate-in fade-in duration-200">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConvAmount(ing.originalAmount !== undefined ? ing.originalAmount : (ing.weight || 100));
+                      setConvUnit(ing.originalUnit || "g");
+                      setConvDensity(ing.density !== undefined ? ing.density : 1.0);
+                      setConvertingIngredientIndex(ing.originalIndex);
+                    }}
+                    className="text-[10px] font-black text-emerald-650 hover:text-emerald-800 underline flex items-center gap-0.5 leading-none cursor-pointer"
+                  >
+                    ✏️ ערוך המרה
+                  </button>
+                  {ing.originalConversionDetail && (
+                    <span
+                      className="text-[9px] font-bold text-emerald-800 bg-emerald-50/70 px-1.5 py-0.5 rounded leading-none border border-emerald-100/40 max-w-[130px] truncate block text-center mt-0.5"
+                      title={ing.originalConversionDetail}
+                    >
+                      {ing.originalConversionDetail}
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         </td>
 
@@ -692,24 +775,77 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
         </div>
 
         <div className="space-y-4">
-          {/* Weight Field inside card */}
-          <div className="flex items-center justify-between">
-            <span className="text-xs text-stone-400 font-bold">משקל רכיב:</span>
-            <div className="flex items-center gap-1 bg-stone-50 px-2 py-1 rounded-xl border border-stone-100 focus-within:border-emerald-500">
-              <input
-                type="number"
-                value={ing.weight === undefined ? "" : ing.weight}
-                placeholder="0"
-                min="0"
-                step="any"
-                onChange={(e) => {
-                  const val = e.target.value === "" ? undefined : Number(e.target.value);
-                  updateIngredientWeight(ing.originalIndex, val);
-                }}
-                className="w-16 bg-transparent text-center font-rubik text-xs font-black text-stone-850 outline-none"
-              />
-              <span className="text-[10px] font-bold text-stone-400 uppercase">ג'</span>
+          {/* Weight Field inside card with Conversion option */}
+          <div className="flex flex-col gap-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs text-stone-450 font-bold">משקל רכיב:</span>
+              <div className="flex items-center gap-1.5 animate-in fade-in duration-200">
+                <div className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl border transition-all ${
+                  ing.useConversion 
+                    ? 'bg-stone-50 border-stone-200 text-stone-400 select-all' 
+                    : 'bg-stone-50 border-stone-100 focus-within:border-emerald-500'
+                }`}>
+                  <input
+                    type="number"
+                    value={ing.weight === undefined ? "" : ing.weight}
+                    placeholder="0"
+                    min="0"
+                    step="any"
+                    disabled={ing.useConversion}
+                    onChange={(e) => {
+                      const val = e.target.value === "" ? undefined : Number(e.target.value);
+                      updateIngredientWeight(ing.originalIndex, val);
+                    }}
+                    className={`w-16 bg-transparent text-center font-rubik text-xs md:text-sm font-black outline-none ${
+                      ing.useConversion ? 'text-stone-400 cursor-not-allowed' : 'text-stone-850'
+                    }`}
+                  />
+                  <span className="text-[10px] font-black text-stone-400 uppercase">ג'</span>
+                </div>
+              </div>
             </div>
+          </div>
+
+            {/* Weight conversion checkbox and edit/details for mobile card */}
+            <div className="flex flex-col gap-1.5 bg-stone-50/50 p-3 rounded-2xl border border-stone-100/80 font-sans">
+              <div className="flex items-center justify-between w-full select-none">
+                <span className="text-xs font-black text-stone-700">המרת מידות ומשקל:</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (ing.useConversion) {
+                      if (updateIngredientConversion) {
+                        updateIngredientConversion(
+                          ing.originalIndex,
+                          false,
+                          ing.originalAmount,
+                          ing.originalUnit,
+                          ing.density
+                        );
+                      }
+                    } else {
+                      setConvAmount(ing.originalAmount !== undefined ? ing.originalAmount : (ing.weight || 100));
+                      setConvUnit(ing.originalUnit || "g");
+                      setConvDensity(ing.density !== undefined ? ing.density : 1.0);
+                      setConvertingIngredientIndex(ing.originalIndex);
+                    }
+                  }}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-black tracking-wide transition-all cursor-pointer ${
+                    ing.useConversion
+                      ? "bg-emerald-50 border-emerald-250 text-emerald-800 shadow-sm shadow-emerald-100"
+                      : "bg-white border-stone-200 text-stone-655 hover:bg-stone-50"
+                  }`}
+                >
+                  <div className={`w-3 h-3 rounded-full flex items-center justify-center border transition-all ${
+                    ing.useConversion ? "bg-emerald-600 border-emerald-600" : "bg-white border-stone-300"
+                  }`}>
+                    {ing.useConversion && (
+                      <div className="w-1.5 h-1.5 bg-white rounded-full" />
+                    )}
+                  </div>
+                  <span>{ing.useConversion ? "פעיל" : "לא פעיל"}</span>
+                </button>
+              </div>
           </div>
 
           {/* QUID inside card */}
@@ -1528,7 +1664,8 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
                               </span>
                             </div>
                           </th>
-                          <th className="sticky top-0 z-30 bg-[#f8fafc] p-2 md:p-3 text-center w-32 border-b border-stone-200">
+
+                          <th className="sticky top-0 z-30 bg-[#f8fafc] p-2 md:p-3 text-center w-40 min-w-[155px] border-b border-stone-200">
                             <div className="flex flex-col items-center gap-0.5">
                               <span className="font-rubik text-xs font-black text-[#1e293b] uppercase tracking-wider">
                                 משקל רכיב
@@ -1643,6 +1780,8 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
                                   </span>
                                 </td>
 
+
+
                                 {/* Weight column */}
                                 <td className="p-3 text-center bg-emerald-50/30">
                                   <div className="flex items-center justify-center gap-1.5 leading-none">
@@ -1712,6 +1851,8 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
                                     סיקור רכיבי תרחיש מנה ({servingScenarioIngredients.length} רכיבים)
                                   </span>
                                 </td>
+
+
 
                                 {/* Weight column */}
                                 <td className="p-3 text-center bg-amber-50/30">
@@ -3144,6 +3285,223 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
               </div>
             );
           })()}
+      </AnimatePresence>
+
+      {/* Weight Conversion Modal/Dialog */}
+      <AnimatePresence>
+        {convertingIngredientIndex !== null && (() => {
+          const ing = selectedIngredients[convertingIngredientIndex];
+          if (!ing) return null;
+
+          // Compute preview conversion
+          let previewWeight = convAmount || 0;
+          let previewExplanation = "";
+          const dens = convDensity !== undefined && convDensity !== null ? convDensity : 1.0;
+
+          if (convAmount !== undefined && convAmount !== null) {
+            switch (convUnit) {
+              case 'g':
+                previewWeight = convAmount;
+                previewExplanation = `${convAmount} ג׳`;
+                break;
+              case 'kg':
+                previewWeight = convAmount * 1000;
+                previewExplanation = `${convAmount} ק״ג * 1000 = ${previewWeight} ג׳`;
+                break;
+              case 'ml':
+                previewWeight = convAmount * dens;
+                previewExplanation = `${convAmount} מ״ל * ${dens} (צפיפות) = ${previewWeight.toFixed(1)} ג׳`;
+                break;
+              case 'l':
+                previewWeight = convAmount * 1000 * dens;
+                previewExplanation = `${convAmount} ליטר * 1000 * ${dens} (צפיפות) = ${previewWeight.toFixed(1)} ג׳`;
+                break;
+              case 'cup': {
+                const ml = convAmount * 240;
+                previewWeight = ml * dens;
+                previewExplanation = `${convAmount} כוסות * 240 מ״ל * ${dens} = ${previewWeight.toFixed(1)} ג׳`;
+                break;
+              }
+              case 'tbsp': {
+                const ml = convAmount * 15;
+                previewWeight = ml * dens;
+                previewExplanation = `${convAmount} כפות * 15 מ״ל * ${dens} = ${previewWeight.toFixed(1)} ג׳`;
+                break;
+              }
+              case 'tsp': {
+                const ml = convAmount * 5;
+                previewWeight = ml * dens;
+                previewExplanation = `${convAmount} כפיות * 5 מ״ל * ${dens} = ${previewWeight.toFixed(1)} ג׳`;
+                break;
+              }
+              default:
+                previewWeight = convAmount;
+                previewExplanation = `${convAmount} ג׳`;
+            }
+            previewWeight = Math.round(previewWeight * 100) / 100;
+          }
+
+          const isVolumeUnit = ["ml", "l", "cup", "tbsp", "tsp"].includes(convUnit);
+
+          return (
+            <div className="fixed inset-0 z-[200] flex items-center justify-center p-4">
+              {/* Backdrop */}
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                onClick={() => setConvertingIngredientIndex(null)}
+                className="absolute inset-0 bg-stone-900/60 backdrop-blur-md"
+              />
+
+              {/* Main Dialog Container */}
+              <motion.div
+                initial={{ opacity: 0, scale: 0.95, y: 15 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.95, y: 15 }}
+                transition={{ type: "spring", duration: 0.4 }}
+                className="relative bg-white w-full max-w-md rounded-[2.5rem] shadow-2xl border border-stone-200/60 flex flex-col overflow-hidden max-h-[90vh]"
+                dir="rtl"
+              >
+                {/* Header */}
+                <div className="p-6 md:p-8 bg-emerald-650 text-white flex items-center justify-between shrink-0 relative overflow-hidden">
+                  <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(255,255,255,0.12),transparent)] pointer-events-none" />
+                  <div className="flex flex-col gap-1 min-w-0">
+                    <span className="text-[10px] tracking-widest font-black uppercase text-emerald-100 block">
+                      מחשבון המרת מידות ומשקלים
+                    </span>
+                    <h3 className="font-rubik text-base md:text-lg font-black truncate max-w-[280px]">
+                      {ing.nameHe}
+                    </h3>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setConvertingIngredientIndex(null)}
+                    className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 active:scale-95 transition-all flex items-center justify-center text-white cursor-pointer"
+                    title="סגור"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+
+                {/* Content Container */}
+                <div className="p-6 md:p-8 overflow-y-auto space-y-6">
+                  {/* Amount / Quantity Inputs */}
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="space-y-1.5Packed">
+                      <label className="text-xs font-black text-stone-600 block">
+                        כמות / ערך מספרי
+                      </label>
+                      <input
+                        type="number"
+                        value={convAmount === undefined ? "" : convAmount}
+                        placeholder="הזן כמות..."
+                        min="0"
+                        step="any"
+                        onChange={(e) => setConvAmount(e.target.value === "" ? undefined : Number(e.target.value))}
+                        className="w-full px-4 py-3 bg-stone-50 border border-stone-200 rounded-xl font-rubik text-sm font-black text-stone-800 focus:bg-white focus:border-emerald-600 focus:ring-4 focus:ring-emerald-600/10 transition-all outline-none"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-black text-stone-600 block">
+                        יחידת מידה
+                      </label>
+                      <select
+                        value={convUnit}
+                        onChange={(e) => setConvUnit(e.target.value)}
+                        className="w-full px-4 py-3 bg-stone-50 border border-stone-200 rounded-xl text-sm font-black text-stone-800 focus:bg-white focus:border-emerald-600 transition-all cursor-pointer outline-none"
+                      >
+                        <option value="g">ג׳ (גרם)</option>
+                        <option value="kg">ק״ג (קילוגרם)</option>
+                        <optgroup label="מידות נפח (נוזל)">
+                          <option value="ml">מ״ל (מיליליטר)</option>
+                          <option value="l">ליטר</option>
+                          <option value="cup">כוס</option>
+                          <option value="tbsp">כף</option>
+                          <option value="tsp">כפית</option>
+                        </optgroup>
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* Density (only for volume units) */}
+                  {isVolumeUnit && (
+                    <motion.div
+                      initial={{ opacity: 0, height: 0 }}
+                      animate={{ opacity: 1, height: "auto" }}
+                      exit={{ opacity: 0, height: 0 }}
+                      className="space-y-2 bg-emerald-50/40 p-4 rounded-2xl border border-emerald-100/50"
+                    >
+                      <div className="flex items-center justify-between">
+                        <label className="text-xs font-black text-stone-700 block">
+                          צפיפות הרכיב (גרם למ״ל)
+                        </label>
+                        <input
+                          type="number"
+                          value={convDensity === undefined ? "" : convDensity}
+                          placeholder="1.0"
+                          min="0"
+                          step="0.01"
+                          onChange={(e) => setConvDensity(e.target.value === "" ? 1.0 : Number(e.target.value))}
+                          className="w-24 px-3 py-1.5 bg-white border border-stone-250 rounded-xl font-rubik text-xs font-black text-stone-800 focus:border-emerald-600 focus:ring-4 focus:ring-emerald-600/10 transition-all outline-none text-center"
+                        />
+                      </div>
+                      <p className="text-[10px] text-emerald-800 font-semibold leading-relaxed">
+                        * יחידות נפח מומרות למשקל לפי צפיפות. 
+                        מים/חלב = ~1.0 | שמן = ~0.92 | דבש = ~1.4 | קמח/סוכר בכוס = ~0.6-0.85
+                      </p>
+                    </motion.div>
+                  )}
+
+                  {/* Real-time Result Panel */}
+                  <div className="bg-stone-50 p-5 rounded-2xl border border-stone-100/60 flex flex-col items-center justify-center gap-1">
+                    <span className="text-[10px] uppercase font-black tracking-wider text-stone-400">
+                      תוצאת ההמרה בגרמים:
+                    </span>
+                    <span className="font-rubik text-2xl md:text-3xl font-black text-stone-900 leading-none">
+                      {previewWeight} ג׳
+                    </span>
+                    {previewExplanation && (
+                      <span className="text-xs font-semibold text-stone-500 mt-2" dir="ltr">
+                        {previewExplanation}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {/* Footer Actions */}
+                <div className="p-6 bg-stone-50 border-t border-stone-200 flex justify-end gap-3 rounded-b-[2rem] shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setConvertingIngredientIndex(null)}
+                    className="px-5 py-2.5 bg-white border border-stone-300 text-stone-700 rounded-xl font-black hover:bg-stone-50 active:scale-95 transition-all text-xs cursor-pointer font-sans"
+                  >
+                    ביטל
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (updateIngredientConversion) {
+                        updateIngredientConversion(
+                          convertingIngredientIndex,
+                          true,
+                          convAmount,
+                          convUnit,
+                          convDensity
+                        );
+                      }
+                      setConvertingIngredientIndex(null);
+                    }}
+                    className="px-6 py-2.5 bg-emerald-600 text-white rounded-xl font-black hover:bg-emerald-700 active:scale-95 transition-all text-xs tracking-wide cursor-pointer font-sans"
+                  >
+                    אשר המרה
+                  </button>
+                </div>
+              </motion.div>
+            </div>
+          );
+        })()}
       </AnimatePresence>
     </div>
   );

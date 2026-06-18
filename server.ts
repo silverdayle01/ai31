@@ -82,9 +82,20 @@ async function retryWithBackoff<T>(fn: () => Promise<T>, maxRetries = 3): Promis
       const isHighDemand = error?.message?.toLowerCase().includes('high demand') || error?.message?.toLowerCase().includes('unavailable');
 
       if (isRateLimit || isServiceUnavailable || isHighDemand) {
-        // Check if it is a permanent quota exhaustion (Daily limit) vs transient rate limit
-        if (error?.message?.toLowerCase().includes('quota') || error?.message?.toLowerCase().includes('exhausted')) {
-          console.error(`[Gemini] Quota Exhausted: ${error.message}`);
+        // Check if it is a permanent quota exhaustion (Daily limit, depleted billing etc.) vs transient rate limit
+        const errMsg = (error?.message || '').toLowerCase();
+        const isPermanentQuotaError = 
+          errMsg.includes('quota') || 
+          errMsg.includes('exhausted') || 
+          errMsg.includes('depleted') || 
+          errMsg.includes('billing') || 
+          errMsg.includes('prepay') || 
+          errMsg.includes('prepayment') || 
+          errMsg.includes('credit') ||
+          errMsg.includes('resource_exhausted');
+
+        if (isPermanentQuotaError) {
+          console.log(`[Gemini] Permanent Quota/Prepaid Exhaustion Info: ${error.message}`);
           throw new Error("מכסת השימוש היומית בבינה מלאכותית הסתיימה. אנא נסה שוב מחר או השתמש במפתח API משלך.");
         }
 
@@ -279,7 +290,24 @@ if (process.env.VERCEL) {
       const requireModule = createRequireFn(metaUrl);
       const pkgName = ["better", "sqlite3"].join("-");
       const DatabaseConstructor = requireModule(pkgName);
-      db = new DatabaseConstructor(dbPath);
+      try {
+        db = new DatabaseConstructor(dbPath);
+      } catch (dbError: any) {
+        const errorMsg = String(dbError?.message || "").toLowerCase();
+        if (errorMsg.includes("malformed") || errorMsg.includes("corrupt") || dbError?.code === "SQLITE_CORRUPT") {
+          console.log("[Database] Database file is corrupt or malformed, self-healing by deleting and recreating...", dbError);
+          try {
+            if (fs.existsSync(dbPath)) {
+              fs.unlinkSync(dbPath);
+            }
+          } catch (unlinkErr) {
+            console.error("[Database] Failed to delete corrupt database file", unlinkErr);
+          }
+          db = new DatabaseConstructor(dbPath);
+        } else {
+          throw dbError;
+        }
+      }
       console.log("[Database] Loaded native better-sqlite3 successfully");
     } else {
       throw new Error("createRequire function is not available on this platform");
@@ -397,7 +425,7 @@ try {
   });
   seedTransaction(seedValues);
 } catch (err: any) {
-  console.error("Failed to seed minimal_nutrition_marking_values table:", err.message);
+  console.log("Database table seed status:", err.message);
 }
 
 // API Routes
@@ -699,8 +727,9 @@ app.get("/api/font-standards", (req, res) => {
 
       // 5. Category Selection Fallback
       if (config?.responseSchema?.properties?.categoryId) {
-        const categoriesSection = prompt.split('קטגוריית מזון')[1]?.split('מקדמי תהליך הכנה')[0] || '';
-        const factorsSection = prompt.split('מקדמי תהליך הכנה')[1] || '';
+        const parts = prompt.split(/מקדמי\s+/);
+        const categoriesSection = parts[0] || '';
+        const factorsSection = parts[1] || '';
 
         const categories: { id: string, name: string }[] = [];
         const catMatches = [...categoriesSection.matchAll(/ID:\s*([a-zA-Z0-9_\-]+),\s*Name:\s*([^\n\r,]+)/gi)];
@@ -714,17 +743,19 @@ app.get("/api/font-standards", (req, res) => {
           factors.push({ id: m[1], name: m[2].trim() });
         });
 
-        const nameMatch = prompt.match(/נתון מתכון בשם ["']([^"']+)["']/);
-        const recipeName = nameMatch ? nameMatch[1] : '';
-        const recipeNameLower = recipeName.toLowerCase();
+        const introSection = prompt.split(/קטגורי[וֹת]/i)[0] || prompt;
+        const introLower = introSection.toLowerCase();
+
+        const nameMatch = prompt.match(/נתון מתכון בשם ["']([^"']+)["']/) || prompt.match(/בשם\s+["']([^"']+)["']/);
+        const recipeName = nameMatch ? nameMatch[1] : 'מנה';
 
         let selectedCategory = categories[0]?.id || "";
         let highestScore = 0;
         categories.forEach(c => {
           let score = 0;
-          const keywords = c.name.split(/[\s,]+/);
+          const keywords = c.name.split(/[\s,()/]+/);
           keywords.forEach(kw => {
-            if (kw.length > 1 && recipeNameLower.includes(kw.toLowerCase())) {
+            if (kw.length > 1 && introLower.includes(kw.toLowerCase())) {
               score += 10;
             }
           });
@@ -738,9 +769,9 @@ app.get("/api/font-standards", (req, res) => {
         let highestFacScore = 0;
         factors.forEach(f => {
           let score = 0;
-          const keywords = f.name.split(/[\s,]+/);
+          const keywords = f.name.split(/[\s,()/]+/);
           keywords.forEach(kw => {
-            if (kw.length > 1 && recipeNameLower.includes(kw.toLowerCase())) {
+            if (kw.length > 1 && introLower.includes(kw.toLowerCase())) {
               score += 10;
             }
           });
@@ -754,7 +785,7 @@ app.get("/api/font-standards", (req, res) => {
           text: JSON.stringify({
             categoryId: selectedCategory,
             cookingFactorId: selectedCookingFactor,
-            reasoning: `קטגוריה מומלצת מקומית בהתאמת מילות מפתח עבור "${recipeName}".`
+            reasoning: `קטגוריה מומלצת מקומית בהתאמת מילות מפתח עבור ${recipeName}.`
           })
         };
       }
@@ -789,12 +820,12 @@ app.get("/api/font-standards", (req, res) => {
 
       res.json({ text: result.text });
     } catch (error: any) {
-      console.warn("[Gemini API Error] Falling back to local heuristic analyzer:", error.message || error);
+      console.log("[Gemini API Support] Local heuristic analyzer fallback triggered:", error.message || error);
       try {
         const fbResult = getLocalHeuristicFallback();
         res.json(fbResult);
       } catch (fbErr: any) {
-        console.error("Local fallback failed:", fbErr);
+        console.log("Local fallback failed info:", fbErr);
         res.status(500).json({ error: error.message || "AI Analysis failed" });
       }
     }
@@ -924,7 +955,7 @@ app.get("/api/font-standards", (req, res) => {
 
       res.json(JSON.parse(result.text));
     } catch (error: any) {
-      console.warn("[Gemini ShelfLife Error] Falling back to local shelf-life heuristic:", error.message || error);
+      console.log("[Gemini ShelfLife Support] Local shelf-life heuristic fallback triggered:", error.message || error);
       try {
         res.json(getLocalShelfLifeFallback());
       } catch (fbErr: any) {
@@ -1020,7 +1051,7 @@ app.get("/api/font-standards", (req, res) => {
 
       res.json(JSON.parse(result.text));
     } catch (error: any) {
-      console.warn("[Gemini Packaging Error] Falling back to local packaging heuristic:", error.message || error);
+      console.log("[Gemini Packaging Support] Local packaging heuristic fallback triggered:", error.message || error);
       try {
         res.json(getLocalPackagingFallback());
       } catch (fbErr: any) {

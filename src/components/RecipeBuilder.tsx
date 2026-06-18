@@ -390,6 +390,10 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
   const [netWeight, setNetWeight] = useState<number | undefined>(undefined);
   const [selectedCookingFactorId, setSelectedCookingFactorId] = useState<string>('');
   const [selectedFoodCategoryId, setSelectedFoodCategoryId] = useState<string>('');
+  const [servingFoodCategoryId, setServingFoodCategoryId] = useState<string>('');
+  const [servingCookingFactorId, setServingCookingFactorId] = useState<string>('');
+  const [servingNetWeight, setServingNetWeight] = useState<number | undefined>(undefined);
+  const [isServingAiLoading, setIsServingAiLoading] = useState(false);
   const [selectedIngredients, setSelectedIngredients] = useState<RecipeIngredient[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [searchCategory, setSearchCategory] = useState<string>('הכל');
@@ -397,12 +401,21 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
   const [isFilterPopoverOpen, setIsFilterPopoverOpen] = useState<boolean>(false);
   const [isSaving, setIsSaving] = useState(false);
   const [showNutrientsSummary, setShowNutrientsSummary] = useState(false);
-  const [showCalculationDetails, setShowCalculationDetails] = useState<{ nutrientId: string, label: string, unit: string, targetWeight?: number } | null>(null);
+  const [showCalculationDetails, setShowCalculationDetails] = useState<{ nutrientId: string, label: string, unit: string, targetWeight?: number, type?: 'base' | 'serving' } | null>(null);
   const [servingSizes, setServingSizes] = useState<CustomServing[]>([]);
   const [newServingDesc, setNewServingDesc] = useState('');
   const [newServingWeight, setNewServingWeight] = useState<number | undefined>(undefined);
   const [newServingNum, setNewServingNum] = useState<number | undefined>(undefined);
+  const [newServingIsScenario, setNewServingIsScenario] = useState<boolean>(true);
   const [currentServingInput, setCurrentServingInput] = useState<number>(100);
+  const activeServing = useMemo(() => {
+    if (currentServingInput === 100) return undefined;
+    return servingSizes.find(s => s.weight === currentServingInput);
+  }, [currentServingInput, servingSizes]);
+
+  const isScenarioActive = activeServing 
+    ? (!!activeServing.isServingScenario && selectedIngredients.some(ing => ing.isServingScenario)) 
+    : false;
   const [expandedIngredientIndices, setExpandedIngredientIndices] = useState<number[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [isAiLoading, setIsAiLoading] = useState(false);
@@ -415,6 +428,8 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
   const [manuallyOverriddenNutrients, setManuallyOverriddenNutrients] = useState<Set<string>>(new Set());
   const [useLabValues, setUseLabValues] = useState<Record<string, boolean>>({});
   const [labValues, setLabValues] = useState<Record<string, number>>({});
+  const [useServingLabValues, setUseServingLabValues] = useState<Record<string, boolean>>({});
+  const [servingLabValues, setServingLabValues] = useState<Record<string, number>>({});
   const [minimalMarkingValues, setMinimalMarkingValues] = useState<{ id: number; nutrient_name: string; minimal_marking_value: string }[]>([]);
   const [hasAutoSelectedForMarking, setHasAutoSelectedForMarking] = useState<Set<string>>(new Set());
   const [showNutritionLabel, setShowNutritionLabel] = useState(true);
@@ -1883,6 +1898,9 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
       setNetWeight(initialRecipe.netWeight);
       setSelectedCookingFactorId(initialRecipe.cooking_factor_id || '');
       setSelectedFoodCategoryId(initialRecipe.food_category_id || '');
+      setServingCookingFactorId(initialRecipe.serving_cooking_factor_id || '');
+      setServingFoodCategoryId(initialRecipe.serving_food_category_id || '');
+      setServingNetWeight(initialRecipe.serving_net_weight);
       setIsCompositeIngredient(!!initialRecipe.isCompositeIngredient);
       setLinkedFoodId(initialRecipe.linkedFoodId);
       setStatus(initialRecipe.status || 'draft');
@@ -1950,6 +1968,8 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
         setCalorieCalculationMethod(initialRecipe.labelConfig.calorieCalculationMethod || 'standard');
         setUseLabValues(initialRecipe.labelConfig.useLabValues || {});
         setLabValues(initialRecipe.labelConfig.labValues || {});
+        setUseServingLabValues(initialRecipe.labelConfig.useServingLabValues || {});
+        setServingLabValues(initialRecipe.labelConfig.servingLabValues || {});
       }
       setContainsAllergens(initialRecipe.containsAllergens || (initialRecipe as any).contains_allergens || []);
       setMayContainAllergens(initialRecipe.mayContainAllergens || (initialRecipe as any).may_contain_allergens || []);
@@ -2102,6 +2122,79 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
     }
   }, [selectedCookingFactorId, selectedFoodCategoryId, totalWeight, cookingFactors, foodCategories, selectedIngredients]);
 
+  const baseRecipeNet = useMemo(() => {
+    return netWeight || totalWeight;
+  }, [netWeight, totalWeight]);
+
+  const servingScenarioIngredientsGross = useMemo(() => {
+    return selectedIngredients
+      .filter(ing => ing.isServingScenario)
+      .reduce((sum, ing) => sum + (ing.weight || 0), 0);
+  }, [selectedIngredients]);
+
+  // Gross weight of serving scenario is basic recipe net + gross of serving scenario ingredients per user request
+  const servingGross = useMemo(() => {
+    return baseRecipeNet + servingScenarioIngredientsGross;
+  }, [baseRecipeNet, servingScenarioIngredientsGross]);
+
+  const servingLossGrams = useMemo(() => {
+    const currentServingNet = servingNetWeight !== undefined ? servingNetWeight : servingGross;
+    return Math.max(0, Math.round(servingGross - currentServingNet));
+  }, [servingGross, servingNetWeight]);
+
+  const servingLossPercentage = useMemo(() => {
+    if (servingScenarioIngredientsGross <= 0) return 0;
+    return Math.round((servingLossGrams / servingScenarioIngredientsGross) * 100);
+  }, [servingScenarioIngredientsGross, servingLossGrams]);
+
+  // Keep a ref to track when dependencies change so we can update default `servingNetWeight`
+  const prevServingDepsRef = useRef({ baseRecipeNet, servingScenarioIngredientsGross });
+  useEffect(() => {
+    const prev = prevServingDepsRef.current;
+    
+    const isFactorSelected = !!servingCookingFactorId && cookingFactors.find(f => f.id === servingCookingFactorId)?.yield_factor !== 1;
+    
+    if (
+      isFactorSelected ||
+      servingNetWeight === undefined ||
+      servingNetWeight === prev.baseRecipeNet + prev.servingScenarioIngredientsGross
+    ) {
+      if (!isFactorSelected) {
+        setServingNetWeight(baseRecipeNet + servingScenarioIngredientsGross);
+      }
+    }
+    
+    prevServingDepsRef.current = { baseRecipeNet, servingScenarioIngredientsGross };
+  }, [baseRecipeNet, servingScenarioIngredientsGross, servingCookingFactorId, cookingFactors]);
+
+  // Automatically calculate servingNetWeight based on factors/evaporation, but keep user manual overrides
+  useEffect(() => {
+    let newServingNetWeight = servingNetWeight;
+    
+    // 1. If Cooking Factor is selected, it takes priority
+    if (servingCookingFactorId && servingScenarioIngredientsGross > 0) {
+      const factor = cookingFactors.find(f => f.id === servingCookingFactorId);
+      if (factor) {
+        newServingNetWeight = Math.round(baseRecipeNet + (servingScenarioIngredientsGross * factor.yield_factor));
+      }
+    } 
+    // 2. If no Cooking Factor, but Category has evaporation factor
+    else if (servingFoodCategoryId && servingScenarioIngredientsGross > 0) {
+      const category = foodCategories.find(c => c.id === servingFoodCategoryId);
+      if (category?.evaporation_factor !== undefined) {
+         const totalWaterServing = selectedIngredients.filter(ing => ing.isServingScenario).reduce((sum, ing) => sum + (ing.weight * (ing.water_100g || 0) / 150), 0);
+         // Divide by 100 (corrected standard formula math)
+         const correctedTotalWaterServing = selectedIngredients.filter(ing => ing.isServingScenario).reduce((sum, ing) => sum + (ing.weight * (ing.water_100g || 0) / 100), 0);
+         const waterLossServing = correctedTotalWaterServing * category.evaporation_factor;
+         newServingNetWeight = Math.round(baseRecipeNet + (servingScenarioIngredientsGross - waterLossServing));
+      }
+    }
+
+    if (newServingNetWeight !== undefined && newServingNetWeight !== servingNetWeight) {
+      setServingNetWeight(newServingNetWeight);
+    }
+  }, [servingCookingFactorId, servingFoodCategoryId, servingScenarioIngredientsGross, baseRecipeNet, cookingFactors, foodCategories, selectedIngredients, servingNetWeight]);
+
   // Automatically calculate total weight whenever ingredients change
   useEffect(() => {
     const calculatedWeight = selectedIngredients
@@ -2205,7 +2298,6 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
       const nextContains = [...containsAllergens];
       const nextMayContain = [...mayContainAllergens];
       const nextExplanations = { ...allergenExplanations };
-      const warnedAllergens = new Set<string>();
 
       selectedIngredients.forEach(ing => {
         // 1. Keyword analysis
@@ -2292,15 +2384,17 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
           }
 
           subIds.forEach(subId => {
-            if (!nextContains.includes(subId)) {
-              nextContains.push(subId);
-              const mcIdx = nextMayContain.indexOf(subId);
-              if (mcIdx !== -1) nextMayContain.splice(mcIdx, 1);
-              
-              nextExplanations[subId] = {
-                source: 'ingredient',
-                explanation: `הרכיב "${ing.nameHe}" מוגדר במערכת כמכיל אלרגן זה`
-              };
+            if (expandedAllergens.some(a => a.id === subId)) {
+              if (!nextContains.includes(subId)) {
+                nextContains.push(subId);
+                const mcIdx = nextMayContain.indexOf(subId);
+                if (mcIdx !== -1) nextMayContain.splice(mcIdx, 1);
+                
+                nextExplanations[subId] = {
+                  source: 'database',
+                  explanation: `סומן במפרט חומרי הגלם עבור הרכיב: "${ing.nameHe}"`
+                };
+              }
             }
           });
         });
@@ -2330,31 +2424,24 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
           }
 
           subIds.forEach(subId => {
-            if (nextContains.includes(subId)) {
-              if (!warnedAllergens.has(subId)) {
-                warnedAllergens.add(subId);
-                const resolved = expandedAllergens.find(a => a.id === subId);
-                const nameHe = resolved ? resolved.name_he : subId;
-                alert(`האלרגן "${nameHe}" ברכיב "${ing.nameHe}" כבר מוגדר ב"מכיל", לכן לא ניתן לסמן אותו גם ברגישות "עלול להכיל".`);
+            if (expandedAllergens.some(a => a.id === subId)) {
+              if (!nextContains.includes(subId) && !nextMayContain.includes(subId)) {
+                nextMayContain.push(subId);
+                nextExplanations[subId] = {
+                  source: 'database',
+                  explanation: `סומן כעלול להכיל במפרט עבור הרכיב: "${ing.nameHe}"`
+                };
               }
-              return;
-            }
-            if (!nextContains.includes(subId) && !nextMayContain.includes(subId)) {
-              nextMayContain.push(subId);
-              nextExplanations[subId] = {
-                source: 'ingredient',
-                explanation: `הצהרת ספק: הרכיב "${ing.nameHe}" עלול להכיל אלרגן זה`
-              };
             }
           });
         });
       });
 
-      setContainsAllergens(nextContains);
-      setMayContainAllergens(nextMayContain);
+      setContainsAllergens(Array.from(new Set(nextContains)));
+      setMayContainAllergens(Array.from(new Set(nextMayContain)));
       setAllergenExplanations(nextExplanations);
-    } catch (error) {
-      console.error("Allergen analysis failed:", error);
+    } catch (error: any) {
+      console.error("Allergen checklist analysis failed:", error);
     } finally {
       setIsAllergenAnalysisLoading(false);
     }
@@ -2367,63 +2454,31 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
     }
 
     setIsAiLoading(true);
+    setAiSuggestions({});
     setAiError(null);
     try {
-      const ingredientDetailsList = selectedIngredients.map(ing => {
-        const food = foods.find(f => f.id === ing.foodId);
-        const containsList = Array.from(new Set([
-          ...(food?.containsAllergens || []),
-          ...((ing as any).containsAllergens || []),
-          ...((ing as any).contains_allergens || [])
-        ]));
-        const mayContainList = Array.from(new Set([
-          ...(food?.mayContainAllergens || []),
-          ...((ing as any).mayContainAllergens || []),
-          ...((ing as any).may_contain_allergens || [])
-        ]));
+      const ingredientList = selectedIngredients.map(i => `${i.nameHe} (${i.weight}g)`).join(', ');
+      
+      const prompt = `You are a food safety team expert in Israel food labeling standard SI 1145.
+Analyze the following ingredient list and predict ALL potential allergens contained (contains) or potentially present by cross-contamination (may contain) according to Israeli Standard.
 
-        const containsNames = containsList
-          .map(id => {
-            const resolved = expandedAllergens.find(a => a.id === id);
-            return resolved ? resolved.name_he : id;
-          })
-          .filter(Boolean)
-          .join(', ');
-        const mayContainNames = mayContainList
-          .map(id => {
-            const resolved = expandedAllergens.find(a => a.id === id);
-            return resolved ? resolved.name_he : id;
-          })
-          .filter(Boolean)
-          .join(', ');
+Recipe: "${name}"
+Ingredients: ${ingredientList}
 
-        let detailStr = `- רכיב: "${ing.nameHe}"`;
-        if (containsNames) {
-          detailStr += ` (הגדרת רכיב - מכיל: ${containsNames})`;
-        }
-        if (mayContainNames) {
-          detailStr += ` (הגדרת רכיב - עלול להכיל: ${mayContainNames})`;
-        }
-        return detailStr;
-      }).join('\n');
+Standard Allergen Categories available in our database of allergens (id & name_he):
+${expandedAllergens.map(a => `- ${a.id}: ${a.name_he} (${a.group_name_he})`).join('\n')}
 
-      const prompt = `אתה מומחה רגולציה למזון לפי תקן ישראלי 1145.
-      נתח את רשימת הרכיבים הבאה עבור אלרגנים בהתאם לדרישות תקן 1145 והרשימה המקובלת בישראל (הדומה ל-Annex II האירופי).
-      
-      שים לב! חלק מהרכיבים כבר מוגדרים במאגר או על ידי המשתמש עם אלרגנים ספציפיים (מכיל / עלול להכיל). עליך להסתמך עליהם ולהכליל אותם בתוצאה הכללית של המתכון!
-      
-      רשימת הרכיבים וההגדרות שלהם:
-      ${ingredientDetailsList}
-      
-      עבור דגנים המכילים גלוטן ואגוזים, אל תחזיר את הקטגוריה הכללית, אלא סווג בדיוק לפי תתי-האלרגנים הספציפיים שהכי מתאימים לרכיב מרשימת המזהיים הבאה בלבד.
-      
-      זהה עבור כל רכיב איזה אלרגנים הוא מכיל או עלול להכיל. אם הגדרת הרכיב מראה שהוא מכיל או עלול להכיל אלרגן מסוים, עליך חובה להכליל את האלרגן הזה בתוצאת ה-JSON.
-      
-      החזר תוצאה במבנה JSON בלבד.
-      
-      מזהי אלרגנים (IDs) לשימוש (החזר את ה-ID המדויק מהרשימה מתחת):
-      ${expandedAllergens.map(a => `"${a.id}" (שם: ${a.name_he})`).join('\n')}
-      `;
+For each predicted allergen, provide a precise explanation in Hebrew indicating why it is flagged (e.g., matching ingredient names, synonyms, standard risks).
+Return a JSON object with the following schema:
+{
+  "contains": [
+    { "id": "allergen_id_from_above", "explanation": "הסבר מדוע מכיל בעברית" }
+  ],
+  "may_contain": [
+    { "id": "allergen_id_from_above", "explanation": "הסבר מדוע עלול להכיל בעברית" }
+  ]
+}
+Only output the raw valid JSON. Do not write anything outside the JSON.`;
 
       const responseSchema = {
         type: "OBJECT",
@@ -2458,7 +2513,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
       const responseText = result.text || '';
       const aiResult = extractJsonData(responseText);
 
-      const nextAiSuggestions: Record<string, { source: 'ai', explanation: string, type: 'contains' | 'may_contain' }> = {};
+      const nextAiSuggestions: Record<string, { source: 'ai' | 'database', explanation: string, type: 'contains' | 'may_contain' }> = {};
 
       aiResult.contains?.forEach((item: any) => {
         nextAiSuggestions[item.id] = { 
@@ -2555,58 +2610,20 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
           }
 
           subIds.forEach(subId => {
-            if (expandedAllergens.some(a => a.id === subId) && (!nextAiSuggestions[subId] || nextAiSuggestions[subId].type === 'may_contain')) {
-              nextAiSuggestions[subId] = {
-                source: 'ai',
-                explanation: `הגדרת הרכיב: הרכיב "${ing.nameHe}" סומן כעלול להכיל אלרגן זה`,
-                type: 'may_contain'
-              };
+            if (expandedAllergens.some(a => a.id === subId)) {
+              if (!nextAiSuggestions[subId]) {
+                nextAiSuggestions[subId] = {
+                  source: 'ai',
+                  explanation: `הגדרת הרכיב: הרכיב "${ing.nameHe}" סומן כעלול להכיל אלרגן זה`,
+                  type: 'may_contain'
+                };
+              }
             }
           });
         });
       });
 
       setAiSuggestions(nextAiSuggestions);
-
-      // Clear manual marker for these suggested ones so they show as AI recommended
-      const suggestedContains = Object.entries(nextAiSuggestions)
-        .filter(([_, data]) => data.type === 'contains')
-        .map(([id]) => id);
-      const suggestedMayContain = Object.entries(nextAiSuggestions)
-        .filter(([_, data]) => data.type === 'may_contain')
-        .map(([id]) => id);
-
-      setManuallySelectedAllergens(prev => {
-        const next = new Set(prev);
-        suggestedContains.forEach(id => next.delete(id));
-        suggestedMayContain.forEach(id => next.delete(id));
-        return next;
-      });
-
-      if (suggestedContains.length === 0 && suggestedMayContain.length === 0) {
-        setAllergenAiMessage("שים לב: ניתוח ה-AI לא זיהה אלרגנים מומלצים על פי רכיבי המתכון הנוכחיים. באפשרותך לסמן אלרגנים ידנית ברשימה.");
-      } else {
-        setAllergenAiMessage(null);
-      }
-
-      // Auto-select AI suggested allergens
-      if (suggestedContains.length > 0 || suggestedMayContain.length > 0) {
-        setContainsAllergens(prev => {
-          const next = [...prev];
-          suggestedContains.forEach(id => {
-            if (!next.includes(id)) next.push(id);
-          });
-          return next;
-        });
-        setMayContainAllergens(prev => {
-          const next = [...prev];
-          suggestedMayContain.forEach(id => {
-            if (!next.includes(id) && !containsAllergens.includes(id)) next.push(id);
-          });
-          return next;
-        });
-      }
-
     } catch (error: any) {
       console.error("AI Allergen analysis failed:", error);
       const friendlyError = formatAiError(error);
@@ -2660,86 +2677,38 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
       8. 'ללא סוכר' (Sugar Free): <= 0.5g sugar per 100g.
       9. 'ללא תוספת סוכר' (No Added Sugar): Only if NO mono/di saccharides were added as ingredients.
       10. Choking Warning ('אזהרת חנק'): Mandatory for grapes, whole nuts (e.g., whole almonds, whole seeds, whole peanuts), seeds, popcorn, round candies, etc. for children under 5.
-          CRITICAL Israeli regulation rule: If the nuts or seeds are finely ground, of a powdered state, or pureed (for example, if the ingredients specify 'קמח שקדים' / almond flour, 'מחית שקדים' / almond paste/puree, 'אבקת שקדים' / almond powder, 'שקדים טחונים' / 'שקד טחון' / ground almonds, or any similar powdered or thoroughly mashed states of other nuts like peanuts/hazelnuts), then the allergen/nut is NOT in its whole form and does NOT represent a choking hazard for children under 5. In these cases, you MUST NOT trigger, recommend, or suggest the choking warning ('אזהרת חנק').
-      11. 'מכיל פנילאלנין' (Contains Phenylalanine): Required if Aspartame is present.
-      12. 'צבע מאכל' (Food Color): Check if any E-numbers are artificial colors.
-      13. 'חומר משמר' (Preservative): Check if any additives are preservatives.
-      
-      Instructions:
-      Identify which declarations apply (from the matching IDs provided above based on SI 1145).
-      Return a JSON array of objects. Each object must have "id" (the exact declaration ID string) and "explanation" (the reason why it applies, in Hebrew).
-      Only include matching/applicable declarations in the array. If no declarations apply, return an empty array: [].
+          CRITICAL Israeli regulation rule: If the nuts or seeds are finely ground, of a powdered state, or pureed (for example, if the ingredients specify 'קמח שקדים' / almond flour, 'מחית שקדים' / almond paste/puree, 'אבקת שקדים' / almond powder, 'שקדים טחונים' / 'שקד טחון' / ground almonds, or any similar powdered or thoroughly mashed states of other nuts like peanuts/hazelnuts), then the allergen/nut is NOT a choking hazard. Do not recommend Choking Warning in this ground case.
+          
+      Your response must be JSON format only with recommended declaration IDs and explanations. No markdown except the raw JSON itself.
+      JSON output format:
+      {
+        "suggestions": {
+          "declaration_id_1": "explanation_1",
+          "declaration_id_2": "explanation_2"
+        }
+      }
       `;
 
-      const responseSchema = {
-        type: "ARRAY",
-        items: {
-          type: "OBJECT",
-          properties: {
-            id: { 
-              type: "STRING", 
-              description: "The declaration ID that applies. MUST be selected from the IDs provided above." 
-            },
-            explanation: { 
-              type: "STRING", 
-              description: "The explanation why this declaration is recommended based on SI 1145, in Hebrew." 
-            }
-          },
-          required: ["id", "explanation"]
-        }
-      };
-
-      const result = await callAiAnalyze(prompt, { responseSchema });
-      const responseText = result.text || '[]';
-      const parsedData = extractJsonData(responseText);
-      
-      const suggestions: Record<string, string> = {};
-      if (Array.isArray(parsedData)) {
-        parsedData.forEach((item: any) => {
-          if (item && item.id) {
-            suggestions[item.id] = item.explanation || '';
-          }
-        });
-      } else if (parsedData && typeof parsedData === 'object') {
-        Object.entries(parsedData).forEach(([key, val]) => {
-          if (typeof val === 'string') {
-            suggestions[key] = val;
-          } else if (val && typeof val === 'object' && (val as any).explanation) {
-            suggestions[key] = (val as any).explanation;
-          }
-        });
-      }
-      
+      const aiResponse = await callAiAnalyze(prompt, { responseMimeType: "application/json" });
+      const suggestionsObj = JSON.parse(aiResponse.text || aiResponse.result || "{}");
+      const suggestions = suggestionsObj.suggestions || {};
       setDeclarationAiSuggestions(suggestions);
-      
+
+      // Auto-enable suggested declarations
       const suggestedIds = Object.keys(suggestions);
-
-      // Clear manual tracking for these AI suggested declarations so they display as AI recommended
-      setManuallySelectedDeclarations(prev => {
-        const next = new Set(prev);
-        suggestedIds.forEach(id => next.delete(id));
-        return next;
-      });
-
-      if (suggestedIds.length === 0) {
-        setDeclarationAiMessage("שים לב: ניתוח ה-AI לא מצא הצהרות מומלצות על פי רכיבי וערכי המתכון הנוכחיים. באפשרותך לסמן הצהרות ידנית ברשימה.");
-      } else {
-        setDeclarationAiMessage(null);
-      }
-      
-      // Auto-select suggested declarations
       if (suggestedIds.length > 0) {
         setSelectedDeclarations(prev => {
           const next = [...prev];
           suggestedIds.forEach(id => {
-            if (!next.includes(id)) next.push(id);
+            if (!next.includes(id)) {
+              next.push(id);
+            }
           });
           return next;
         });
       }
-
     } catch (error: any) {
-      console.error("AI Declaration analysis failed:", error);
+      console.error("AI Declarations analysis failed:", error);
       const friendlyError = formatAiError(error);
       setAiError(friendlyError);
       alert(friendlyError);
@@ -2748,24 +2717,14 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
     }
   };
 
-  const handleShowCalculationFromLabel = (label: string, weight: number) => {
-    let nutrientId = Object.keys(LABEL_TO_CODE).find(key => LABEL_TO_CODE[key] === label);
-    if (!nutrientId) {
-      const nutrient = ALL_NUTRIENTS.find(n => n.labelHe === label);
-      if (nutrient) nutrientId = nutrient.id;
-    }
-    
-    if (nutrientId) {
-       const nutrientDef = ALL_NUTRIENTS.find(n => n.id === nutrientId);
-       if (nutrientDef) {
-         setShowCalculationDetails({
-           nutrientId,
-           label: nutrientDef.labelHe,
-           unit: nutrientDef.unitHe,
-           targetWeight: weight
-         });
-       }
-    }
+    const handleShowCalculationFromLabel = (nutrientId: string, label: string, unit: string, targetWeight?: number, type?: 'base' | 'serving') => {
+    setShowCalculationDetails({
+      nutrientId,
+      label,
+      unit,
+      targetWeight,
+      type: type || 'base'
+    });
   };
 
   const renderCalculationModal = () => {
@@ -2775,52 +2734,240 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
     const nutrientDef = ALL_NUTRIENTS.find(n => n.id === nutrientId);
     if (!nutrientDef) return null;
 
-    // Calculate total raw weight and total nutrient value
-    const totalRawWeight = selectedIngredients.reduce((sum, ing) => sum + (ing.weight || 0), 0);
-    const totalNutrientValueRaw = selectedIngredients.reduce((sum, ing) => {
-      const n = ing.nutrients.find(nu => nu.code === nutrientId);
-      return sum + ((n?.value || 0) * (ing.weight || 0) / 100);
-    }, 0);
+    const isServing = showCalculationDetails.type === 'serving';
+
+    // 1. Define contributing elements, total weights, and nutrient values
+    const contributingItems: Array<{
+      nameHe: string;
+      weight: number;
+      valuePer100g: number;
+      contrib: number;
+      isBaseRecipeRow?: boolean;
+    }> = [];
+
+    let totalRawWeight = 0;
+    let totalNutrientValueRaw = 0;
+    let currentNetWeight = 0;
+    let weightLostMessage = "";
+
+    // Helper to calculate base recipe nutrient amount after the base's cooking/water loss
+    const baseWeightLost = totalWeight - (netWeight || totalWeight);
+    const afterAmountBase = nutrientId === 'water_g' 
+      ? Math.max(0, (nutrientsSummary[nutrientId] || 0) - baseWeightLost) 
+      : (nutrientsSummary[nutrientId] || 0);
+
+    if (isServing) {
+      // --- Serving Scenario Calculations ---
+      const baseNetWeight = netWeight || totalWeight;
+      // Use manual lab override if set for the base, otherwise use calculated final base density
+      const baseValuePer100g = useLabValues[nutrientId] && labValues[nutrientId] !== undefined
+        ? (labValues[nutrientId] || 0)
+        : (effectiveNutrients100g[nutrientId] || 0);
+      const baseContrib = (baseNetWeight * baseValuePer100g) / 100;
+
+      // Add the Base Recipe as a single unified item
+      contributingItems.push({
+        nameHe: "מתכון בסיסי (מוגמר, אחרי בישול/איבוד מים)",
+        weight: baseNetWeight,
+        valuePer100g: baseValuePer100g,
+        contrib: baseContrib,
+        isBaseRecipeRow: true,
+      });
+
+      // Add each individual serving scenario ingredient
+      const servingIngredients = selectedIngredients.filter(ing => ing.isServingScenario);
+      servingIngredients.forEach(ing => {
+        const n = ing.nutrients.find(nu => nu.code === nutrientId);
+        const valPer100 = n?.value || 0;
+        const contrib = (valPer100 * (ing.weight || 0)) / 100;
+        contributingItems.push({
+          nameHe: ing.nameHe,
+          weight: ing.weight || 0,
+          valuePer100g: valPer100,
+          contrib: contrib
+        });
+      });
+
+      totalRawWeight = baseNetWeight + servingIngredients.reduce((sum, ing) => sum + (ing.weight || 0), 0);
+      totalNutrientValueRaw = baseContrib + servingIngredients.reduce((sum, ing) => {
+        const n = ing.nutrients.find(nu => nu.code === nutrientId);
+        return sum + (((n?.value || 0) * (ing.weight || 0)) / 100);
+      }, 0);
+
+      currentNetWeight = servingNetWeight !== undefined ? servingNetWeight : totalRawWeight;
+      const weightLost = totalRawWeight - currentNetWeight;
+      weightLostMessage = weightLost > 0
+        ? ` הפער של ${Math.abs(weightLost).toFixed(0)} גרם (כ-${(((Math.abs(weightLost))/totalRawWeight)*100).toFixed(1)}%) נובע מאיבוד או ספיחת נוזלים בתרחיש המנה.`
+        : " משקל המנה הסופי זהה למשקל רכיבי המנה.";
+    } else {
+      // --- Base Recipe Calculations ---
+      const baseIngredients = selectedIngredients.filter(ing => !ing.isServingScenario);
+      baseIngredients.forEach(ing => {
+        const n = ing.nutrients.find(nu => nu.code === nutrientId);
+        const valPer100 = n?.value || 0;
+        const contrib = (valPer100 * (ing.weight || 0)) / 100;
+        contributingItems.push({
+          nameHe: ing.nameHe,
+          weight: ing.weight || 0,
+          valuePer100g: valPer100,
+          contrib: contrib
+        });
+      });
+
+      totalRawWeight = baseIngredients.reduce((sum, ing) => sum + (ing.weight || 0), 0);
+      totalNutrientValueRaw = baseIngredients.reduce((sum, ing) => {
+        const n = ing.nutrients.find(nu => nu.code === nutrientId);
+        return sum + (((n?.value || 0) * (ing.weight || 0)) / 100);
+      }, 0);
+
+      currentNetWeight = netWeight || totalWeight;
+      const weightLost = totalWeight - currentNetWeight;
+      weightLostMessage = totalWeight !== currentNetWeight
+        ? ` הפער של ${Math.abs(weightLost).toFixed(0)} גרם (כ-${(((Math.abs(weightLost))/totalRawWeight)*100).toFixed(1)}%) נובע מאיבוד או ספיחת נוזלים, דבר המשנה את ריכוז הערכים ל-100 גרם מוגמר.`
+        : " משקל המוצר הסופי זהה למשקל חומרי הגלם.";
+    }
 
     const rawValuePer100 = totalRawWeight > 0 ? (totalNutrientValueRaw / totalRawWeight) * 100 : 0;
     
-    // We already have totalWeight and netWeight in scope
-    const currentNetWeight = netWeight || totalWeight;
     let afterAmount = totalNutrientValueRaw;
     if (nutrientId === 'water_g') {
-      const weightLost = totalWeight - currentNetWeight;
+      const weightLost = totalRawWeight - currentNetWeight;
       afterAmount = Math.max(0, totalNutrientValueRaw - weightLost);
     }
     const finalValuePer100 = currentNetWeight > 0 ? (afterAmount * 100 / currentNetWeight) : rawValuePer100;
 
-    const actualDisplayValue = useLabValues[nutrientId] ? (labValues[nutrientId] || 0) : finalValuePer100;
+    const modalUsesLabOverride = isServing ? useServingLabValues[nutrientId] : useLabValues[nutrientId];
+    const modalLabValue = isServing ? (servingLabValues[nutrientId] || 0) : (labValues[nutrientId] || 0);
+
+    const actualDisplayValue = modalUsesLabOverride ? modalLabValue : finalValuePer100;
     const targetWeight = showCalculationDetails.targetWeight || 100;
     const finalValueInTarget = (actualDisplayValue * targetWeight) / 100;
 
-    const defaultFactor = 100 / (netWeight || totalWeight || 1);
-    
-    // Theoretical (without lab values, but with weight loss) values per 100g:
-    const theoryProtein = (nutrientsSummary['protein_g'] || 0) * defaultFactor;
-    const theoryFat = (nutrientsSummary['fat_g'] || 0) * defaultFactor;
-    const theoryCarbs = (nutrientsSummary['carbs_g'] || 0) * defaultFactor;
-    const theoryFiber = (nutrientsSummary['fiber_g'] || 0) * defaultFactor;
-    const theoryAlcohol = (nutrientsSummary['alcohol_g'] || 0) * defaultFactor;
-    const theoryPolyols = (nutrientsSummary['sugar_alcohols_g'] || 0) * defaultFactor;
+    // Helper functions for dynamic theoretical and actual Atwater calculations in step 3
+    const getNutrientTheoreticalValue100g = (nutId: string) => {
+      if (isServing) {
+        // base recipe amount (theoretical, without base lab values, but with base weight loss)
+        const baseWLost = totalWeight - (netWeight || totalWeight);
+        const afterAmtBase = nutId === 'water_g' 
+          ? Math.max(0, (nutrientsSummary[nutId] || 0) - baseWLost) 
+          : (nutrientsSummary[nutId] || 0);
+
+        // plus serving ingredients
+        const servingIngredientsNutrientRaw = selectedIngredients
+          .filter(ing => ing.isServingScenario)
+          .reduce((sum, ing) => {
+            const n = ing.nutrients.find(nu => nu.code === nutId);
+            return sum + (n ? (n.value * ing.weight / 100) : 0);
+          }, 0);
+
+        const rawTotalServingScenario = afterAmtBase + servingIngredientsNutrientRaw;
+        const servingGrossWeight = (netWeight || totalWeight) + selectedIngredients
+          .filter(ing => ing.isServingScenario)
+          .reduce((sum, ing) => sum + ing.weight, 0);
+
+        const servingFinalNetWeight = servingNetWeight !== undefined ? servingNetWeight : servingGrossWeight;
+        const servingWLost = Math.max(0, servingGrossWeight - servingFinalNetWeight);
+
+        const finalTotalServingScenario = nutId === 'water_g' 
+          ? Math.max(0, rawTotalServingScenario - servingWLost) 
+          : rawTotalServingScenario;
+
+        return servingFinalNetWeight > 0 ? (finalTotalServingScenario * 100 / servingFinalNetWeight) : 0;
+      } else {
+        const totalInRecipe = nutrientsSummary[nutId] || 0;
+        let afterAmt = totalInRecipe;
+        if (nutId === 'water_g') {
+          const baseWLost = totalWeight - (netWeight || totalWeight);
+          afterAmt = Math.max(0, totalInRecipe - baseWLost);
+        }
+        return (netWeight || totalWeight) > 0 ? (afterAmt * 100 / (netWeight || totalWeight)) : 0;
+      }
+    };
+
+    // For Atwater parameters, we use the active calculation type ('serving' vs 'base')
+    const useServingForAtwater = isServing;
+
+    const getNutrientTheoreticalValue100gForAtwater = (nutId: string) => {
+      if (useServingForAtwater) {
+        // base recipe amount (theoretical, without base lab values, but with base weight loss)
+        const baseWLost = totalWeight - (netWeight || totalWeight);
+        const afterAmtBase = nutId === 'water_g' 
+          ? Math.max(0, (nutrientsSummary[nutId] || 0) - baseWLost) 
+          : (nutrientsSummary[nutId] || 0);
+
+        // plus serving ingredients
+        const servingIngredientsNutrientRaw = selectedIngredients
+          .filter(ing => ing.isServingScenario)
+          .reduce((sum, ing) => {
+            const n = ing.nutrients.find(nu => nu.code === nutId);
+            return sum + (n ? (n.value * ing.weight / 100) : 0);
+          }, 0);
+
+        const rawTotalServingScenario = afterAmtBase + servingIngredientsNutrientRaw;
+        const servingGrossWeight = (netWeight || totalWeight) + selectedIngredients
+          .filter(ing => ing.isServingScenario)
+          .reduce((sum, ing) => sum + ing.weight, 0);
+
+        const servingFinalNetWeight = servingNetWeight !== undefined ? servingNetWeight : servingGrossWeight;
+        const TensorWLost = Math.max(0, servingGrossWeight - servingFinalNetWeight);
+
+        const finalTotalServingScenario = nutId === 'water_g' 
+          ? Math.max(0, rawTotalServingScenario - TensorWLost) 
+          : rawTotalServingScenario;
+
+        return servingFinalNetWeight > 0 ? (finalTotalServingScenario * 100 / servingFinalNetWeight) : 0;
+      } else {
+        const totalInRecipe = nutrientsSummary[nutId] || 0;
+        let afterAmt = totalInRecipe;
+        if (nutId === 'water_g') {
+          const baseWLost = totalWeight - (netWeight || totalWeight);
+          afterAmt = Math.max(0, totalInRecipe - baseWLost);
+        }
+        return (netWeight || totalWeight) > 0 ? (afterAmt * 100 / (netWeight || totalWeight)) : 0;
+      }
+    };
+
+    const getNutrientActualValue100gForAtwater = (nutId: string) => {
+      if (useServingForAtwater) {
+        if (useServingLabValues[nutId] && servingLabValues[nutId] !== undefined) {
+          return servingLabValues[nutId];
+        }
+        return getNutrientTheoreticalValue100gForAtwater(nutId);
+      } else {
+        return effectiveNutrients100g[nutId] || 0;
+      }
+    };
+
+    // Theoretical Atwater parameters
+    const theoryProtein = getNutrientTheoreticalValue100gForAtwater('protein_g');
+    const theoryFat = getNutrientTheoreticalValue100gForAtwater('fat_g');
+    const theoryCarbs = getNutrientTheoreticalValue100gForAtwater('carbs_g');
+    const theoryFiber = getNutrientTheoreticalValue100gForAtwater('fiber_g');
+    const theoryAlcohol = getNutrientTheoreticalValue100gForAtwater('alcohol_g');
+    const theoryPolyols = getNutrientTheoreticalValue100gForAtwater('sugar_alcohols_g');
 
     const theoryFormulatedEnergy = (theoryProtein * 4) + (Math.max(0, theoryCarbs - theoryPolyols) * 4) + (theoryFat * 9) + (theoryPolyols * 2.4) + (theoryAlcohol * 7) + (theoryFiber * 2);
 
-    const actualProtein = effectiveNutrients100g['protein_g'] || 0;
-    const actualFat = effectiveNutrients100g['fat_g'] || 0;
-    const actualCarbs = effectiveNutrients100g['carbs_g'] || 0;
-    const actualFiber = effectiveNutrients100g['fiber_g'] || 0;
-    const actualAlcohol = effectiveNutrients100g['alcohol_g'] || 0;
-    const actualPolyols = effectiveNutrients100g['sugar_alcohols_g'] || 0;
+    // Actual Atwater parameters
+    const actualProtein = getNutrientActualValue100gForAtwater('protein_g');
+    const actualFat = getNutrientActualValue100gForAtwater('fat_g');
+    const actualCarbs = getNutrientActualValue100gForAtwater('carbs_g');
+    const actualFiber = getNutrientActualValue100gForAtwater('fiber_g');
+    const actualAlcohol = getNutrientActualValue100gForAtwater('alcohol_g');
+    const actualPolyols = getNutrientActualValue100gForAtwater('sugar_alcohols_g');
 
     const actualFormulatedEnergy = (actualProtein * 4) + (Math.max(0, actualCarbs - actualPolyols) * 4) + (actualFat * 9) + (actualPolyols * 2.4) + (actualAlcohol * 7) + (actualFiber * 2);
 
-    const hasMacroLabValues = !!(useLabValues['protein_g'] || useLabValues['fat_g'] || useLabValues['carbs_g'] || useLabValues['fiber_g'] || useLabValues['sugar_alcohols_g'] || useLabValues['alcohol_g']);
+    const hasMacroLabValues = useServingForAtwater 
+      ? !!(useServingLabValues['protein_g'] || useServingLabValues['fat_g'] || useServingLabValues['carbs_g'] || useServingLabValues['fiber_g'] || useServingLabValues['sugar_alcohols_g'] || useServingLabValues['alcohol_g'])
+      : !!(useLabValues['protein_g'] || useLabValues['fat_g'] || useLabValues['carbs_g'] || useLabValues['fiber_g'] || useLabValues['sugar_alcohols_g'] || useLabValues['alcohol_g']);
+
     const isEnergyChanged = Math.abs(actualFormulatedEnergy - theoryFormulatedEnergy) > 0.05;
     const energyDiffPct = theoryFormulatedEnergy > 0 ? ((actualFormulatedEnergy - theoryFormulatedEnergy) / theoryFormulatedEnergy * 100) : 0;
+
+    const labelBefore = useServingForAtwater ? "לפני תהליך הכנת מנה (ל-100ג')" : "לפני הכנה (ל-100ג')";
+    const labelAfter = useServingForAtwater ? "אחרי תהליך הכנת מנה (תיאורטי)" : "אחרי הכנה (תיאורטי)";
+    const labelOverride = useServingForAtwater ? "ערך מעבדה למנה (סופי)" : "בדיקת מעבדה (סופי)";
 
     return createPortal(
       <div className="fixed inset-0 z-[100000] flex items-center justify-center p-4 bg-stone-900/60 backdrop-blur-sm shadow-2xl" onClick={() => setShowCalculationDetails(null)}>
@@ -2838,9 +2985,11 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
               </div>
               <div>
                 <h3 className="text-2xl font-black tracking-tight font-sans">
-                  פירוט חישוב: {showCalculationDetails.label}
+                  פירוט חישוב: {showCalculationDetails.label} {isServing ? " (תרחיש מנה)" : " (מתכון בסיסי)"}
                 </h3>
-                <p className="text-emerald-400 font-bold text-xs uppercase tracking-widest mt-1 font-sans">אנליזה מלאה: לפני ואחרי הכנה</p>
+                <p className="text-emerald-400 font-bold text-xs uppercase tracking-widest mt-1 font-sans">
+                  {isServing ? "אנליזה מלאה עבור תרחיש למנה" : "אנליזה מלאה עבור מתכון הבסיס"}
+                </p>
               </div>
             </div>
             <button 
@@ -2857,7 +3006,9 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
             <section className="space-y-4 text-right font-sans">
               <div className="flex items-center gap-3 text-emerald-600">
                 <div className="flex items-center justify-center w-8 h-8 rounded-full bg-emerald-100 font-black text-xs">1</div>
-                <h4 className="font-black text-lg">תרומת חומרי גלם (לפני הכנה)</h4>
+                <h4 className="font-black text-lg">
+                  {isServing ? "תרומת רכיבים בתרחיש מנה (כולל מתכון הבסיס)" : "תרומת חומרי גלם (לפני הכנה)"}
+                </h4>
               </div>
               <div className="bg-stone-50 rounded-[2rem] border border-stone-200 overflow-hidden shadow-sm">
                 <table className="w-full text-right text-sm border-collapse font-sans">
@@ -2870,16 +3021,21 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-stone-100 font-sans">
-                    {selectedIngredients.map((ing, idx) => {
-                      const n = ing.nutrients.find(nu => nu.code === nutrientId);
-                      const contrib = ((n?.value || 0) * (ing.weight || 0) / 100);
+                    {contributingItems.map((item, idx) => {
                       return (
-                        <tr key={`calculation-ing-${ing.id || idx}-${idx}-${ing.instanceId}`} className="hover:bg-white transition-colors">
-                          <td className="p-4 font-bold text-stone-700 font-sans">{ing.nameHe}</td>
-                          <td className="p-4 text-center font-mono text-stone-400">{ing.weight}</td>
-                          <td className="p-4 text-center font-mono text-stone-400">{(n?.value || 0).toFixed(1)}</td>
+                        <tr key={`calculation-item-${idx}`} className={item.isBaseRecipeRow ? "bg-amber-50/50 hover:bg-amber-100/50 transition-colors" : "hover:bg-white transition-colors"}>
+                          <td className="p-4 font-bold text-stone-700 font-sans">
+                            {item.nameHe}
+                            {item.isBaseRecipeRow && (
+                              <span className="mr-2 text-[10px] text-amber-800 bg-amber-150 px-1.5 py-0.5 rounded font-black">
+                                מתכון בסיס
+                              </span>
+                            )}
+                          </td>
+                          <td className="p-4 text-center font-mono text-stone-400 font-bold">{item.weight.toFixed(1)}</td>
+                          <td className="p-4 text-center font-mono text-stone-400">{item.valuePer100g.toFixed(1)}</td>
                           <td className="p-4 text-center font-black text-emerald-600 font-mono">
-                            {contrib.toFixed(2)}
+                            {item.contrib.toFixed(2)}
                           </td>
                         </tr>
                       );
@@ -2887,8 +3043,10 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                   </tbody>
                   <tfoot className="bg-emerald-50/50 font-black border-t-2 border-emerald-100 font-sans">
                     <tr className="font-sans">
-                      <td className="p-4 text-emerald-900 font-bold font-sans">סיכום ביניים (ברוטו)</td>
-                      <td className="p-4 text-center text-emerald-900 font-mono font-bold">{totalRawWeight}</td>
+                      <td className="p-4 text-emerald-900 font-bold font-sans">
+                        {isServing ? "סיכום ביניים לתרחיש (ברוטו)" : "סיכום ביניים (ברוטו)"}
+                      </td>
+                      <td className="p-4 text-center text-emerald-900 font-mono font-bold">{totalRawWeight.toFixed(1)}</td>
                       <td className="p-4 text-center text-stone-300 font-bold">-</td>
                       <td className="p-4 text-center text-emerald-700 bg-emerald-100/50 font-mono font-black">
                         {totalNutrientValueRaw.toFixed(2)} {showCalculationDetails.unit}
@@ -2905,27 +3063,27 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                 <div className="flex items-center justify-center w-8 h-8 rounded-full bg-blue-100 font-black text-xs">2</div>
                 <h4 className="font-black text-lg">שקלול יחסי והשוואה</h4>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
+              <div className={`grid grid-cols-1 sm:grid-cols-2 ${nutrientId === 'energy_kcal' ? 'lg:grid-cols-4' : 'md:grid-cols-3'} gap-4`}>
                 <div className="p-6 bg-stone-50 rounded-[2rem] border border-stone-200 flex flex-col items-center justify-center space-y-2">
-                  <p className="text-[10px] font-black text-stone-400 uppercase tracking-widest">לפני הכנה (ל-100ג')</p>
+                  <p className="text-[10px] font-black text-stone-400 uppercase tracking-widest">{labelBefore}</p>
                   <div className="flex items-end gap-1">
                     <span className="text-2xl font-black text-stone-700">{formatNutrientValue(rawValuePer100)}</span>
                     <span className="text-xs font-bold text-stone-400 mb-1">{showCalculationDetails.unit}</span>
                   </div>
                 </div>
                 <div className="p-6 bg-blue-50/50 rounded-[2rem] border border-blue-250 flex flex-col items-center justify-center space-y-2 relative overflow-hidden">
-                  <p className="text-[10px] font-black text-blue-400 uppercase tracking-widest">אחרי הכנה (תיאורטי)</p>
+                  <p className="text-[10px] font-black text-blue-400 uppercase tracking-widest">{labelAfter}</p>
                   <div className="flex items-end gap-1">
                     <span className="text-2xl font-black text-blue-700 drop-shadow-sm">{formatNutrientValue(finalValuePer100)}</span>
                     <span className="text-xs font-bold text-blue-400 mb-1">{showCalculationDetails.unit}</span>
                   </div>
                 </div>
-                {useLabValues[nutrientId] ? (
+                {modalUsesLabOverride ? (
                   <div className="p-6 bg-indigo-50 rounded-[2rem] border border-indigo-200 flex flex-col items-center justify-center space-y-2 relative overflow-hidden ring-4 ring-indigo-550/15">
                     <div className="absolute top-0 right-0 px-2.5 py-0.5 bg-indigo-600 text-white text-[9px] font-black uppercase tracking-tighter rounded-bl-xl shadow-md">פעיל בסימון</div>
-                    <p className="text-[10px] font-black text-indigo-400 uppercase tracking-widest">בדיקת מעבדה (סופי)</p>
+                    <p className="text-[10px] font-black text-indigo-400 uppercase tracking-widest">{labelOverride}</p>
                     <div className="flex items-end gap-1">
-                      <span className="text-2xl font-black text-indigo-700 drop-shadow-sm">{labValues[nutrientId]?.toFixed(1)}</span>
+                      <span className="text-2xl font-black text-indigo-700 drop-shadow-sm">{modalLabValue.toFixed(1)}</span>
                       <span className="text-xs font-bold text-indigo-400 mb-1">{showCalculationDetails.unit}</span>
                     </div>
                   </div>
@@ -2941,53 +3099,164 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                     </div>
                   )
                 )}
+
+                {nutrientId === 'energy_kcal' && (
+                  <div className="p-6 bg-amber-50 rounded-[2rem] border border-amber-250 flex flex-col items-center justify-center space-y-2 relative overflow-hidden ring-4 ring-amber-500/15 animate-in fade-in zoom-in-95 duration-200">
+                    <div className="absolute top-0 right-0 px-2.5 py-0.5 bg-amber-600 text-white text-[9px] font-black uppercase tracking-tighter rounded-bl-xl shadow-md">נוסחת Atwater</div>
+                    <p className="text-[10px] font-black text-amber-500 uppercase tracking-widest text-center">
+                      {currentServingInput !== 100 
+                        ? `אנרגיה במנה (${activeServing?.description || 'מנה נבחרת'} - ${currentServingInput}ג')` 
+                        : "אנרגיה ל-100ג' (Atwater)"}
+                    </p>
+                    <div className="flex items-end gap-1">
+                      <span className="text-2xl font-black text-amber-700 drop-shadow-sm">
+                        {formatNutrientValue((actualFormulatedEnergy * currentServingInput) / 100)}
+                      </span>
+                      <span className="text-xs font-bold text-amber-400 mb-1">{showCalculationDetails.unit}</span>
+                    </div>
+                  </div>
+                )}
               </div>
 
-              {targetWeight !== 100 && useLabValues[nutrientId] && (
+              {targetWeight !== 100 && modalUsesLabOverride && (
                 <div className="p-4 bg-emerald-50 rounded-2xl border border-emerald-250 flex items-center justify-between text-xs font-sans mt-4">
-                  <span className="font-extrabold text-emerald-950">ערך משוקלל במנה מוגמרת ({targetWeight} גרם) המבוסס על נתוני מעבדה:</span>
+                  <span className="font-extrabold text-emerald-950">
+                    {isServing 
+                      ? `ערך משוקלל במנה מוגמרת (${targetWeight} גרם) המבוסס על נתוני מעבדה לתרחיש:`
+                      : `ערך משוקלל במנה מוגמרת (${targetWeight} גרם) המבוסס על נתוני מעבדה:`}
+                  </span>
                   <span className="font-black text-emerald-700 bg-white px-2.5 py-1 rounded border border-emerald-100 shadow-sm">{finalValueInTarget.toFixed(1)} {showCalculationDetails.unit}</span>
                 </div>
               )}
 
-              <div className="p-5 bg-amber-50 rounded-2xl border border-amber-100 text-[11px] text-amber-700 font-bold leading-relaxed flex gap-4 shadow-sm font-sans mt-4">
-                <Info className="w-6 h-6 shrink-0 text-amber-500" />
-                <p>
-                  הערך הסופי מחושב על בסיס המשקל המוגמר ({currentNetWeight.toFixed(0)} גרם). 
-                  {currentNetWeight !== totalRawWeight ? (
-                    ` הפער של ${(Math.abs(currentNetWeight - totalRawWeight)).toFixed(0)} גרם (כ-${(((Math.abs(currentNetWeight - totalRawWeight))/totalRawWeight)*100).toFixed(1)}%) נובע מאיבוד או ספיחת נוזלים, דבר המשנה את ריכוז הערכים ל-100 גרם מוגמר.`
-                  ) : (
-                    " משקל המוצר הסופי זהה למשקל חומרי הגלם."
-                  )}
-                </p>
+              {nutrientId === 'energy_kcal' && (
+                <div className="p-4 bg-amber-50/50 rounded-2xl border border-amber-200 flex items-start gap-4 text-xs font-sans mt-4">
+                  <Info className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                  <div className="space-y-1 text-right">
+                    <p className="font-extrabold text-amber-950">
+                      חישוב מנה מוגמרת לפי נוסחת Atwater מבוסס על המנה הנבחרת באופציה "חישוב לפי מנה ודילול תווית":
+                    </p>
+                    <p className="text-amber-800 font-medium leading-relaxed">
+                      המנה הפעילה בתווית המורחבת: <strong className="font-black">"{activeServing?.description || 'מנה חופשית'}"</strong> במשקל של <strong className="font-black">{currentServingInput} גרם</strong>. 
+                      ערך האנרגיה ל-100 גרם מוגמר על פי נוסחת Atwater (הסבר מפורט מופיע מטה) הוא <strong className="font-black">{Math.round(actualFormulatedEnergy)} קק"ל</strong>, ולכן למנה הנבחרת הערך הוא <strong className="font-black">{Math.round((actualFormulatedEnergy * currentServingInput) / 100)} קק"ל</strong>.
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {/* Detailed professional explanation of the three calculations requested */}
+              <div className="bg-stone-50 rounded-[2rem] border border-stone-200 p-6 space-y-5 shadow-sm font-sans mt-6">
+                <div className="flex items-center gap-2.5 text-stone-800 font-black text-sm">
+                  <Info className="w-5 h-5 text-stone-500 shrink-0" />
+                  <span>הסבר מקצועי: כיצד מחושב השקלול וההשוואה?</span>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+                  {/* Total Contribution Box */}
+                  <div className="bg-white p-4.5 rounded-2xl border border-stone-150 space-y-2.5 flex flex-col justify-between">
+                    <div>
+                      <div className="flex items-center gap-2 text-emerald-700 font-black text-[12px] mb-1">
+                        <Plus className="w-4 h-4 shrink-0 text-emerald-500" />
+                        <span>1. סה"כ תמורה מהרכיבים</span>
+                      </div>
+                      <p className="text-stone-600 leading-relaxed text-[11px] font-medium">
+                        עבור כל רכיב במתכון, מחושב סך אב המזון שהוא תורם באופן יחסי למשקלו במוצר לפי הנוסחה:
+                        <span className="block mt-1.5 font-mono font-bold text-stone-800 bg-stone-50 p-1 rounded text-center text-[10px]" dir="ltr">
+                          (ערך ל-100ג' × משקל הרכיב) / 100
+                        </span>
+                      </p>
+                    </div>
+                    <p className="text-[10px] text-stone-400 font-semibold pt-2 border-t border-stone-100 mt-2 font-sans">
+                      {isServing 
+                        ? "בתרחיש למנה, מתכון הבסיס המוגמר נחשב כרכיב מפתח יחיד (הכולל את הריכוז שלו לאחר בישול), ומתווספת תרומת שאר רכיבי המנה."
+                        : "חישוב זה מתבצע לכל חומרי הגלם וסיכומו מספק את כמות הרכיב הכוללת בגרמים או קלוריות לכל משקל המתכון (ברוטו)."
+                      }
+                    </p>
+                  </div>
+
+                  {/* Relative Weighting Box */}
+                  <div className="bg-white p-4.5 rounded-2xl border border-stone-150 space-y-2.5 flex flex-col justify-between">
+                    <div>
+                      <div className="flex items-center gap-2 text-blue-700 font-black text-[12px] mb-1">
+                        <Scale className="w-4 h-4 shrink-0 text-blue-500" />
+                        <span>2. שקלול יחסי (לפני הכנה)</span>
+                      </div>
+                      <p className="text-stone-600 leading-relaxed text-[11px] font-medium">
+                        מייצג את הריכוז הממוצע המשוקלל של אב המזון ב-100 גרם של תערובת המוצר לפני שחל שינוי כלשהו במשקל:
+                        <span className="block mt-1.5 font-mono font-bold text-stone-800 bg-stone-50 p-1 rounded text-center text-[10px]" dir="ltr">
+                          (סה"כ תמורה / סך משקל ברוטו) × 100
+                        </span>
+                      </p>
+                    </div>
+                    <p className="text-[10px] text-stone-400 font-semibold pt-2 border-t border-stone-100 mt-2 font-sans">
+                      {isServing
+                        ? "נתון זה מציג את הריכוז היחסי בשלב המוצר הגולמי המשולב (כולל רכיבי המנה) לפני התנדפות או ספיחת המים בתהליך."
+                        : "הריכוז מבוסס על משקל חומרי הגלם בלבד ללא התחשבות בפקטור ייבוש, ספיגה או צמצום מים בתהליך הבישול."
+                      }
+                    </p>
+                  </div>
+
+                  {/* Comparison Box */}
+                  <div className="bg-white p-4.5 rounded-2xl border border-stone-150 space-y-2.5 flex flex-col justify-between">
+                    <div>
+                      <div className="flex items-center gap-2 text-indigo-700 font-black text-[12px] mb-1">
+                        <ArrowUpDown className="w-4 h-4 shrink-0 text-indigo-500" />
+                        <span>3. השוואה לפני/אחרי הכנה</span>
+                      </div>
+                      <p className="text-stone-600 leading-relaxed text-[11px] font-medium">
+                        אידוי מים במהלך בישול מקטין משקל נטו סופי ומעבה את שאר הערכים. המוהל קטן אך כמות הנוטריינטים קבועה:
+                        <span className="block mt-1.5 font-mono font-bold text-stone-800 bg-stone-50 p-1 rounded text-center text-[10px]" dir="ltr">
+                          (סך הכל תמורה / משקל מוגמר סופי) × 100
+                        </span>
+                      </p>
+                    </div>
+                    <p className="text-[10px] text-stone-400 font-semibold pt-2 border-t border-stone-100 mt-2 font-sans">
+                      {isServing
+                        ? "איבוד נוזלים מרוכז בתבשיל מעלה את ריכוז אבות המזון היבשים ל-100 גרם מנה בהשוואה לריכוז היחסי של חומרי הגלם."
+                        : "אידוי המים (ירידה במשקל נטו) מעלה את ריכוז אבות המזון היבשים ל-100 גרם של מוצר מוגמר."
+                      }
+                    </p>
+                  </div>
+                </div>
+
+                <div className="p-3 bg-amber-50 rounded-xl border border-amber-100 text-[10.5px] text-amber-800 font-bold leading-relaxed flex gap-2">
+                  <Info className="w-4.5 h-4.5 shrink-0 text-amber-500 mt-0.5" />
+                  <p>
+                    הערך הסופי מחושב על בסיס המשקל המוגמר ({currentNetWeight.toFixed(0)} גרם). 
+                    {weightLostMessage}
+                  </p>
+                </div>
               </div>
             </section>
 
-            {/* Step 3: Influence of Laboratory Values */}
-            {(hasMacroLabValues || useLabValues[nutrientId]) && (
+            {/* Step 3: Influence of Laboratory Values & Atwater Calculation */}
+            {(hasMacroLabValues || modalUsesLabOverride || nutrientId === 'energy_kcal') && (
               <section className="space-y-4 text-right mt-8">
                 <div className="flex items-center gap-3 text-indigo-600">
                   <div className="flex items-center justify-center w-8 h-8 rounded-full bg-indigo-100 font-black text-xs">3</div>
-                  <h4 className="font-black text-lg">שקלול השפעת בדיקות וערכי מעבדה</h4>
+                  <h4 className="font-black text-lg">
+                    {nutrientId === 'energy_kcal' 
+                      ? "חישוב ערך אנרגטי ונוסחת Atwater" 
+                      : (isServing ? "שקלול השפעת בדיקות וערכי מעבדה לתרחיש" : "שקלול השפעת בדיקות וערכי מעבדה")}
+                  </h4>
                 </div>
                 
                 <div className="p-6 bg-indigo-50/70 rounded-[2rem] border border-indigo-100 space-y-6 shadow-sm font-sans">
                   {/* Detailed Box for the overridden nutrient if applicable */}
-                  {useLabValues[nutrientId] && (
+                  {modalUsesLabOverride && (
                     <div className="bg-white p-5 rounded-2xl border border-indigo-150 space-y-3.5 shadow-sm">
                       <div className="flex items-center gap-2 text-indigo-950 font-black text-sm">
                         <Zap className="w-5 h-5 text-indigo-500" />
                         <span>השפעת בחירת ערך מעבדה עבור {showCalculationDetails.label}:</span>
                       </div>
                       <p className="text-xs text-stone-600 leading-relaxed">
-                        במקום להסתמך על תרומה תיאורטית של חומרי הגלם (<span className="font-bold text-stone-850 font-sans">{finalValuePer100.toFixed(1)} {showCalculationDetails.unit}</span>), נבחר להשתמש בתוצאה מתוקפת של 
-                        בדיקת מעבדה: <span className="font-black text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded border border-indigo-100">{labValues[nutrientId]?.toFixed(1)} {showCalculationDetails.unit}</span>.
+                        במקום להסתמך על תרומה תיאורטית של חומרי הגלם (<span className="font-bold text-stone-850 font-sans">{finalValuePer100.toFixed(1)} {showCalculationDetails.unit}</span>), נבחר להשתמש בתוצאה מתוקפת של בדיקת מעבדה: <span className="font-black text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded border border-indigo-100">{modalLabValue.toFixed(1)} {showCalculationDetails.unit}</span>.
                       </p>
                       
                       <div className="bg-indigo-50/50 p-3 rounded-xl flex items-center justify-between text-xs border border-indigo-100/50 font-bold text-indigo-950 font-sans">
                         <span>ההפרש בין ערך המעבדה לחישוב התיאורטי:</span>
-                        <span className={((labValues[nutrientId] || 0) - finalValuePer100) >= 0 ? "text-rose-600 font-bold" : "text-blue-600 font-bold"}>
-                          {((labValues[nutrientId] || 0) - finalValuePer100) >= 0 ? "+" : ""}{((labValues[nutrientId] || 0) - finalValuePer100).toFixed(1)} {showCalculationDetails.unit} ({((((labValues[nutrientId] || 0) - finalValuePer100) / (finalValuePer100 || 1)) * 100).toFixed(1)}%)
+                        <span className={(modalLabValue - finalValuePer100) >= 0 ? "text-rose-600 font-bold" : "text-blue-600 font-bold"}>
+                          {(modalLabValue - finalValuePer100) >= 0 ? "+" : ""}{(modalLabValue - finalValuePer100).toFixed(1)} {showCalculationDetails.unit} ({(( (modalLabValue - finalValuePer100) / (finalValuePer100 || 1) ) * 100).toFixed(1)}%)
                         </span>
                       </div>
                       <p className="text-[10.5px] text-stone-400 font-medium font-sans">
@@ -3029,7 +3298,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                               <td className="p-2 text-center font-mono font-extrabold text-stone-850">{actualProtein.toFixed(1)} ג'</td>
                               <td className="p-2 text-center font-mono font-black text-indigo-700 bg-indigo-50/10">{(actualProtein * 4).toFixed(1)} קק"ל</td>
                               <td className="p-2 text-center font-sans">
-                                {useLabValues['protein_g'] ? (
+                                {(useServingForAtwater ? useServingLabValues['protein_g'] : useLabValues['protein_g']) ? (
                                   <span className="bg-indigo-100 text-indigo-700 px-1.5 py-0.5 rounded text-[9px] font-black">מעבדה ידני</span>
                                 ) : (
                                   <span className="bg-stone-100 text-stone-500 px-1.5 py-0.5 rounded text-[9px]">חישוב תיאורטי</span>
@@ -3044,7 +3313,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                               <td className="p-2 text-center font-mono font-extrabold text-stone-850">{actualFat.toFixed(1)} ג'</td>
                               <td className="p-2 text-center font-mono font-black text-indigo-700 bg-indigo-50/10">{(actualFat * 9).toFixed(1)} קק"ל</td>
                               <td className="p-2 text-center font-sans">
-                                {useLabValues['fat_g'] ? (
+                                {(useServingForAtwater ? useServingLabValues['fat_g'] : useLabValues['fat_g']) ? (
                                   <span className="bg-indigo-100 text-indigo-700 px-1.5 py-0.5 rounded text-[9px] font-black">מעבדה ידני</span>
                                 ) : (
                                   <span className="bg-stone-100 text-stone-500 px-1.5 py-0.5 rounded text-[9px]">חישוב תיאורטי</span>
@@ -3059,7 +3328,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                               <td className="p-2 text-center font-mono font-extrabold text-stone-850">{Math.max(0, actualCarbs - actualPolyols).toFixed(1)} ג'</td>
                               <td className="p-2 text-center font-mono font-black text-indigo-700 bg-indigo-50/10">{(Math.max(0, actualCarbs - actualPolyols) * 4).toFixed(1)} קק"ל</td>
                               <td className="p-2 text-center font-sans font-sans">
-                                {useLabValues['carbs_g'] ? (
+                                {(useServingForAtwater ? useServingLabValues['carbs_g'] : useLabValues['carbs_g']) ? (
                                   <span className="bg-indigo-100 text-indigo-700 px-1.5 py-0.5 rounded text-[9px] font-black font-sans font-extrabold">מעבדה ידני</span>
                                 ) : (
                                   <span className="bg-stone-100 text-stone-500 px-1.5 py-0.5 rounded text-[9px] font-sans">חישוב תיאורטי</span>
@@ -3075,7 +3344,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                 <td className="p-2 text-center font-mono font-extrabold text-stone-850">{actualPolyols.toFixed(1)} ג'</td>
                                 <td className="p-2 text-center font-mono font-black text-indigo-700 bg-indigo-50/10">{(actualPolyols * 2.4).toFixed(1)} קק"ל</td>
                                 <td className="p-2 text-center font-sans">
-                                  {useLabValues['sugar_alcohols_g'] ? (
+                                  {(useServingForAtwater ? useServingLabValues['sugar_alcohols_g'] : useLabValues['sugar_alcohols_g']) ? (
                                     <span className="bg-indigo-100 text-indigo-700 px-1.5 py-0.5 rounded text-[9px] font-black font-sans font-extrabold">מעבדה ידני</span>
                                   ) : (
                                     <span className="bg-stone-100 text-stone-500 px-1.5 py-0.5 rounded text-[9px] font-sans">חישוב תיאורטי</span>
@@ -3092,7 +3361,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                 <td className="p-2 text-center font-mono font-extrabold text-stone-850">{actualFiber.toFixed(1)} ג'</td>
                                 <td className="p-2 text-center font-mono font-black text-indigo-700 bg-indigo-50/10">{(actualFiber * 2).toFixed(1)} קק"ל</td>
                                 <td className="p-2 text-center font-sans">
-                                  {useLabValues['fiber_g'] ? (
+                                  {(useServingForAtwater ? useServingLabValues['fiber_g'] : useLabValues['fiber_g']) ? (
                                     <span className="bg-indigo-100 text-indigo-700 px-1.5 py-0.5 rounded text-[9px] font-black">מעבדה ידני</span>
                                   ) : (
                                     <span className="bg-stone-100 text-stone-500 px-1.5 py-0.5 rounded text-[9px]">חישוב תיאורטי</span>
@@ -3109,7 +3378,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                 <td className="p-2 text-center font-mono font-extrabold text-stone-850">{actualAlcohol.toFixed(1)} ג'</td>
                                 <td className="p-2 text-center font-mono font-black text-indigo-700 bg-indigo-50/10">{(actualAlcohol * 7).toFixed(1)} קק"ל</td>
                                 <td className="p-2 text-center font-sans font-sans">
-                                  {useLabValues['alcohol_g'] ? (
+                                  {(useServingForAtwater ? useServingLabValues['alcohol_g'] : useLabValues['alcohol_g']) ? (
                                     <span className="bg-indigo-100 text-indigo-700 px-1.5 py-0.5 rounded text-[9px] font-black font-sans font-extrabold">מעבדה ידני</span>
                                   ) : (
                                     <span className="bg-stone-100 text-stone-500 px-1.5 py-0.5 rounded text-[9px] font-sans">חישוב תיאורטי</span>
@@ -3144,11 +3413,352 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                           </p>
                         </div>
                       )}
+
+                      {!isEnergyChanged && nutrientId === 'energy_kcal' && (
+                        <div className="mt-4 pt-3.5 border-t border-indigo-200/50 space-y-2.5 bg-indigo-50/50 p-3.5 rounded-2xl border border-indigo-150 font-sans">
+                          <div className="flex items-center justify-between text-xs font-sans">
+                            <span className="font-extrabold text-indigo-950">סה"כ אנרגיה מחושבת לפי נוסחת Atwater:</span>
+                            <span className="font-mono text-indigo-700 font-black bg-white px-2.5 py-1 rounded border border-indigo-100 shadow-sm">{Math.round(actualFormulatedEnergy)} קק"ל / 100ג'</span>
+                          </div>
+                          <div className="pt-2 border-t border-indigo-200 text-[11px] text-stone-600 font-medium leading-relaxed font-sans">
+                            <strong>על פי נוסחת Atwater:</strong> <span className="font-mono bg-stone-50/50 px-2 py-1 rounded font-black text-stone-800 text-xs inline-block mt-1" dir="ltr">{(actualProtein * 4).toFixed(1)} + {(Math.max(0, actualCarbs - actualPolyols) * 4).toFixed(1)} + {(actualFat * 9).toFixed(1)} {actualPolyols > 0 ? `+ ${(actualPolyols * 2.4).toFixed(1)}` : ''} {actualFiber > 0 ? `+ ${(actualFiber * 2).toFixed(1)}` : ''} {actualAlcohol > 0 ? `+ ${(actualAlcohol * 7).toFixed(1)}` : ''} = {actualFormulatedEnergy.toFixed(1)} קק"ל</span>
+                          </div>
+                          <p className="text-[10.5px] text-stone-500 font-medium leading-relaxed mt-1 font-sans">
+                            * על פי תקן ישראלי 1145, האנרגיה מחושבת לפי מקדמי המרה אלו (חלבון: 4, פחמימות מופחתות פוליאולים: 4, שומן: 9, פוליאולים: 2.4, סיבים: 2, אלכוהול: 7 קק"ל לכל גרם).
+                          </p>
+                        </div>
+                      )}
+
+                      {/* Specialized Energy Analysis & Formulas for Recipe vs. Serving - Pancake Batter Example */}
+                      {nutrientId === 'energy_kcal' && (
+                        <div className="bg-white p-6 rounded-3xl border border-amber-200 space-y-6 shadow-md mt-6 animate-in fade-in duration-300">
+                          <div className="flex items-center gap-2.5 text-amber-900 font-extrabold text-base border-b border-amber-100 pb-3">
+                            <Calculator className="w-6 h-6 text-amber-600 shrink-0" />
+                            <span>פירוט שלבי חישוב אנרגיה מקיף ומעמיק: מתכון בסיס מול תרחיש מנה</span>
+                          </div>
+                          
+                          <p className="text-xs text-stone-600 leading-relaxed font-semibold">
+                            במתכון כגון <strong>"אבקה להכנת בלילה לפנקייק"</strong>, קיימים הבדלים מהותיים בחישוב הערך האנרגטי בין <strong>מתכון הבסיסי (האבקה היבשה)</strong> לבין <strong>תרחיש המנה (הפנקייק המוכן לאכילה)</strong>. להלן הסבר שלב-אחר-שלב המלווה בנוסחאות ומציג בדיוק כיצד המערכת מחשבת את שני המצבים:
+                          </p>
+
+                          <div className="space-y-6">
+                            {/* Option 1: Base Recipe (מתכון בסיס) */}
+                            <div className="bg-stone-50 p-5 rounded-2xl border border-stone-200">
+                              <div className="flex items-center justify-between mb-3 border-b border-stone-150 pb-2">
+                                <span className="bg-stone-200 text-stone-800 text-[11px] font-black px-2.5 py-1 rounded-full">מצב א' • מתכון בסיס (לדוגמה: אבקה יבשה מרוכזת)</span>
+                                <span className="text-xs font-bold text-stone-400">אבקה ללא נוזלים / לפני בישול</span>
+                              </div>
+                              
+                              <div className="space-y-3.5 text-xs text-stone-700 leading-relaxed">
+                                <p>
+                                  במתכון הבסיס מחושב הערך ל-100 גרם של האבקה היבשה עצמה, המורכבת אך ורק מחומרי הגלם היבשים שהזנת (קמח, סוכר, חומרי התפחה וכו').
+                                </p>
+                                
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 bg-white p-4 rounded-xl border border-stone-150">
+                                  <div className="space-y-1.5 border-l border-stone-100 pl-3">
+                                    <span className="text-[11px] font-bold text-stone-500">1. סיר איסוף נוטריינטים (ברוטו)</span>
+                                    <p className="text-[10.5px] text-stone-600">
+                                      המערכת סוכמת את תרומת כל אבות המזון של חומרי הגלם בהתאם למשקלם במתכון:
+                                      <span className="block mt-1 font-mono text-[9.5px] bg-stone-50 p-1 rounded text-center font-bold" dir="ltr">
+                                        SUM((משקל רכיב × ערך ל-100ג' רכיב) / 100) = {totalNutrientValueRaw.toFixed(1)}
+                                      </span>
+                                    </p>
+                                  </div>
+                                  <div className="space-y-1.5 pr-1">
+                                    <span className="text-[11px] font-bold text-stone-500">2. משקל ייחוס ל-100 גרם אבקה</span>
+                                    <p className="text-[10.5px] text-stone-600">
+                                      מכיוון שהתערובת אינה עוברת אידוי מים במהלך הערבוב היבש, משקל המוצר המוגמר ({currentNetWeight.toFixed(0)} ג') זהה למשקל הברוטו היבש ({totalRawWeight.toFixed(0)} ג'):
+                                      <span className="block mt-1 font-mono text-[9.5px] bg-stone-50 p-1 rounded text-center font-bold" dir="ltr">
+                                        (סה"כ אב מזון / משקל {currentNetWeight.toFixed(0)}ג') × 100 = {finalValuePer100.toFixed(1)} יחידות
+                                      </span>
+                                    </p>
+                                  </div>
+                                </div>
+
+                                <div className="p-3.5 bg-amber-50 rounded-xl border border-amber-100 mt-2">
+                                  <span className="text-[11px] font-bold text-amber-900 block mb-1">נוסחת Atwater ל-100 גרם אבקת בסיס (הערכים בפועל לפרויקט):</span>
+                                  <p className="font-mono text-[10.5px] text-amber-800" dir="ltr">
+                                    Energy_Base(kcal) = (Protein × 4) + ((Carbs - Polyols) × 4) + (Fat × 9) + (Fiber × 2) + (Polyols × 2.4)<br />
+                                    = ({actualProtein.toFixed(1)} × 4) + ({Math.max(0, actualCarbs - actualPolyols).toFixed(1)} × 4) + ({actualFat.toFixed(1)} × 9) + ({actualFiber.toFixed(1)} × 2) + ({actualPolyols.toFixed(1)} × 2.4)<br />
+                                    = <strong className="font-black text-amber-950 font-sans">{actualFormulatedEnergy.toFixed(1)} קק"ל ל-100 גרם אבקת בסיס</strong>
+                                  </p>
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* Option 2: Serving Scenario (תרחיש מנה) */}
+                            <div className="bg-emerald-50/40 p-5 rounded-2xl border border-emerald-200">
+                              <div className="flex items-center justify-between mb-3 border-b border-emerald-150 pb-2">
+                                <span className="bg-emerald-600 text-white text-[11px] font-black px-2.5 py-1 rounded-full">מצב ב' • תרחיש מנה (לדוגמה: פנקייק מוגמר מוכן לאכילה)</span>
+                                <span className="text-xs font-bold text-emerald-600">הכנת בלילה רטובה + בישול ואיבוד נוזלים</span>
+                              </div>
+
+                              <div className="space-y-3.5 text-xs text-stone-700 leading-relaxed font-sans">
+                                <p>
+                                  בתרחיש המנה מחושב הערך של הפנקייק המוכן - המיוצר על ידי שילוב של אבקת הבסיס יחד עם נוזלים וחומרים נוספים, ולאחר מכן עובר טיגון/אפייה בשטח.
+                                </p>
+
+                                <div className="space-y-2.5 bg-white p-4 rounded-xl border border-emerald-100">
+                                  <div className="flex items-start gap-2">
+                                    <div className="w-5 h-5 bg-emerald-100 text-emerald-800 rounded-full flex items-center justify-center font-bold text-[10px] shrink-0 mt-0.5">1</div>
+                                    <div>
+                                      <span className="font-bold text-stone-800">מתכון הבסיס (האבקה) כרכיב מפתח:</span>
+                                      <p className="text-[10.5px] text-stone-600 mt-0.5 font-sans">
+                                        אבקת הבסיס משולבת כחומר גלם אחד (משקלה נגרר ממתכון הבסיס {isServing ? contributingItems.find(i => i.isBaseRecipeRow)?.weight.toFixed(0) : '100'} גרם) התורם את נוטריינטים שלו, ואליו מתווספים רכיבי המנה כגון מים, ביצים או חלב כפי שתקבע בבלילה.
+                                      </p>
+                                    </div>
+                                  </div>
+                                  <div className="flex items-start gap-2 border-t border-emerald-50/50 pt-2.5 mt-2.5">
+                                    <div className="w-5 h-5 bg-emerald-100 text-emerald-800 rounded-full flex items-center justify-center font-bold text-[10px] shrink-0 mt-0.5">2</div>
+                                    <div>
+                                      <span className="font-bold text-stone-800 font-sans">אידוי/התנדפות מים בתהליך הטיגון:</span>
+                                      <p className="text-[10.5px] text-stone-600 mt-0.5">
+                                        במהלך הטיגון, חלק ניכר מהמים מתאדה והבלילה מאבדת ממשקלה. סך משקל הבלילה יורד מ-{totalRawWeight.toFixed(0)} גרם ברוטו ל-{currentNetWeight.toFixed(0)} גרם מוגמר סופי בפנקייק.
+                                        איבוד מים זה גורם <strong>לריכוז (עיבוי קלורי ותזונתי)</strong> של אבות המזון היבשים לכל 100 גרם פנקייק מוגמר:
+                                        <span className="block mt-1.5 font-mono text-[9.5px]/relaxed bg-stone-50 p-1.5 rounded text-center font-bold font-sans" dir="ltr">
+                                          ריכוז חלבון לפנקייק מוגמר = (סה"כ חלבון בבלילה {totalNutrientValueRaw.toFixed(1)} ג' / משקל מוגמר {currentNetWeight.toFixed(0)} ג') × 100 = {actualProtein.toFixed(1)} ג'
+                                        </span>
+                                      </p>
+                                    </div>
+                                  </div>
+                                </div>
+
+                                <div className="p-3.5 bg-emerald-50 rounded-xl border border-emerald-200 mt-2">
+                                  <span className="text-[11px] font-bold text-emerald-900 block mb-1">נוסחת Atwater ל-100 גרם פנקייק מוגמר (מבוסס על הריכוזים לאחר אידוי):</span>
+                                  <p className="font-mono text-[10.5px] text-emerald-800" dir="ltr">
+                                    Energy_Pancake(kcal) = (Protein × 4) + ((Carbs - Polyols) × 4) + (Fat × 9) + (Fiber × 2) + (Polyols × 2.4)<br />
+                                    = ({actualProtein.toFixed(1)} × 4) + ({Math.max(0, actualCarbs - actualPolyols).toFixed(1)} × 4) + ({actualFat.toFixed(1)} × 9) + ({actualPolyols.toFixed(1)} × 2.4) + ({actualFiber.toFixed(1)} × 2)<br />
+                                    = <strong className="font-black text-emerald-950 font-sans">{actualFormulatedEnergy.toFixed(1)} קק"ל ל-100 גרם פנקייק מוגמר</strong>
+                                  </p>
+                                </div>
+
+                                <div className="p-4 bg-indigo-50 border border-indigo-150 rounded-2xl mt-3 flex items-start gap-2.5">
+                                  <Info className="w-5 h-5 text-indigo-500 shrink-0 mt-0.5" />
+                                  <div className="space-y-1">
+                                    <strong className="text-indigo-950 text-[11px] block font-sans">3. שקלול סופי למנת הפצה / צריכה ({currentServingInput} גרם):</strong>
+                                    <p className="text-[10.5px] text-indigo-900 leading-relaxed font-sans">
+                                      בתווית המזון, ערך האנרגיה לכל מנה (במקרה זה, {activeServing?.description || 'מנה מוגדרת'} במשקל {currentServingInput} גרם) מחושב באופן ישיר בריכוז היחסי של הפנקייק:
+                                      <span className="block mt-1.5 font-mono text-[10.5px] bg-white px-2.5 py-1 rounded border border-indigo-100 font-black inline-block" dir="ltr">
+                                        ({actualFormulatedEnergy.toFixed(1)} קק"ל × {currentServingInput} ג') / 100 = {((actualFormulatedEnergy * currentServingInput) / 100).toFixed(1)} קק"ל למנת פנקייק מוגמרת
+                                      </span>
+                                    </p>
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* Explicit explanation card answering why pancake powder is diluted vs cooked pancake */}
+                            <div className="p-4.5 bg-indigo-950 text-white rounded-2xl flex items-start gap-4 shadow-lg">
+                              <HelpCircle className="w-6 h-6 text-cyan-400 shrink-0 mt-0.5" />
+                              <div className="space-y-1 text-right font-sans">
+                                <span className="font-black text-xs text-cyan-400 uppercase tracking-widest block">מדוע חלה השתנות קלורית והפרש בדילול?</span>
+                                <p className="text-[11px]/relaxed text-stone-200">
+                                  <strong>אבקה להכנת בלילה לפנקייק</strong> הינה אבקה יבשה ומרוכזת קלורית מאוד (לרוב 300+ קק"ל ל-100 גרם) מפני שהיא נטולת מים לחלוטין. ברגע שמוסיפים חלב או מים ליצירת בלילה, רמת הלחות בבלילה עולה פלאים ולכן הערך הקלורי הממוצע ל-100 גרם בלילה רטובה <strong>צונח משמעותית</strong> (המים מדללים את הריכוז היחסי). במהלך הטיגון, חלק מהמים הללו מתאדים מחדש, מה שגורם לעלייה קלה חזרה בריכוז הקלורי ל-100 גרם מאכל מוגמר. המערכת מחשבת באופן מדויק מתמטית ופיזיקלית את משחקי הדילול והריכוז הללו בכל אחד משלבי ההכנה!
+                                </p>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
               </section>
             )}
+
+            {/* Step 4: Israeli Standards 1145 Rounding Rules */}
+            <section className="space-y-4 text-right mt-8 border-t border-stone-200 pt-6">
+              <div className="flex items-center gap-3 text-amber-600">
+                <div className="flex items-center justify-center w-8 h-8 rounded-full bg-amber-100 font-black text-xs">4</div>
+                <h4 className="font-black text-lg">חוקי עיגול ודרישות סימון (תקן ישראלי 1145)</h4>
+              </div>
+
+              <div className="bg-white rounded-[2rem] border border-amber-200 p-6 space-y-6 shadow-sm font-sans">
+                {/* Specific explanation for current nutrient */}
+                <div className="bg-amber-50/50 p-5 rounded-2xl border border-amber-100 space-y-3">
+                  <div className="flex items-center gap-2.5 text-amber-900 font-extrabold text-sm">
+                    <Scale className="w-5 h-5 text-amber-600 shrink-0" />
+                    <span>יישום העיגול עבור {showCalculationDetails.label}:</span>
+                  </div>
+                  <div className="text-xs text-stone-700 leading-relaxed space-y-2">
+                    <p>
+                      הערך המחושב המדויק ל-100 גרם מוצר מוגמר הוא <strong className="font-bold text-stone-900">{formatNutrientValue(actualDisplayValue)} {showCalculationDetails.unit}</strong>.
+                      {targetWeight !== 100 && (
+                        <span> ובמנה של <strong className="font-bold text-stone-900">{targetWeight} גרם</strong> הערך המדויק הוא <strong className="font-bold text-stone-900">{formatNutrientValue(finalValueInTarget)} {showCalculationDetails.unit}</strong>.</span>
+                      )}
+                    </p>
+                    
+                    {/* Detailed dynamic text depending on nutrient and value */}
+                    <div className="p-4 bg-white rounded-xl border border-amber-200/60 font-medium">
+                      {(() => {
+                        const val100 = actualDisplayValue;
+                        const valServing = finalValueInTarget;
+                        const labelHe = showCalculationDetails.label;
+                        
+                        // Let's analyze the exact rounding that was applied
+                        let ruleText100 = "";
+                        let ruleTextServing = "";
+                        
+                        if (['חלבונים', 'סך הפחמימות', 'סך השומנים', 'סוכרים', 'סיבים תזונתיים', 'רב-כהליים', 'עמילנים'].includes(labelHe)) {
+                          if (val100 < 0.5) {
+                            ruleText100 = `בשל היותו פחות מ-0.5 גרם, הוא מעוגל ל-0 גרם על גבי התווית.`;
+                          } else if (val100 <= 10) {
+                            ruleText100 = `בשל היותו בין 0.5 גרם ל-10 גרם, הוא מעוגל ל-0.1 גרם הקרוב ביותר (${(Math.round(val100 * 10) / 10).toFixed(1)} גרם).`;
+                          } else {
+                            ruleText100 = `בשל היותו מעל 10 גרם, הוא מעוגל למספר השלם הקרוב ביותר (${Math.round(val100)} גרם).`;
+                          }
+                          
+                          if (targetWeight !== 100) {
+                            if (valServing < 0.5) {
+                              ruleTextServing = `בשל היותו פחות מ-0.5 גרם במנה, הוא מעוגל ל-0 גרם בתווית המנה.`;
+                            } else if (valServing <= 10) {
+                              ruleTextServing = `בשל היותו בין 0.5 גרם ל-10 גרם במנה, הוא מעוגל ל-0.1 גרם הקרוב ביותר (${(Math.round(valServing * 10) / 10).toFixed(1)} גרם).`;
+                            } else {
+                              ruleTextServing = `בשל היותו מעל 10 גרם במנה, הוא מעוגל למספר השלם הקרוב ביותר (${Math.round(valServing)} גרם).`;
+                            }
+                          }
+                        } else if (labelHe === 'נתרן') {
+                          if (val100 < 5) {
+                            ruleText100 = `בשל היותו פחות מ-5 מ״ג, הוא מעוגל ל-0 מ״ג בתווית.`;
+                          } else if (val100 <= 120) {
+                            ruleText100 = `בשל היותו בין 5 מ״ג ל-120 מ״ג, הוא מעוגל ל-1 מ״ג הקרוב ביותר (${Math.round(val100)} מ״ג).`;
+                          } else {
+                            ruleText100 = `בשל היותו מעל 120 מ״ג, הוא מעוגל למרווח ה-5 מ״ג או 10 מ״ג הקרוב ביותר.`;
+                          }
+                          
+                          if (targetWeight !== 100) {
+                            if (valServing < 5) {
+                              ruleTextServing = `בשל היותו פחות מ-5 מ״ג במנה, הוא מעוגל ל-0 מ״ג בתווית המנה.`;
+                            } else if (valServing <= 120) {
+                              ruleTextServing = `בשל היותו בין 5 מ״ג ל-120 מ״ג במנה, הוא מעוגל ל-1 מ״ג הקרוב ביותר (${Math.round(valServing)} מ״ג).`;
+                            } else {
+                              ruleTextServing = `בשל היותו מעל 120 מ״ג במנה, הוא מעוגל למרווח ה-5 מ״ג או 10 מ״ג הקרוב במנה.`;
+                            }
+                          }
+                        } else if (labelHe === 'כולסטרול') {
+                          if (val100 <= 2.5) {
+                            ruleText100 = `בשל היותו שווה או פחות מ-2.5 מ״ג, הוא מעוגל ל-0 מ״ג בתווית.`;
+                          } else {
+                            ruleText100 = `בשל היותו מעל 2.5 מ״ג, הוא מעוגל ל-1 מ״ג הקרוב ביותר (${Math.round(val100)} מ״ג).`;
+                          }
+                          
+                          if (targetWeight !== 100) {
+                            if (valServing <= 2.5) {
+                              ruleTextServing = `בשל היותו שווה או פחות מ-2.5 מ״ג במנה, הוא מעוגל ל-0 מ״ג בתווית המנה.`;
+                            } else {
+                              ruleTextServing = `בשל היותו מעל 2.5 מ״ג במנה, הוא מעוגל ל-1 מ״ג הקרוב ביותר (${Math.round(valServing)} מ״ג).`;
+                            }
+                          }
+                        } else if (labelHe === 'אנרגיה' || labelHe === 'אנרגיה (קלוריות)') {
+                          ruleText100 = `אנרגיה מעוגלת תמיד למספר השלם הקרוב ביותר (${Math.round(val100)} קלוריות).`;
+                          if (targetWeight !== 100) {
+                            ruleTextServing = `אנרגיה במנה מעוגלת למספר השלם הקרוב ביותר (${Math.round(valServing)} קלוריות).`;
+                          }
+                        } else {
+                          ruleText100 = `מיושם כלל עיגול סטנדרטי על פי אופי הרכיב.`;
+                        }
+                        
+                        return (
+                          <div className="space-y-2 text-stone-800">
+                            <div><strong className="text-amber-900">ל-100 גרם:</strong> {ruleText100}</div>
+                            {targetWeight !== 100 && (
+                              <div className="mt-1.5 pt-1.5 border-t border-stone-100"><strong className="text-amber-900">למנה ({targetWeight} גרם):</strong> {ruleTextServing}</div>
+                            )}
+                          </div>
+                        );
+                      })()}
+                    </div>
+                  </div>
+                </div>
+
+                {/* General standards table */}
+                <div className="space-y-3 text-right">
+                  <h5 className="font-extrabold text-sm text-stone-850">טבלת חוקי עיגול תזונתיים רשמית (תקן 1145):</h5>
+                  <div className="overflow-x-auto rounded-2xl border border-stone-200">
+                    <table className="w-full text-right text-xs border-collapse">
+                      <thead>
+                        <tr className="bg-stone-50 border-b border-stone-200 text-stone-700 font-black">
+                          <th className="p-3">רכיב תזונתי</th>
+                          <th className="p-3 text-center">טווח ערך מחושב</th>
+                          <th className="p-3 text-center">כלל עיגול על פי ת"י 1145</th>
+                          <th className="p-3 text-center">דוגמת עיגול</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-stone-100 text-stone-600">
+                        {/* Macronutrients row */}
+                        <tr className="hover:bg-amber-50/20 transition-colors">
+                          <td className="p-3 font-bold text-stone-800">שומנים, פחמימות, חלבונים, סוכרים, סיבים, רב-כהליים</td>
+                          <td className="p-3 text-center text-[11px]">
+                            פחות מ-0.5 גרם<br/>
+                            0.5 עד 10 גרם<br/>
+                            מעל 10 גרם
+                          </td>
+                          <td className="p-3 text-center text-[11px]">
+                            מתעגל ל-0 גרם<br/>
+                            מעוגל ל-0.1 גרם הקרוב ביותר<br/>
+                            מעוגל ל-1 גרם הקרוב ביותר
+                          </td>
+                          <td className="p-3 text-center font-mono text-[11px]">
+                            0.24 גרם 🡠 <strong>0 גרם</strong><br/>
+                            1.26 גרם 🡠 <strong>1.3 גרם</strong><br/>
+                            12.4 גרם 🡠 <strong>12 גרם</strong>
+                          </td>
+                        </tr>
+                        {/* Sodium row */}
+                        <tr className="hover:bg-amber-50/20 transition-colors">
+                          <td className="p-3 font-bold text-stone-800">נתרן (סודיום)</td>
+                          <td className="p-3 text-center text-[11px]">
+                            פחות מ-5 מ״ג<br/>
+                            5 עד 120 מ״ג<br/>
+                            מעל 120 מ״ג
+                          </td>
+                          <td className="p-3 text-center text-[11px]">
+                            מתעגל ל-0 מ״ג<br/>
+                            מעוגל ל-1 מ״ג הקרוב ביותר<br/>
+                            מעוגל ל-5 מ״ג הקרובים ביותר
+                          </td>
+                          <td className="p-3 text-center font-mono text-[11px]">
+                            4.2 מ״ג 🡠 <strong>0 מ״ג</strong><br/>
+                            45.3 מ״ג 🡠 <strong>45 מ״ג</strong><br/>
+                            143 מ״ג 🡠 <strong>145 מ״ג</strong>
+                          </td>
+                        </tr>
+                        {/* Cholesterol row */}
+                        <tr className="hover:bg-amber-50/20 transition-colors">
+                          <td className="p-3 font-bold text-stone-800">כולסטרול</td>
+                          <td className="p-3 text-center text-[11px]">
+                            עד 2.5 מ״ג (כולל)<br/>
+                            מעל 2.5 מ״ג
+                          </td>
+                          <td className="p-3 text-center text-[11px]">
+                            מתעגל ל-0 מ״ג<br/>
+                            מעוגל ל-1 מ״ג הקרוב ביותר
+                          </td>
+                          <td className="p-3 text-center font-mono text-[11px]">
+                            2.4 מ״ג 🡠 <strong>0 מ״ג</strong><br/>
+                            12.3 מ״ג 🡠 <strong>12 מ״ג</strong>
+                          </td>
+                        </tr>
+                        {/* Energy row */}
+                        <tr className="hover:bg-amber-50/20 transition-colors">
+                          <td className="p-3 font-bold text-stone-800">אנרגיה (קלוריות)</td>
+                          <td className="p-3 text-center text-[11px]">כל ערך</td>
+                          <td className="p-3 text-center text-[11px]">מעוגל ל-1 קלוריה הקרובה (מספר שלם)</td>
+                          <td className="p-3 text-center font-mono text-[11px]">235.4 קק״ל 🡠 <strong>235 קק״ל</strong></td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                {/* Informative text about standard 1145 */}
+                <div className="p-3.5 bg-stone-50 rounded-xl border border-stone-200 text-[10.5px] leading-relaxed text-stone-500 font-medium">
+                  <p>
+                    * מטרת כללי העיגול בתקן ישראלי 1145 היא למנוע דימוי שגוי של דיוק מעבדתי מופרז (מכיוון שלחומרי גלם טבעיים יש שונות ביולוגית רבה), ולאפשר לצרכנים לקבל מידע פשוט, קריא וברור על הרכב המזון ללא שברי גרמים זניחים.
+                  </p>
+                </div>
+              </div>
+            </section>
           </div>
           
           <div className="p-8 bg-stone-50 border-t border-stone-200 flex justify-end">
@@ -3164,11 +3774,6 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
       document.body
     );
   };
-
-
-
-
-
   const renderPrepInstructionsModal = () => {
     if (!isPrepInstructionsOpen) return null;
 
@@ -3406,7 +4011,13 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
       subIngredients: food.subIngredients,
       isCompositeIngredient: food.isCompositeIngredient,
       showOnLabel: true,
-      isAdditive: false
+      isAdditive: false,
+      useConversion: false,
+      originalAmount: undefined,
+      originalUnit: 'g',
+      density: undefined,
+      originalConversionDetail: undefined,
+      previousManualWeight: weight
     };
     setSelectedIngredients(autoMarkQidForFeaturedIngredients([...selectedIngredients, newIng], name));
     setSearchTerm('');
@@ -3438,7 +4049,13 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
       showOnLabel: true,
       isAdditive: true,
       technologicalRole: additive.category_he || 'תוסף מזון',
-      eNumber: additive.e_number
+      eNumber: additive.e_number,
+      useConversion: false,
+      originalAmount: undefined,
+      originalUnit: 'g',
+      density: undefined,
+      originalConversionDetail: undefined,
+      previousManualWeight: weight
     };
     setSelectedIngredients(autoMarkQidForFeaturedIngredients([...selectedIngredients, newIng], name));
     setSearchTerm('');
@@ -3464,7 +4081,111 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
     const nextIngredients = selectedIngredients.map((ing, i) => {
       if (i !== index) return ing;
       const solids = weight * (1 - (ing.water_100g || 0) / 100);
-      return { ...ing, weight, solids };
+      return {
+        ...ing,
+        weight,
+        solids,
+        previousManualWeight: weight
+      };
+    });
+    setSelectedIngredients(nextIngredients);
+    setError(null);
+  };
+
+  const updateIngredientConversion = (
+    index: number,
+    useConversion: boolean,
+    amount: number | undefined,
+    unit: string | undefined,
+    density: number | undefined
+  ) => {
+    const nextIngredients = selectedIngredients.map((ing, i) => {
+      if (i !== index) return ing;
+
+      let newWeight = ing.weight;
+      let explanation = '';
+
+      if (useConversion) {
+        // Capture previous manual weight before applying/updating conversion
+        const prevWeight = ing.previousManualWeight !== undefined ? ing.previousManualWeight : ing.weight;
+
+        if (amount !== undefined && amount !== null && !isNaN(amount)) {
+          const unitValue = unit || 'g';
+          const dens = density !== undefined && density !== null ? density : 1.0;
+
+          switch (unitValue) {
+            case 'g':
+              newWeight = amount;
+              explanation = `${amount} ג׳`;
+              break;
+            case 'kg':
+              newWeight = amount * 1000;
+              explanation = `${amount} ק״ג * 1000 = ${newWeight} ג׳`;
+              break;
+            case 'ml':
+              newWeight = amount * dens;
+              explanation = `${amount} מ״ל * ${dens} (צפיפות) = ${newWeight.toFixed(1)} ג׳`;
+              break;
+            case 'l':
+              newWeight = amount * 1000 * dens;
+              explanation = `${amount} ליטר * 1000 * ${dens} (צפיפות) = ${newWeight.toFixed(1)} ג׳`;
+              break;
+            case 'cup': {
+              const ml = amount * 240;
+              newWeight = ml * dens;
+              explanation = `${amount} כוסות * 240 מ״ל * ${dens} = ${newWeight.toFixed(1)} ג׳`;
+              break;
+            }
+            case 'tbsp': {
+              const ml = amount * 15;
+              newWeight = ml * dens;
+              explanation = `${amount} כפות * 15 מ״ל * ${dens} = ${newWeight.toFixed(1)} ג׳`;
+              break;
+            }
+            case 'tsp': {
+              const ml = amount * 5;
+              newWeight = ml * dens;
+              explanation = `${amount} כפיות * 5 מ״ל * ${dens} = ${newWeight.toFixed(1)} ג׳`;
+              break;
+            }
+            default:
+              newWeight = amount;
+              explanation = `${amount} ג׳`;
+          }
+
+          newWeight = Math.round(newWeight * 100) / 100;
+        } else {
+          explanation = '—';
+        }
+
+        const solids = (newWeight || 0) * (1 - (ing.water_100g || 0) / 100);
+        return {
+          ...ing,
+          weight: newWeight,
+          solids,
+          useConversion: true,
+          previousManualWeight: prevWeight,
+          originalAmount: amount,
+          originalUnit: unit,
+          density,
+          originalConversionDetail: explanation
+        };
+      } else {
+        // Disabling conversion: restore the previous manual weight!
+        const restoredWeight = ing.previousManualWeight !== undefined ? ing.previousManualWeight : ing.weight;
+        const solids = (restoredWeight || 0) * (1 - (ing.water_100g || 0) / 100);
+        return {
+          ...ing,
+          weight: restoredWeight,
+          solids,
+          useConversion: false,
+          // We preserve the raw input fields so they stay saved for the user to view/re-edit
+          originalAmount: amount !== undefined ? amount : ing.originalAmount,
+          originalUnit: unit !== undefined ? unit : ing.originalUnit,
+          density: density !== undefined ? density : ing.density,
+          originalConversionDetail: undefined // clear formatting detail while not active
+        };
+      }
     });
     setSelectedIngredients(nextIngredients);
     setError(null);
@@ -3552,11 +4273,14 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
   }, [selectedIngredients]);
 
   const postDilutionNetWeight = useMemo(() => {
+    if (servingNetWeight !== undefined) {
+      return servingNetWeight;
+    }
     const servingScenarioWeightSum = selectedIngredients
       .filter(ing => ing.isServingScenario)
       .reduce((sum, ing) => sum + ing.weight, 0);
     return (netWeight || totalWeight) + servingScenarioWeightSum;
-  }, [selectedIngredients, netWeight, totalWeight]);
+  }, [selectedIngredients, netWeight, totalWeight, servingNetWeight]);
 
   const hasServingScenarioIngredients = useMemo(() => {
     return selectedIngredients.some(ing => ing.isServingScenario);
@@ -3615,9 +4339,14 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
       try {
         const response = await fetch('/api/minimal-marking-values');
         if (response.ok) {
-          const data = await response.json();
-          if (Array.isArray(data)) {
-            setMinimalMarkingValues(data);
+          const contentType = response.headers.get('content-type');
+          if (contentType && contentType.includes('application/json')) {
+            const data = await response.json();
+            if (Array.isArray(data)) {
+              setMinimalMarkingValues(data);
+            }
+          } else {
+            console.warn('Expected JSON response but received non-JSON:', contentType);
           }
         }
       } catch (err) {
@@ -3871,6 +4600,87 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
     };
   }, [effectiveNutrients100g, useLabValues, labValues]);
 
+  const getServingScenarioValuePer100g = (nutrientId: string): number => {
+    if (nutrientId === 'energy_kcal') {
+      if (useServingLabValues['energy_kcal'] && servingLabValues['energy_kcal'] !== undefined) {
+        return servingLabValues['energy_kcal'];
+      }
+      return calorieCalculationMethod === 'formulated' 
+        ? getServingScenarioFormulatedEnergy100g() 
+        : getServingScenarioStandardEnergy100g();
+    }
+
+    const baseNetWeight = netWeight || totalWeight;
+    const baseValuePer100g = useLabValues[nutrientId] && labValues[nutrientId] !== undefined
+      ? (labValues[nutrientId] || 0)
+      : (effectiveNutrients100g[nutrientId] || 0);
+    const baseContrib = (baseNetWeight * baseValuePer100g) / 100;
+
+    const servingIngredientsContrib = selectedIngredients
+      .filter(ing => ing.isServingScenario)
+      .reduce((sum, ing) => {
+        const n = ing.nutrients.find(nu => nu.code === nutrientId);
+        return sum + (n ? (n.value * (ing.weight || 0) / 100) : 0);
+      }, 0);
+
+    const totalNutrientValueRaw = baseContrib + servingIngredientsContrib;
+
+    const servingIngredientsGross = selectedIngredients
+      .filter(ing => ing.isServingScenario)
+      .reduce((sum, ing) => sum + (ing.weight || 0), 0);
+    const servingGrossWeight = baseNetWeight + servingIngredientsGross;
+
+    const currentServingNet = servingNetWeight !== undefined ? servingNetWeight : servingGrossWeight;
+
+    let afterAmount = totalNutrientValueRaw;
+    if (nutrientId === 'water_g') {
+      const weightLost = Math.max(0, servingGrossWeight - currentServingNet);
+      afterAmount = Math.max(0, totalNutrientValueRaw - weightLost);
+    }
+
+    const finalVal100 = currentServingNet > 0 ? (afterAmount * 100 / currentServingNet) : 0;
+    
+    if (useServingLabValues[nutrientId] && servingLabValues[nutrientId] !== undefined) {
+      return servingLabValues[nutrientId];
+    }
+    return finalVal100;
+  };
+
+  const getServingScenarioStandardEnergy100g = (): number => {
+    const baseNetWeight = netWeight || totalWeight;
+    const baseEnergy100g = effectiveNutrients100g['energy_kcal'] || 0;
+    const baseContrib = (baseNetWeight * baseEnergy100g) / 100;
+
+    const servingIngredientsContrib = selectedIngredients
+      .filter(ing => ing.isServingScenario)
+      .reduce((sum, ing) => {
+        const n = ing.nutrients.find(nu => nu.code === 'energy_kcal');
+        return sum + (n ? (n.value * (ing.weight || 0) / 100) : 0);
+      }, 0);
+
+    const totalEnergyRaw = baseContrib + servingIngredientsContrib;
+
+    const servingIngredientsGross = selectedIngredients
+      .filter(ing => ing.isServingScenario)
+      .reduce((sum, ing) => sum + (ing.weight || 0), 0);
+    const servingGrossWeight = baseNetWeight + servingIngredientsGross;
+
+    const currentServingNet = servingNetWeight !== undefined ? servingNetWeight : servingGrossWeight;
+
+    return currentServingNet > 0 ? (totalEnergyRaw * 100 / currentServingNet) : 0;
+  };
+
+  const getServingScenarioFormulatedEnergy100g = (): number => {
+    const protein = getServingScenarioValuePer100g('protein_g');
+    const fat = getServingScenarioValuePer100g('fat_g');
+    const carbs = getServingScenarioValuePer100g('carbs_g');
+    const fiber = getServingScenarioValuePer100g('fiber_g');
+    const alcohol = getServingScenarioValuePer100g('alcohol_g');
+    const polyols = getServingScenarioValuePer100g('sugar_alcohols_g');
+
+    return (protein * 4) + (Math.max(0, carbs - polyols) * 4) + (fat * 9) + (polyols * 2.4) + (alcohol * 7) + (fiber * 2);
+  };
+
   const calculateSummaryCustomCalories = () => {
     return calculateFormulatedTotal(nutrientsSummary);
   };
@@ -3891,13 +4701,29 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
     return unitMap[unit] || unit;
   };
 
-  const getLabelValue = (req: LabelRequirement, weight: number) => {
-    const getNutrientVal = (code: string) => (effectiveNutrients100g[code] || 0) * weight / 100;
+  const getLabelValue = (req: LabelRequirement, weight: number, colItemId?: string) => {
+    const matchingServing = colItemId ? servingSizes.find(s => s.id === colItemId) : undefined;
+    const isScenario = matchingServing ? !!matchingServing.isServingScenario : false;
+
+    const getNutrientVal = (code: string) => {
+      if (isScenario) {
+        return getServingScenarioValuePer100g(code) * weight / 100;
+      }
+      return (effectiveNutrients100g[code] || 0) * weight / 100;
+    };
 
     let rawValue = 0;
 
     if (req.item_he === 'אנרגיה (קלוריות)' || req.item_he === 'אנרגיה' || req.priority === 1) {
-      rawValue = (effectiveNutrients100g['energy_kcal'] || 0) * weight / 100;
+      if (isScenario) {
+        rawValue = (useServingLabValues['energy_kcal'] && servingLabValues['energy_kcal'] !== undefined)
+          ? servingLabValues['energy_kcal'] * weight / 100
+          : (calorieCalculationMethod === 'formulated' 
+              ? getServingScenarioFormulatedEnergy100g() 
+              : getServingScenarioStandardEnergy100g()) * weight / 100;
+      } else {
+        rawValue = (effectiveNutrients100g['energy_kcal'] || 0) * weight / 100;
+      }
     } else if (req.is_calculated) {
       if (req.item_he === 'כפיות סוכר') {
         const sugars = getNutrientVal('sugars_g');
@@ -4348,6 +5174,9 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
     if (netWeight !== initialRecipe.netWeight) return true;
     if (selectedCookingFactorId !== (initialRecipe.cooking_factor_id || '')) return true;
     if (selectedFoodCategoryId !== (initialRecipe.food_category_id || '')) return true;
+    if (servingCookingFactorId !== (initialRecipe.serving_cooking_factor_id || '')) return true;
+    if (servingFoodCategoryId !== (initialRecipe.serving_food_category_id || '')) return true;
+    if (servingNetWeight !== initialRecipe.serving_net_weight) return true;
     if (developmentStatus !== (initialRecipe.status || 'draft')) return true;
     if (isCompositeIngredient !== !!initialRecipe.isCompositeIngredient) return true;
     if (isLiquid !== !!initialRecipe.isLiquid) return true;
@@ -4501,7 +5330,9 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
           printPreparationInstructionsEnabled: isPrintPreparationInstructionsEnabled,
           calorieCalculationMethod: calorieCalculationMethod,
           useLabValues: useLabValues,
-          labValues: labValues
+          labValues: labValues,
+          useServingLabValues: useServingLabValues,
+          servingLabValues: servingLabValues
         },
         containsAllergens,
         mayContainAllergens,
@@ -4518,6 +5349,9 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
         labelInstructions,
         packagingWeightGrams,
         entities: recipeEntities,
+        serving_cooking_factor_id: servingCookingFactorId || null,
+        serving_food_category_id: servingFoodCategoryId || null,
+        serving_net_weight: servingNetWeight !== undefined ? servingNetWeight : null,
         useByDays,
         shelfLifeAfterOpeningDays,
         productDescription,
@@ -4661,6 +5495,79 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
       setAiError(formatAiError(err));
     } finally {
       setIsAiLoading(false);
+    }
+  };
+
+  const getServingAiRecommendations = async () => {
+    const servingIngs = selectedIngredients.filter(ing => ing.isServingScenario);
+    if (servingIngs.length === 0) {
+      alert('אין רכיבים שסומנו כתרחיש מנה כדי לקבל המלצות AI.');
+      return;
+    }
+
+    if (onAiAnalysisRun) {
+      const allowed = await onAiAnalysisRun();
+      if (!allowed) return;
+    }
+
+    setIsServingAiLoading(true);
+
+    try {
+      const ingredientsList = servingIngs.map(ing => ing.nameHe).join(', ');
+      const categoriesList = foodCategories.map(cat => `ID: ${cat.id}, Name: ${cat.category_name_he}`).join('\n');
+      const factorsList = cookingFactors.map(f => `ID: ${f.id}, Name: ${f.process_name_he}, Factor: ${f.yield_factor}`).join('\n');
+
+      const prompt = `
+        נתון תרחיש מנה להכנת מנה עם הרכיבים הבאים: ${ingredientsList}.
+        
+        אנא המלץ על קטגוריית המזון המתאימה ביותר ועל מקדם תהליך ההכנה והבישול המתאים ביותר מתוך הרשימות הבאות:
+        
+        קטגוריות מזון (משרד הבריאות - חובה לבחור מתוך הרשימה):
+        ${categoriesList}
+        
+        מקדמי תהליך הכנה (חובה לבחור מתוך הרשימה):
+        ${factorsList}
+        
+        החזר את התשובה בפורמט JSON בלבד.
+        
+        חשוב מאוד:
+        1. ב-categoryId חובה להשתמש ב-ID המדויק מתוך רשימת הקטגוריות שסופקה.
+        2. ב-cookingFactorId חובה להשתמש ב-ID המדויק מתוך רשימת המקדמים שסופקה.
+        3. אם אין התאמה טובה למקדם הכנה, החזר מחרוזת ריקה ב-cookingFactorId.
+      `;
+
+      const responseSchema = {
+        type: "OBJECT",
+        properties: {
+          categoryId: { type: "STRING" },
+          cookingFactorId: { type: "STRING" },
+          reasoning: { type: "STRING" }
+        },
+        required: ["categoryId", "cookingFactorId", "reasoning"]
+      };
+
+      const result = await callAiAnalyze(prompt, { responseSchema });
+      const text = result.text;
+      if (!text) throw new Error('Empty response from AI');
+      
+      const recommendation = extractJsonData(text);
+
+      if (recommendation.categoryId) {
+        setServingFoodCategoryId(recommendation.categoryId);
+      }
+      if (recommendation.cookingFactorId) {
+        setServingCookingFactorId(recommendation.cookingFactorId);
+      }
+      
+      if (recommendation.reasoning) {
+        console.log('AI Recommendation for serving scenario Reasoning:', recommendation.reasoning);
+      }
+
+    } catch (err: any) {
+      console.error('AI Recommendation for serving scenario failed:', err);
+      alert('שגיאה בקבלת המלצות בינה מלאכותית: ' + (err.message || err));
+    } finally {
+      setIsServingAiLoading(false);
     }
   };
 
@@ -5178,6 +6085,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                           expandedIngredientIndices={expandedIngredientIndices}
                           setExpandedIngredientIndices={setExpandedIngredientIndices}
                           updateIngredientWeight={updateIngredientWeight}
+                          updateIngredientConversion={updateIngredientConversion}
                           updateIngredientShowOnLabel={updateIngredientShowOnLabel}
                           updateIngredientShowQidOnLabel={updateIngredientShowQidOnLabel}
                            updateIngredientServingScenario={updateIngredientServingScenario}
@@ -5490,6 +6398,146 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                         </div>
                       </div>
                     </div>
+
+                    {hasServingScenarioIngredients && (
+                      <div className="mt-8 pt-8 border-t border-stone-200/80">
+                        {/* Header for Serving Scenario Weights and Yield */}
+                        <div className="flex items-center gap-3 mb-4">
+                          <div className="p-2 bg-amber-50 text-amber-750 rounded-xl border border-amber-200/60 shadow-sm shrink-0">
+                            <Sparkles className="w-5 h-5" />
+                          </div>
+                          <div>
+                            <h5 className="text-base font-black text-stone-900 font-rubik leading-tight">מערכת משקלים ותפוקה — תרחיש מנה</h5>
+                            <p className="text-[10px] text-amber-800 font-extrabold mt-0.5 leading-snug">משקלים, פקטור ופחת עבור הרכיבים שסומנו כתרחיש מנה בלבד</p>
+                          </div>
+                        </div>
+
+                        {/* Selectors card for Serving Scenario */}
+                        <div className="grid grid-cols-1 md:grid-cols-12 gap-4 mb-6 bg-white/70 p-4 rounded-2xl border border-stone-200/50 shadow-inner">
+                          {/* קטגוריית מזון לתרחיש מנה */}
+                          <div className="md:col-span-5 flex flex-col gap-1.5">
+                            <div className="flex items-center gap-2 px-1">
+                              <Tag className="w-3.5 h-3.5 text-stone-500" />
+                              <label className="text-xs font-bold text-stone-600">קטגוריית מזון (תרחיש מנה)</label>
+                            </div>
+                            <select
+                              value={servingFoodCategoryId}
+                              onChange={(e) => setServingFoodCategoryId(e.target.value)}
+                              className="w-full bg-white border border-stone-200 rounded-xl px-3 py-2 text-xs font-bold text-stone-800 focus:border-amber-500 focus:ring-4 focus:ring-amber-500/10 outline-none transition-all cursor-pointer shadow-sm"
+                            >
+                              <option value="">בחר קטגוריית מזון...</option>
+                              {foodCategories.map((cat) => (
+                                <option key={cat.id} value={cat.id} className="text-stone-800 font-semibold">
+                                  {cat.category_name_he}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          {/* תהליך הכנה ובישול לתרחיש מנה */}
+                          <div className="md:col-span-5 flex flex-col gap-1.5">
+                            <div className="flex items-center gap-2 px-1">
+                              <ChefHat className="w-3.5 h-3.5 text-stone-500" />
+                              <label className="text-xs font-bold text-stone-600">תהליך הכנה ובישול (תרחיש מנה)</label>
+                            </div>
+                            <select
+                              value={servingCookingFactorId}
+                              onChange={(e) => setServingCookingFactorId(e.target.value)}
+                              className="w-full bg-white border border-stone-200 rounded-xl px-3 py-2 text-xs font-bold text-stone-800 focus:border-amber-500 focus:ring-4 focus:ring-amber-500/10 outline-none transition-all cursor-pointer shadow-sm"
+                            >
+                              <option value="">ללא פקטור בישול (1.0)...</option>
+                              {cookingFactors.map((f) => (
+                                <option key={f.id} value={f.id} className="text-stone-800 font-semibold">
+                                  {f.process_name_he} ({f.yield_factor})
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          {/* כפתור חיזוי בינה מלאכותית לתרחיש מנה */}
+                          <div className="md:col-span-2 flex flex-col justify-end">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.preventDefault();
+                                getServingAiRecommendations();
+                              }}
+                              disabled={isServingAiLoading}
+                              className="w-full flex items-center justify-center gap-2 bg-gradient-to-r from-amber-600 via-amber-700 to-orange-700 text-white rounded-xl py-2 px-3 text-xs font-black shadow hover:shadow-md transition-all active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer h-[34px] sm:h-[36px]"
+                            >
+                              {isServingAiLoading ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <>
+                                  <Sparkles className="w-3.5 h-3.5" />
+                                  <span>חיזוי בינה מלאכותית</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Weight Displays for Serving Scenario */}
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                          {/* gross weight for serving scenario */}
+                          <div className="bg-gradient-to-br from-stone-50 via-white to-stone-50/30 rounded-xl p-3.5 border border-stone-200 hover:border-slate-300 hover:shadow-lg transition-all duration-200 flex flex-col justify-between group/gross shadow-sm">
+                            <div className="flex items-center justify-between mb-2 whitespace-nowrap">
+                              <span className="text-[10px] font-bold text-stone-500 font-rubik leading-tight">משקל ברוטו (Gross)</span>
+                              <span className="w-5 h-5 bg-stone-100 text-stone-600 rounded flex items-center justify-center text-[9px] font-black border border-stone-200/40 shrink-0">G</span>
+                            </div>
+                            <div className="flex items-baseline gap-1 my-1.5 font-bold">
+                              <span className="text-2xl font-black text-stone-900 tabular-nums tracking-tighter">
+                                {servingGross}
+                              </span>
+                              <span className="text-[9.5px] font-black text-stone-400 uppercase tracking-widest">ג'</span>
+                            </div>
+                            <div className="text-[9px] text-stone-400 font-bold mt-1.5 border-t border-stone-150 pt-1.5">סך משקל ברוטו לתרחיש מנה (מתכון בסיסי נטו + רכיבי תרחיש)</div>
+                          </div>
+
+                          {/* net weight for serving scenario */}
+                          <div className="bg-[#f0fbf4] rounded-xl p-3.5 border border-emerald-150 hover:border-emerald-350 hover:bg-[#e6f7eb] hover:shadow-lg transition-all duration-200 flex flex-col justify-between relative shadow-sm">
+                            <div className="flex items-center justify-between mb-2">
+                              <span className="text-[10px] font-bold text-[#0f5132] font-rubik leading-tight">משקל נטו (Net)</span>
+                              <span className="w-5 h-5 bg-emerald-100 text-emerald-700 rounded flex items-center justify-center text-[9px] font-black border border-emerald-250/20 shrink-0">N</span>
+                            </div>
+                            <div className="flex items-center gap-1.5 my-1.5 bg-white/90 hover:bg-white focus-within:bg-white focus-within:ring-2 focus-within:ring-emerald-500/10 px-2.5 py-1.5 rounded-xl border border-emerald-200 focus-within:border-emerald-500 transition-all shadow-inner">
+                              <input 
+                                type="number" 
+                                value={servingNetWeight !== undefined ? servingNetWeight : ''}
+                                onChange={(e) => setServingNetWeight(e.target.value ? Number(e.target.value) : undefined)}
+                                disabled={!!servingCookingFactorId && cookingFactors.find(f => f.id === servingCookingFactorId)?.yield_factor !== 1}
+                                className={`bg-transparent text-lg font-bold text-emerald-950 w-full outline-none border-none p-0 focus:ring-0 placeholder:text-emerald-300/60 tabular-nums tracking-tight ${!!servingCookingFactorId && cookingFactors.find(f => f.id === servingCookingFactorId)?.yield_factor !== 1 ? 'opacity-50 cursor-not-allowed' : ''}`}
+                                placeholder={servingGross.toString()}
+                              />
+                              <span className="text-[10px] font-black text-emerald-600 uppercase shrink-0">ג'</span>
+                            </div>
+                            <div className="text-[9px] text-[#0f5132]/80 font-bold mt-1.5 border-t border-emerald-200/30 pt-1.5 leading-tight">
+                              {!!servingCookingFactorId && cookingFactors.find(f => f.id === servingCookingFactorId)?.yield_factor !== 1 ? 'מחושב ע"פ פקטור' : 'ניתן לעדכן ידנית'}
+                            </div>
+                          </div>
+
+                          {/* process loss for serving scenario */}
+                          <div className="bg-[#fffbeb] rounded-xl p-3.5 border border-amber-150 hover:border-amber-350 hover:bg-[#fef3c7] hover:shadow-lg transition-all duration-200 flex flex-col justify-between relative shadow-sm">
+                            <div className="flex flex-col flex-1 w-full relative">
+                              <div className="flex items-center justify-between mb-2">
+                                <span className="text-[10px] font-bold text-amber-900 font-rubik leading-tight">פחת תהליכי (Loss)</span>
+                              </div>
+                              <div className="flex items-center justify-between gap-1 mt-1">
+                                <span className="text-2xl font-black text-[#78350f] tabular-nums mt-0.5">
+                                  {servingLossGrams} <span className="text-[10px] font-black text-amber-600">ג'</span>
+                                </span>
+                                {servingLossPercentage > 0 && (
+                                  <div className="bg-white/80 text-[#78350f] px-2 py-0.5 rounded-lg text-[9.5px] font-black border border-amber-250 shrink-0 flex flex-col items-center justify-center font-sans tracking-tight leading-none text-center">
+                                    <span className="text-[8px] font-bold text-amber-600 leading-none">אחוז</span>
+                                    <span className="text-xs font-black mt-0.5">{servingLossPercentage}%</span>
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   {/* Recipe Label Data Section */}
@@ -5498,7 +6546,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
 
 
           {/* Nutrients Summary - Detailed Comparison */}
-          {selectedIngredients.length > 0 ? (
+          {selectedIngredients.length > 0 ? (<>
             <div className="bg-emerald-50 rounded-3xl p-6 border border-emerald-100 mb-8">
               <button 
                 onClick={() => setShowNutrientsSummary(!showNutrientsSummary)}
@@ -5541,6 +6589,55 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                             const afterValForDisplay = effectiveNutrients100g[nutrient.id] !== undefined ? effectiveNutrients100g[nutrient.id] : afterVal;
                             const percentChange = beforeVal > 0 ? ((afterValForDisplay - beforeVal) / beforeVal * 100) : 0;
 
+                            // --- Serving Scenario calculations ---
+                            const baseWeightLost = totalWeight - (netWeight || totalWeight);
+                            const afterAmountBase = nutrient.id === 'water_g' ? Math.max(0, (nutrientsSummary[nutrient.id] || 0) - baseWeightLost) : (nutrientsSummary[nutrient.id] || 0);
+
+                            const servingIngredientsNutrientRaw = selectedIngredients
+                              .filter(ing => ing.isServingScenario)
+                              .reduce((sum, ing) => {
+                                const n = ing.nutrients.find(nu => nu.code === nutrient.id);
+                                return sum + (n ? (n.value * ing.weight / 100) : 0);
+                              }, 0);
+
+                            const rawTotalServingScenario = afterAmountBase + servingIngredientsNutrientRaw;
+
+                            const servingGrossWeight = (netWeight || totalWeight) + selectedIngredients
+                              .filter(ing => ing.isServingScenario)
+                              .reduce((sum, ing) => sum + ing.weight, 0);
+
+                            const servingFinalNetWeight = servingNetWeight !== undefined ? servingNetWeight : servingGrossWeight;
+                            const servingWeightLost = Math.max(0, servingGrossWeight - servingFinalNetWeight);
+
+                            const finalTotalServingScenario = nutrient.id === 'water_g' ? Math.max(0, rawTotalServingScenario - servingWeightLost) : rawTotalServingScenario;
+
+                            const servingBefore100g = servingGrossWeight > 0 ? (rawTotalServingScenario * 100 / servingGrossWeight) : 0;
+                            const servingAfter100gCalculated = servingFinalNetWeight > 0 ? (finalTotalServingScenario * 100 / servingFinalNetWeight) : 0;
+                            const servingAfter100gDisplay = getServingScenarioValuePer100g(nutrient.id);
+
+                            const servingPercentChange = servingBefore100g > 0 ? ((servingAfter100gDisplay - servingBefore100g) / servingBefore100g * 100) : 0;
+
+                            let servingFormulatedEnergy_100g = 0;
+                            if (nutrient.id === 'energy_kcal') {
+                              const getServingScenarioDisplay100g = (nutId: string) => {
+                                return getServingScenarioValuePer100g(nutId);
+                              };
+
+                              const servingProtein_100g = getServingScenarioDisplay100g('protein_g');
+                              const servingFat_100g = getServingScenarioDisplay100g('fat_g');
+                              const servingCarbs_100g = getServingScenarioDisplay100g('carbs_g');
+                              const servingFiber_100g = getServingScenarioDisplay100g('fiber_g');
+                              const servingAlcohol_100g = getServingScenarioDisplay100g('alcohol_g');
+                              const servingPolyols_100g = getServingScenarioDisplay100g('sugar_alcohols_g');
+
+                              servingFormulatedEnergy_100g = (servingProtein_100g * 4) + 
+                                (Math.max(0, servingCarbs_100g - servingPolyols_100g) * 4) + 
+                                (servingFat_100g * 9) + 
+                                (servingPolyols_100g * 2.4) + 
+                                (servingAlcohol_100g * 7) + 
+                                (servingFiber_100g * 2);
+                            }
+
                             return (
                               <div key={nutrient.id} className="bg-white rounded-2xl border border-emerald-100 shadow-sm overflow-visible flex flex-col relative z-10 hover:z-20">
                                 {/* Header */}
@@ -5551,7 +6648,8 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                       onClick={() => setShowCalculationDetails({
                                         nutrientId: nutrient.id,
                                         label: (nutrient as any).labelHe,
-                                        unit: (nutrient as any).unitHe
+                                        unit: (nutrient as any).unitHe,
+                                        type: 'base'
                                       })}
                                       className="text-emerald-600 hover:text-emerald-800 transition-all active:scale-90 p-1 rounded-md hover:bg-emerald-100/50"
                                     >
@@ -5683,79 +6781,155 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                       </div>
                                     </div>
                                   )}
+
+                                  {/* --- Serving Scenario extra tag/section --- */}
+                                  {hasServingScenarioIngredients && (
+                                    <div className="pt-3 border-t-2 border-dashed border-amber-200 mt-3 space-y-3 bg-amber-50/30 p-2.5 rounded-xl border border-amber-200/50">
+                                      <div className="flex items-center justify-between">
+                                        <span className="text-[9.5px] px-1.5 py-0.5 bg-amber-100 text-amber-800 font-extrabold rounded">
+                                          תרחיש מנה
+                                        </span>
+                                        <div className="relative group/tooltip">
+                                          <button
+                                            onClick={() => setShowCalculationDetails({
+                                              nutrientId: nutrient.id,
+                                              label: (nutrient as any).labelHe,
+                                              unit: (nutrient as any).unitHe,
+                                              type: 'serving'
+                                            })}
+                                            className="text-amber-600 hover:text-amber-800 transition-all active:scale-90 p-1 rounded-md hover:bg-amber-100/50"
+                                          >
+                                            <Eye className="w-4 h-4" />
+                                          </button>
+                                          <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 hidden group-hover/tooltip:block bg-stone-900 text-white text-[10px] px-2 py-1.5 rounded-lg whitespace-nowrap z-[100] shadow-xl pointer-events-none font-bold">
+                                            צפה בפירוט חישוב תרחיש מנה
+                                            <div className="absolute top-full left-1/2 -translate-x-1/2 border-4 border-transparent border-t-stone-900"></div>
+                                          </div>
+                                        </div>
+                                      </div>
+
+                                      <div>
+                                        <p className="text-[9px] text-amber-800 font-bold uppercase">סה"כ למתכון כולל רכיבי תרחיש</p>
+                                        <p className="text-sm font-black text-amber-950">
+                                          {formatNutrientValue(finalTotalServingScenario)}
+                                          <span className="text-[10px] font-normal mr-1">{nutrient.unitHe}</span>
+                                        </p>
+                                      </div>
+
+                                      <div className="pt-2 border-t border-amber-100">
+                                        <p className="text-[9px] text-amber-800 font-bold uppercase mb-1">ריכוז ל-100 גרם (לפני ואחרי תרחיש)</p>
+                                        <div className="flex items-center justify-between">
+                                          <div className="space-y-1">
+                                            <div className="flex items-center gap-1.5">
+                                              <span className="w-1.5 h-1.5 rounded-full bg-stone-300"></span>
+                                              <span className="text-[10px] text-stone-400 line-through">{formatNutrientValue(servingBefore100g)}</span>
+                                            </div>
+                                            <div className="flex items-center gap-1.5">
+                                              <span className="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
+                                              <span className={`text-sm font-black ${useServingLabValues[nutrient.id] ? 'text-indigo-650 bg-indigo-50 border border-indigo-100 px-1.5 py-0.5 rounded-md' : 'text-amber-800'}`}>
+                                                {formatNutrientValue(servingAfter100gDisplay)}
+                                              </span>
+                                            </div>
+                                          </div>
+
+                                          {Math.abs(servingPercentChange) > 0.1 && (
+                                            <div className={`text-[10px] font-black px-2 py-1 rounded-lg border ${
+                                              servingPercentChange > 0 
+                                                ? 'text-orange-600 bg-orange-50 border-orange-100' 
+                                                : 'text-blue-600 bg-blue-50 border-blue-105'
+                                            }`}>
+                                              {servingPercentChange > 0 ? '↑' : '↓'} {Math.abs(servingPercentChange).toFixed(0)}%
+                                            </div>
+                                          )}
+                                        </div>
+                                      </div>
+
+                                      <div className="pt-2 border-t border-amber-150/50 mt-2 bg-indigo-50/10 p-2 rounded-lg border border-indigo-100/40">
+                                        <div className="flex items-center justify-between">
+                                          <label className="flex items-center gap-1.5 cursor-pointer group text-[10px] text-indigo-950 font-bold select-none">
+                                            <input
+                                              type="checkbox"
+                                              checked={useServingLabValues[nutrient.id] || false}
+                                              onChange={(e) => {
+                                                const checked = e.target.checked;
+                                                setUseServingLabValues(prev => ({
+                                                  ...prev,
+                                                  [nutrient.id]: checked
+                                                }));
+                                                if (checked && servingLabValues[nutrient.id] === undefined) {
+                                                  setServingLabValues(prev => ({
+                                                    ...prev,
+                                                    [nutrient.id]: Number(servingAfter100gCalculated.toFixed(2))
+                                                  }));
+                                                }
+                                              }}
+                                              className="w-3.5 h-3.5 rounded text-indigo-600 border-stone-300 focus:ring-indigo-500 cursor-pointer"
+                                            />
+                                            <span>ערך מעבדה לתרחיש</span>
+                                          </label>
+                                          {useServingLabValues[nutrient.id] && (
+                                            <span className="text-[8.5px] text-indigo-750 bg-indigo-50 px-1.5 py-0.5 rounded-md font-extrabold shrink-0">
+                                              פעיל
+                                            </span>
+                                          )}
+                                        </div>
+
+                                        {useServingLabValues[nutrient.id] && (
+                                          <div className="mt-2 flex items-center gap-1.5">
+                                            <input
+                                              type="number"
+                                              step="any"
+                                              min="0"
+                                              value={servingLabValues[nutrient.id] !== undefined ? servingLabValues[nutrient.id] : ''}
+                                              onChange={(e) => {
+                                                const val = e.target.value === '' ? 0 : Number(e.target.value);
+                                                setServingLabValues(prev => ({
+                                                  ...prev,
+                                                  [nutrient.id]: val
+                                                }));
+                                              }}
+                                              className="w-full px-2 py-1 text-xs bg-white border border-indigo-200 rounded-lg text-center font-black text-indigo-900 outline-none focus:ring-2 focus:ring-indigo-500"
+                                              placeholder={formatNutrientValue(servingAfter100gCalculated)}
+                                            />
+                                            <span className="text-[10px] font-bold text-stone-500 shrink-0">{nutrient.unitHe}</span>
+                                          </div>
+                                        )}
+                                      </div>
+
+                                      {nutrient.id === 'energy_kcal' && (
+                                        <div className="mt-2 p-2 bg-amber-100/40 rounded-lg border border-amber-200/60 flex flex-col gap-1 shadow-inner text-right">
+                                          <p className="text-[9px] text-amber-800 font-bold uppercase border-b border-amber-200/50 pb-1 mb-1">
+                                            אנרגיה מחושבת לתרחיש (נוסחה)
+                                          </p>
+                                          <div className="flex items-center justify-between">
+                                            <div className="space-y-0.5 text-right">
+                                              <div className="flex items-center gap-1.5 grayscale opacity-50">
+                                                <span className="w-1.5 h-1.5 rounded-full bg-stone-300"></span>
+                                                <span className="text-[9px] text-stone-500 line-through">
+                                                  {Math.round((rawTotalServingScenario) * 100 / servingGrossWeight)}
+                                                </span>
+                                              </div>
+                                              <div className="flex items-center gap-1.5">
+                                                <span className="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
+                                                <span className="text-xs font-black text-amber-910">
+                                                  {Math.round(servingFormulatedEnergy_100g)} (מחושב)
+                                                </span>
+                                              </div>
+                                            </div>
+                                            <div className="flex flex-col items-end">
+                                              <span className="text-[8px] opacity-70 font-black text-amber-800 mb-0.5">קק"ל ל-100ג</span>
+                                            </div>
+                                          </div>
+                                        </div>
+                                      )}
+                                    </div>
+                                  )}
                                 </div>
                               </div>
                             );
                           })}
+                          </div>
                         </div>
-                      </div>
-                      
-                      {totalWeight > 0 && netWeight && netWeight < totalWeight && (
-                        <div className="mt-6">
-                            <div className="bg-white/80 rounded-2xl border border-orange-200 shadow-sm overflow-hidden">
-                              <button 
-                                onClick={() => setShowWeightLossExplanation(!showWeightLossExplanation)}
-                                className="w-full p-4 flex items-center justify-between text-orange-900 hover:bg-orange-50 transition-colors"
-                              >
-                                <div className="flex items-center gap-2 font-bold text-xs">
-                                  <Info className="w-4 h-4 text-orange-600" />
-                                  פירוט חישוב איבוד משקל (מים)
-                                </div>
-                                {showWeightLossExplanation ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-                              </button>
-
-                              <AnimatePresence>
-                                {showWeightLossExplanation && (
-                                  <motion.div
-                                    key="weight-loss-explanation"
-                                    initial={{ height: 0, opacity: 0 }}
-                                    animate={{ height: 'auto', opacity: 1 }}
-                                    exit={{ height: 0, opacity: 0 }}
-                                    className="overflow-hidden"
-                                  >
-                                    <div className="p-4 pt-0 space-y-2 text-[11px] text-stone-600 border-t border-orange-100 mt-2">
-                                      <div className="flex justify-between items-center border-b border-orange-100 pb-1">
-                                        <span>משקל כולל של חומרי הגלם (לפני הכנה):</span>
-                                        <span className="font-bold text-stone-900">{formatNutrientValue(totalWeight)} גרם</span>
-                                      </div>
-                                      <div className="flex justify-between items-center border-b border-orange-100 pb-1">
-                                        <span>משקל סופי של המתכון (לאחר הכנה):</span>
-                                        <span className="font-bold text-stone-900">{formatNutrientValue(netWeight)} גרם</span>
-                                      </div>
-                                      <div className="flex justify-between items-center border-b border-orange-100 pb-1 text-orange-700">
-                                        <span>סך איבוד משקל (מים שהתאדו):</span>
-                                        <span className="font-bold">{formatNutrientValue(totalWeight - netWeight)} גרם</span>
-                                      </div>
-                                      <div className="flex justify-between items-center border-b border-orange-100 pb-1">
-                                        <span>אחוז איבוד משקל:</span>
-                                        <span className="font-bold text-orange-700">{(((totalWeight - netWeight) / totalWeight) * 100).toFixed(1)}%</span>
-                                      </div>
-                                      <div className="mt-3 p-3 bg-white/60 rounded-lg border border-orange-100 leading-relaxed text-stone-600 text-[10px]">
-                                        <p className="font-bold text-orange-800 mb-2 border-b border-orange-100 pb-1">תהליך החישוב מ-א' ועד ת':</p>
-                                        <div className="space-y-3">
-                                          <div>
-                                            <p className="font-bold text-stone-800">1. איסוף נתונים גולמיים:</p>
-                                            <p>המערכת מסכמת את כל המשקלים של חומרי הגלם ({formatNutrientValue(totalWeight)}ג) ואת כל הרכיבים התזונתיים מכל רכיב ורכיב.</p>
-                                          </div>
-                                          
-                                          <div>
-                                            <p className="font-bold text-stone-800">2. חישוב אובדן מים (Evaporation):</p>
-                                            <p>כאשר אתה מזין "משקל נטו" ({formatNutrientValue(netWeight)}ג) הנמוך ממשקל חומרי הגלם הכולל, המערכת מזהה כי חל איבוד מים ברטיבות (למשל עקב אפייה, אידוי או בישול).</p>
-                                          </div>
-
-                                          <div>
-                                            <p className="font-bold text-stone-800">3. התאמת ריכוז הרכיבים:</p>
-                                            <p>עקב התאדות המים, ריכוז הרכיבים התזונתיים ל-100 גרם במתכון הסופי עולה באופן יחסי (למעט מים שמפחיתים את משקלם בהתאם).</p>
-                                          </div>
-                                        </div>
-                                      </div>
-                                    </div>
-                                  </motion.div>
-                                )}
-                              </AnimatePresence>
-                            </div>
-                        </div>
-                      )}
 
                     {/* Serving calculation and label dilution section */}
                     <div className="mt-8 bg-white p-6 rounded-3xl border border-stone-200 space-y-6">
@@ -5784,12 +6958,12 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                             initial={{ height: 0, opacity: 0 }}
                             animate={{ height: 'auto', opacity: 1 }}
                             exit={{ height: 0, opacity: 0 }}
-                            className="overflow-hidden"
+                            className="space-y-6 overflow-hidden text-right"
                           >
                             <div className="p-6 bg-emerald-50/50 rounded-2xl border border-emerald-100 space-y-6 text-right">
                               <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
-                                <div className="md:col-span-4 space-y-2">
-                                  <label className="text-[10px] font-black text-stone-400 uppercase tracking-widest block px-1 text-right">תיאור מנה (יחידה, כוס וכו')</label>
+                                <div className="md:col-span-3 space-y-2">
+                                  <label className="text-[10px] font-black text-stone-500 block px-1 text-right">תיאור מנה (יחידה, כוס וכו')</label>
                                   <input 
                                     type="text" 
                                     value={newServingDesc}
@@ -5800,7 +6974,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                 </div>
 
                                 <div className="md:col-span-3 space-y-2">
-                                  <label className="text-[10px] font-black text-stone-400 uppercase tracking-widest block px-1 text-right">משקל מנה (גרם/מ"ל)</label>
+                                  <label className="text-[10px] font-black text-stone-500 block px-1 text-right">משקל מנה (גרם/מ"ל)</label>
                                   <div className="relative">
                                     <input 
                                       type="number" 
@@ -5813,8 +6987,8 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                   </div>
                                 </div>
 
-                                <div className="md:col-span-3 space-y-2">
-                                  <label className="text-[10px] font-black text-stone-400 uppercase tracking-widest block px-1 text-right">מספר מנות (אופציונלי)</label>
+                                <div className={`${hasServingScenarioIngredients ? 'md:col-span-2' : 'md:col-span-3'} space-y-2`}>
+                                  <label className="text-[10px] font-black text-stone-500 block px-1 text-right">מספר מנות (אופציונלי)</label>
                                   <input 
                                     type="number" 
                                     value={newServingNum || ''}
@@ -5824,208 +6998,412 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                                   />
                                 </div>
 
-                                <div className="md:col-span-2">
-                                  <button
-                                    onClick={() => {
-                                      if (newServingWeight && newServingWeight > 0) {
-                                        const newServing: CustomServing = {
-                                          id: Math.random().toString(36).substring(2, 9),
-                                          description: newServingDesc || 'מנה',
-                                          weight: newServingWeight,
-                                          numServings: newServingNum
-                                        };
-                                        setServingSizes([...servingSizes, newServing]);
-                                        setNewServingDesc('');
-                                        setNewServingWeight(undefined);
-                                        setNewServingNum(undefined);
-                                      }
-                                    }}
-                                    disabled={!newServingWeight || newServingWeight <= 0}
-                                    className="w-full h-[42px] flex items-center justify-center gap-2 bg-emerald-600 text-white rounded-xl hover:bg-emerald-700 disabled:opacity-30 transition-all shadow-md active:scale-95 text-xs font-black uppercase tracking-widest text-center"
-                                  >
-                                    <Plus className="w-4 h-4" />
-                                    הוסף מנה
-                                  </button>
-                                </div>
-                              </div>
-
-                              {/* Serving sizes management list */}
-                              <div className="flex flex-wrap gap-3">
-                                {/* 100g column is always there and locked */}
-                                <button 
-                                  key="column-100g" 
-                                  onClick={() => setCurrentServingInput(100)}
-                                  className={`flex items-center gap-3 px-4 py-2 rounded-2xl text-xs font-bold border transition-all shadow-sm ${currentServingInput === 100 ? 'bg-emerald-600 text-white border-emerald-700 ring-4 ring-emerald-500/10' : 'bg-white text-emerald-800 border-emerald-200 hover:border-emerald-400'}`}
-                                >
-                                  <LayoutGrid className={`w-4 h-4 ${currentServingInput === 100 ? 'text-emerald-200' : 'text-emerald-400'}`} />
-                                  <div className="flex flex-col text-right">
-                                    <span>100 {isLiquid ? 'מ"ל' : 'גרם'}</span>
-                                    <span className={`text-[9px] uppercase font-black tracking-tighter ${currentServingInput === 100 ? 'text-emerald-100' : 'text-stone-400'}`}>ערכים ל-100 {isLiquid ? 'מ"ל' : "ג'"}</span>
+                                {hasServingScenarioIngredients && (
+                                  <div className="md:col-span-2 space-y-1 flex flex-col items-center justify-end pb-1 bg-emerald-50 p-1.5 rounded-xl border border-emerald-100">
+                                    <label className="text-[9px] font-black text-emerald-800 uppercase tracking-widest block text-center leading-tight cursor-pointer" htmlFor="new-serving-scenario-chk">שיוך לתרחיש מנה?</label>
+                                    <input 
+                                      id="new-serving-scenario-chk"
+                                      type="checkbox" 
+                                      checked={newServingIsScenario}
+                                      onChange={(e) => setNewServingIsScenario(e.target.checked)}
+                                      className="w-4 h-4 text-emerald-600 focus:ring-emerald-500 border-emerald-300 rounded cursor-pointer"
+                                    />
                                   </div>
-                                  <div className={`w-6 h-6 flex items-center justify-center ${currentServingInput === 100 ? 'opacity-40' : 'opacity-20'}`} title="עמודת 100 גרם היא חובה">
-                                    <Lock className="w-3 h-3" />
-                                  </div>
-                                </button>
+                                )}
 
-                                {/* Custom added servings */}
-                                {servingSizes.map((serving) => (
-                                  <div 
-                                    key={serving.id} 
-                                    className={`flex items-center gap-3 px-4 py-2 rounded-2xl text-xs font-bold border shadow-sm animate-in fade-in slide-in-from-bottom-1 transition-all ${currentServingInput === serving.weight ? 'bg-emerald-200 text-emerald-950 border-emerald-400 ring-4 ring-emerald-500/10' : 'bg-emerald-50/50 text-emerald-900 border-emerald-200 hover:border-emerald-300'}`}
-                                  >
-                                    <button 
-                                      onClick={() => setCurrentServingInput(serving.weight)}
-                                      className="flex items-center gap-3 text-right"
-                                    >
-                                      <Calculator className="w-4 h-4 text-emerald-600" />
-                                      <div className="flex flex-col text-right">
-                                        <span>{serving.description} ({serving.weight}{isLiquid ? 'מ"ל' : "ג'"})</span>
-                                        {serving.numServings && <span className="text-[9px] text-emerald-600 uppercase font-black tracking-tighter">{serving.numServings} מנות</span>}
-                                      </div>
-                                    </button>
-                                    <button 
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        setServingSizes(servingSizes.filter(s => s.id !== serving.id));
-                                        if (currentServingInput === serving.weight) setCurrentServingInput(100);
+                                  <div className="md:col-span-2">
+                                    <button
+                                      onClick={() => {
+                                        if (newServingWeight && newServingWeight > 0) {
+                                          const newServing: CustomServing = {
+                                            id: Math.random().toString(36).substring(2, 9),
+                                            description: newServingDesc || 'מנה',
+                                            weight: newServingWeight,
+                                            numServings: newServingNum,
+                                            isServingScenario: hasServingScenarioIngredients ? newServingIsScenario : false
+                                          };
+                                          setServingSizes([...servingSizes, newServing]);
+                                          setNewServingDesc('');
+                                          setNewServingWeight(undefined);
+                                          setNewServingNum(undefined);
+                                        }
                                       }}
-                                      className="w-6 h-6 flex items-center justify-center rounded-full transition-all hover:bg-white/50 text-stone-400 hover:text-red-500"
-                                      title="הסר מהתווית"
+                                      disabled={!newServingWeight || newServingWeight <= 0}
+                                      className="w-full h-[42px] flex items-center justify-center gap-2 bg-emerald-600 text-white rounded-xl hover:bg-emerald-700 disabled:opacity-30 transition-all shadow-md active:scale-95 text-xs font-black uppercase tracking-widest text-center"
                                     >
-                                      <X className="w-4 h-4" />
+                                      <Plus className="w-4 h-4" />
+                                      הוסף מנה
                                     </button>
                                   </div>
-                                ))}
+                                </div>
+
+                                {/* Serving sizes management list */}
+                                <div className="flex flex-wrap gap-3">
+                                  {/* 100g column is always there and locked unless serving scenario is present */}
+                                  <button 
+                                    key="column-100g" 
+                                    onClick={() => setCurrentServingInput(100)}
+                                    className={`flex items-center gap-3 px-4 py-2 rounded-2xl text-xs font-bold border transition-all shadow-sm ${currentServingInput === 100 ? 'bg-emerald-600 text-white border-emerald-700 ring-4 ring-emerald-500/10' : 'bg-white text-emerald-800 border-emerald-200 hover:border-emerald-400'}`}
+                                  >
+                                    <LayoutGrid className={`w-4 h-4 ${currentServingInput === 100 ? 'text-emerald-200' : 'text-emerald-400'}`} />
+                                    <div className="flex flex-col text-right">
+                                      <span>100 {isLiquid ? 'מ"ל' : 'גרם'}</span>
+                                      <span className={`text-[9px] uppercase font-black tracking-tighter ${currentServingInput === 100 ? 'text-emerald-100' : 'text-stone-400'}`}>ערכים ל-100 {isLiquid ? 'מ"ל' : "ג'"}</span>
+                                    </div>
+                                    {!hasServingScenarioIngredients ? (
+                                      <div className={`w-6 h-6 flex items-center justify-center ${currentServingInput === 100 ? 'opacity-40' : 'opacity-20'}`} title="עמודת 100 גרם היא חובה">
+                                        <Lock className="w-3 h-3" />
+                                      </div>
+                                    ) : (
+                                      <div className="w-6 h-6 flex items-center justify-center text-emerald-500 font-bold text-[10px]" title="בתרחיש מנה, המנה אינה נעולה">
+                                        🔓
+                                      </div>
+                                    )}
+                                  </button>
+
+                                  {/* Custom added servings */}
+                                  {servingSizes
+                                    .filter(serving => hasServingScenarioIngredients || !serving.isServingScenario)
+                                    .map((serving) => (
+                                    <div 
+                                      key={serving.id} 
+                                      className={`flex items-center gap-3 px-4 py-2 rounded-2xl text-xs font-bold border shadow-sm animate-in fade-in slide-in-from-bottom-1 transition-all ${currentServingInput === serving.weight ? 'bg-emerald-200 text-emerald-950 border-emerald-400 ring-4 ring-emerald-500/10' : 'bg-emerald-50/50 text-emerald-900 border-emerald-200 hover:border-emerald-300'}`}
+                                    >
+                                      <button 
+                                        onClick={() => setCurrentServingInput(serving.weight)}
+                                        className="flex items-center gap-3 text-right"
+                                      >
+                                        <Calculator className="w-4 h-4 text-emerald-600" />
+                                        <div className="flex flex-col text-right">
+                                          <div className="flex items-center gap-1.5 flex-row-reverse">
+                                            <span>{serving.description} ({serving.weight}{isLiquid ? 'מ"ל' : "ג'"})</span>
+                                            {serving.isServingScenario && (
+                                              <span className="text-[8px] bg-amber-100 text-amber-800 font-black px-1.5 py-0.5 rounded-full scale-90 whitespace-nowrap">תרחיש מנה</span>
+                                            )}
+                                          </div>
+                                          {serving.numServings && <span className="text-[9px] text-emerald-600 uppercase font-black tracking-tighter">{serving.numServings} מנות</span>}
+                                        </div>
+                                      </button>
+                                      <button 
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setServingSizes(servingSizes.filter(s => s.id !== serving.id));
+                                          if (currentServingInput === serving.weight) setCurrentServingInput(100);
+                                        }}
+                                        className="w-6 h-6 flex items-center justify-center rounded-full transition-all hover:bg-white/50 text-stone-400 hover:text-red-500"
+                                        title="הסר מהתווית"
+                                      >
+                                        <X className="w-4 h-4 animate-out duration-100" />
+                                      </button>
+                                    </div>
+                                  ))}
+                                </div>
                               </div>
-                            </div>
-                          </motion.div>
-                        )}
-                      </AnimatePresence>
-                    </div>
 
-                {showServingOnLabel && currentServingInput > 0 && (
-                  <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-3 mt-4">
-                    {dashboardNutrients.map(nutrient => {
-                      if (nutrient.id === 'energy_kcal') {
-                        const standardAmount = nutrientsSummary['energy_kcal'] || 0;
-                        const formulatedAmount = calculateSummaryCustomCalories();
-                        const standardInServing = standardAmount * currentServingInput / (netWeight || totalWeight);
-                        const formulatedInServing = formulatedAmount * currentServingInput / (netWeight || totalWeight);
-                        
-                        // Post-dilution equivalents
-                        const standardAmountPost = postDilutionSummary['energy_kcal'] || 0;
-                        const formulatedAmountPost = calculateSummaryCustomCaloriesPost();
-                        const standardInServingPost = standardAmountPost * currentServingInput / postDilutionNetWeight;
-                        const formulatedInServingPost = formulatedAmountPost * currentServingInput / postDilutionNetWeight;
+                              <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-3 mt-4 animate-in fade-in duration-300">
+                                {dashboardNutrients.map(nutrient => {
+                                  if (nutrient.id === 'energy_kcal') {
+                                    const standardInServing = energyValues.standard * currentServingInput / 100;
+                                    const formulatedInServing = energyValues.formulated * currentServingInput / 100;
+                                    const standardAmount = standardInServing * 100 / currentServingInput;
+                                    const formulatedAmount = formulatedInServing * 100 / currentServingInput;
+                                    
+                                    // Post-dilution equivalents
+                                    const standardAmountPost = postDilutionSummary['energy_kcal'] || 0;
+                                    const formulatedAmountPost = calculateSummaryCustomCaloriesPost();
+                                    const standardInServingPost = standardAmountPost * currentServingInput / postDilutionNetWeight;
+                                    const formulatedInServingPost = formulatedAmountPost * currentServingInput / postDilutionNetWeight;
 
-                        const labelName = LABEL_TO_CODE[nutrient.id];
-                        const labelReq = labelName ? NUTRITION_LABELING_REQUIREMENTS.find(r => r.item_he === labelName) : null;
-                        const isMandatory = labelReq ? isNutrientMandatory(labelReq) : false;
-                        const isSelected = labelName ? manuallySelectedNutrients.has(labelName) : false;
+                                    const labelName = LABEL_TO_CODE[nutrient.id];
+                                    const labelReq = labelName ? NUTRITION_LABELING_REQUIREMENTS.find(r => r.item_he === labelName) : null;
+                                    const isMandatory = labelReq ? isNutrientMandatory(labelReq) : false;
+                                    const isSelected = labelName ? manuallySelectedNutrients.has(labelName) : false;
 
-                        return (
-                          <div key={`summary-energy`} className={`bg-white/80 p-3 rounded-2xl border transition-all text-right col-span-2 ${isSelected ? 'border-emerald-300 shadow-sm' : 'border-emerald-100'}`}>
-                            <div className="flex justify-between items-start mb-3 gap-2">
-                               <div className="flex flex-col items-start overflow-hidden">
-                                 <p className="text-[10px] font-black text-stone-500 uppercase tracking-widest">{nutrient.labelHe}</p>
-                                 <span className="text-[8px] text-stone-300 font-black uppercase">בחר מקור לחישוב בתווית:</span>
-                               </div>
-                               {labelName && (
-                                 <div className="flex items-center gap-1">
-                                   <div className="relative group/tooltip inline-block z-10">
-                                     <div className="p-0.5 rounded text-stone-400 hover:text-emerald-600 transition-colors cursor-help">
-                                       <Info className="w-3 h-3" />
-                                     </div>
-                                     <div className="absolute right-0 bottom-full mb-1.5 hidden group-hover/tooltip:block bg-stone-900 text-white text-[10px] p-2.5 rounded-lg w-56 leading-normal z-[200] shadow-xl text-right pointer-events-none border border-stone-800 font-medium">
-                                       אנרגיה (קלוריות) היא רכיב חובה בסימון תזונתי על פי תקן ישראלי 1145.
-                                       <div className="absolute top-full right-2 border-4 border-transparent border-t-stone-900" />
-                                     </div>
-                                   </div>
-                                   <div
-                                     onClick={(e) => {
-                                       e.stopPropagation();
-                                       toggleLabelNutrient(labelName);
-                                     }}
-                                     className={`text-[8px] px-2 py-0.5 rounded-full font-bold uppercase shrink-0 cursor-pointer ${
-                                       isMandatory 
-                                         ? 'bg-emerald-100 text-emerald-700 pointer-events-none' 
-                                         : isSelected 
-                                           ? 'bg-emerald-500 text-white shadow-sm shadow-emerald-200' 
-                                           : 'bg-stone-100 text-stone-400 hover:bg-stone-200'
-                                     }`}
-                                   >
-                                     {isMandatory ? 'חובה' : isSelected ? 'בתווית' : '+ תווית'}
-                                   </div>
-                                 </div>
-                               )}
-                             </div>
-                             <div className="grid grid-cols-2 gap-2">
-                               <button 
-                                 onClick={() => setCalorieCalculationMethod('standard')}
-                                 className={`p-2 rounded-xl border transition-all text-right group relative overflow-hidden ${calorieCalculationMethod === 'standard' ? 'bg-emerald-50 border-emerald-200 ring-2 ring-emerald-500/5' : 'bg-stone-50/50 border-stone-100 hover:border-emerald-100'}`}
-                               >
-                                 <p className={`text-[8px] font-black uppercase leading-none mb-1 ${calorieCalculationMethod === 'standard' ? 'text-emerald-500' : 'text-stone-400'}`}>לפי רכיבים</p>
-                                <div className="flex flex-col items-start">
-                                  <span className={`text-base font-black leading-none ${calorieCalculationMethod === 'standard' ? 'text-emerald-900' : 'text-stone-700'}`}>
-                                    {formatNutrientValue(standardInServing)}
-                                  </span>
-                                  <span className="text-[8px] text-stone-400 font-bold mt-1">קלוריות</span>
-                                </div>
-                                {calorieCalculationMethod === 'standard' && (
-                                  <div className="absolute top-0 left-0">
-                                    <div className="bg-emerald-500 text-white p-0.5 rounded-br-lg shadow-sm">
-                                      <CheckCircle2 className="w-2.5 h-2.5" />
-                                    </div>
-                                  </div>
-                                )}
-                              </button>
+                                    const selectedCustomServing = servingSizes.find(s => s.weight === currentServingInput);
+                                    const isScenarioActive = selectedCustomServing ? selectedCustomServing.isServingScenario : false;
 
-                              <button 
-                                onClick={() => setCalorieCalculationMethod('formulated')}
-                                className={`p-2 rounded-xl border transition-all text-right group relative overflow-hidden ${calorieCalculationMethod === 'formulated' ? 'bg-emerald-50 border-emerald-200 ring-2 ring-emerald-500/5' : 'bg-stone-50/50 border-stone-100 hover:border-emerald-100'}`}
-                              >
-                                <p className={`text-[8px] font-black uppercase leading-none mb-1 ${calorieCalculationMethod === 'formulated' ? 'text-emerald-500' : 'text-stone-400'}`}>לפי חישוב (4-4-9)</p>
-                                <div className="flex flex-col items-start">
-                                  <span className={`text-base font-black leading-none ${calorieCalculationMethod === 'formulated' ? 'text-emerald-900' : 'text-stone-700'}`}>
-                                    {formatNutrientValue(formulatedInServing)}
-                                  </span>
-                                  <span className="text-[8px] text-stone-400 font-bold mt-1">קלוריות</span>
-                                </div>
-                                {calorieCalculationMethod === 'formulated' && (
-                                  <div className="absolute top-0 left-0">
-                                    <div className="bg-emerald-500 text-white p-0.5 rounded-br-lg shadow-sm">
-                                      <CheckCircle2 className="w-2.5 h-2.5" />
-                                    </div>
-                                  </div>
-                                )}
-                              </button>
-                            </div>
-                            <button 
-                               onClick={() => setShowCalculationDetails({ 
-                                 nutrientId: nutrient.id, 
-                                 label: nutrient.labelHe, 
-                                 unit: nutrient.unitHe,
-                                 targetWeight: currentServingInput
-                               })}
-                               className="w-full mt-2 py-1 text-[8px] font-black text-stone-300 uppercase hover:text-emerald-500 transition-colors border-t border-stone-100/50 text-center"
-                            >
-                               צפה בפירוט חישוב מלא
-                            </button>
-                          </div>
-                        );
-                      }
+                                    return (
+                                      <div key={`summary-energy`} className={`bg-white/80 p-4 rounded-3xl border transition-all text-right col-span-2 md:col-span-4 ${isSelected ? 'border-emerald-300 shadow-sm' : 'border-emerald-100'}`}>
+                                        <div className="flex justify-between items-start mb-3 gap-2 border-b border-stone-100 pb-2">
+                                           <div className="flex flex-col items-start overflow-hidden pt-0.5">
+                                             <p className="text-xs font-black text-stone-800 uppercase tracking-tight">{nutrient.labelHe}</p>
+                                             <span className="text-[10px] text-stone-400 font-bold uppercase">בחר מקור לחישוב בתווית:</span>
+                                           </div>
+                                           {labelName && (
+                                             <div className="flex items-center gap-1.5 inline-flex">
+                                               <div className="relative group/tooltip inline-block z-10 font-bold">
+                                                 <div className="p-0.5 rounded text-stone-400 hover:text-emerald-600 transition-colors cursor-help">
+                                                   <Info className="w-3.5 h-3.5" />
+                                                 </div>
+                                                 <div className="absolute right-0 bottom-full mb-1.5 hidden group-hover/tooltip:block bg-stone-900 text-white text-[10px] p-2.5 rounded-lg w-56 leading-normal z-[200] shadow-xl text-right pointer-events-none border border-stone-800 font-medium">
+                                                   אנרגיה (קלוריות) היא רכיב חובה בסימון תזונתי על פי תקן ישראלי 1145.
+                                                   <div className="absolute top-full right-2 border-4 border-transparent border-t-stone-900" />
+                                                 </div>
+                                               </div>
+                                               <div
+                                                 onClick={(e) => {
+                                                   e.stopPropagation();
+                                                   toggleLabelNutrient(labelName);
+                                                 }}
+                                                 className={`text-[9px] px-2.5 py-1 rounded-full font-black uppercase shrink-0 cursor-pointer transition-all ${
+                                                   isMandatory 
+                                                     ? 'bg-emerald-100 text-emerald-700 pointer-events-none' 
+                                                     : isSelected 
+                                                       ? 'bg-emerald-500 text-white shadow-sm shadow-emerald-200' 
+                                                       : 'bg-stone-100 text-stone-400 hover:bg-stone-200'
+                                                 }`}
+                                               >
+                                                 {isMandatory ? 'חובה' : isSelected ? 'בתווית' : '+ תווית'}
+                                               </div>
+                                             </div>
+                                           )}
+                                        </div>
 
-                      let amount = nutrientsSummary[nutrient.id] || 0;
-                      if (nutrient.id === 'water_g') {
-                        const weightLost = totalWeight - (netWeight || totalWeight);
-                        amount = Math.max(0, amount - weightLost);
-                      }
-                      const valInServing = amount * currentServingInput / (netWeight || totalWeight);
+                                        <div className="grid grid-cols-1 gap-4">
+                                          {/* Column 2: Serving Scenario Energy (shown only when a scenario is selected) */}
+                                          {isScenarioActive && hasServingScenarioIngredients ? (
+                                            <div className="bg-amber-50/20 p-3 rounded-2xl border border-amber-200 space-y-2">
+                                              <div className="flex items-center justify-between">
+                                                <span className="text-[10px] font-black text-amber-800 uppercase">תרחיש מנה + בישול (אנרגיה במנה)</span>
+                                                <span className="text-[10px] font-black text-amber-600">{currentServingInput} {isLiquid ? 'מ"ל' : "ג'"}</span>
+                                              </div>
+                                              <div className="grid grid-cols-2 gap-2">
+                                                <button 
+                                                  onClick={() => setCalorieCalculationMethod('standard')}
+                                                  className={`p-2 rounded-xl border transition-all text-right group relative overflow-hidden ${calorieCalculationMethod === 'standard' ? 'bg-amber-50 border-amber-300 ring-2 ring-amber-500/5' : 'bg-white border-stone-100 hover:border-amber-100'}`}
+                                                >
+                                                  <p className={`text-[8px] font-black uppercase leading-none mb-1 ${calorieCalculationMethod === 'standard' ? 'text-amber-550' : 'text-stone-400'}`}>לפי רכיבים</p>
+                                                  <div className="flex flex-col items-start">
+                                                    <span className={`text-base font-black leading-none ${calorieCalculationMethod === 'standard' ? 'text-stone-900' : 'text-stone-700'}`}>
+                                                      {formatNutrientValue(getServingScenarioStandardEnergy100g() * currentServingInput / 100)}
+                                                    </span>
+                                                    <span className="text-[8px] text-stone-400 font-bold mt-1">קלוריות</span>
+                                                  </div>
+                                                  {calorieCalculationMethod === 'standard' && (
+                                                    <div className="absolute top-0 left-0">
+                                                      <div className="bg-amber-600 text-white p-0.5 rounded-br-lg shadow-sm">
+                                                        <CheckCircle2 className="w-2.5 h-2.5" />
+                                                      </div>
+                                                    </div>
+                                                  )}
+                                                </button>
+
+                                                <button 
+                                                  onClick={() => setCalorieCalculationMethod('formulated')}
+                                                  className={`p-2 rounded-xl border transition-all text-right group relative overflow-hidden ${calorieCalculationMethod === 'formulated' ? 'bg-amber-50 border-amber-300 ring-2 ring-amber-500/5' : 'bg-white border-stone-100 hover:border-amber-100'}`}
+                                                >
+                                                  <p className={`text-[8px] font-black uppercase leading-none mb-1 ${calorieCalculationMethod === 'formulated' ? 'text-amber-550' : 'text-stone-400'}`}>לפי חישוב Atwater</p>
+                                                  <div className="flex flex-col items-start">
+                                                    <span className={`text-base font-black leading-none ${calorieCalculationMethod === 'formulated' ? 'text-stone-900' : 'text-stone-700'}`}>
+                                                      {formatNutrientValue(getServingScenarioFormulatedEnergy100g() * currentServingInput / 100)}
+                                                    </span>
+                                                    <span className="text-[8px] text-stone-400 font-bold mt-1">קלוריות</span>
+                                                  </div>
+                                                  {calorieCalculationMethod === 'formulated' && (
+                                                    <div className="absolute top-0 left-0">
+                                                      <div className="bg-amber-600 text-white p-0.5 rounded-br-lg shadow-sm">
+                                                        <CheckCircle2 className="w-2.5 h-2.5" />
+                                                      </div>
+                                                    </div>
+                                                  )}
+                                                </button>
+                                              </div>
+                                            </div>
+                                          ) : (
+                                            /* Column 1: Base Recipe Energy (shown by default or when base recipe is chosen) */
+                                            <div className="bg-stone-50/50 p-3 rounded-2xl border border-stone-100 space-y-2">
+                                              <div className="flex items-center justify-between">
+                                                <span className="text-[10px] font-black text-stone-500 uppercase">מתכון בסיס (אנרגיה במנה)</span>
+                                                <span className="text-[10px] font-black text-emerald-600">{currentServingInput} {isLiquid ? 'מ"ל' : "ג'"}</span>
+                                              </div>
+                                              <div className="grid grid-cols-2 gap-2">
+                                                <button 
+                                                  onClick={() => setCalorieCalculationMethod('standard')}
+                                                  className={`p-2 rounded-xl border transition-all text-right group relative overflow-hidden ${calorieCalculationMethod === 'standard' ? 'bg-emerald-50 border-emerald-200 ring-2 ring-emerald-500/5' : 'bg-white border-stone-100 hover:border-emerald-100'}`}
+                                                >
+                                                  <p className={`text-[8px] font-black uppercase leading-none mb-1 ${calorieCalculationMethod === 'standard' ? 'text-emerald-500' : 'text-stone-400'}`}>לפי רכיבים</p>
+                                                  <div className="flex flex-col items-start">
+                                                    <span className={`text-base font-black leading-none ${calorieCalculationMethod === 'standard' ? 'text-emerald-950' : 'text-stone-700'}`}>
+                                                      {formatNutrientValue(standardInServing)}
+                                                    </span>
+                                                    <span className="text-[8px] text-stone-400 font-bold mt-1">קלוריות</span>
+                                                  </div>
+                                                  {calorieCalculationMethod === 'standard' && (
+                                                    <div className="absolute top-0 left-0">
+                                                      <div className="bg-emerald-500 text-white p-0.5 rounded-br-lg shadow-sm">
+                                                        <CheckCircle2 className="w-2.5 h-2.5" />
+                                                      </div>
+                                                    </div>
+                                                  )}
+                                                </button>
+
+                                                <button 
+                                                  onClick={() => setCalorieCalculationMethod('formulated')}
+                                                  className={`p-2 rounded-xl border transition-all text-right group relative overflow-hidden ${calorieCalculationMethod === 'formulated' ? 'bg-emerald-50 border-emerald-200 ring-2 ring-emerald-500/5' : 'bg-white border-stone-100 hover:border-emerald-100'}`}
+                                                >
+                                                  <p className={`text-[8px] font-black uppercase leading-none mb-1 ${calorieCalculationMethod === 'formulated' ? 'text-emerald-500' : 'text-stone-400'}`}>לפי חישוב Atwater</p>
+                                                  <div className="flex flex-col items-start">
+                                                    <span className={`text-base font-black leading-none ${calorieCalculationMethod === 'formulated' ? 'text-emerald-950' : 'text-stone-700'}`}>
+                                                      {formatNutrientValue(formulatedInServing)}
+                                                    </span>
+                                                    <span className="text-[8px] text-stone-400 font-bold mt-1">קלוריות</span>
+                                                  </div>
+                                                  {calorieCalculationMethod === 'formulated' && (
+                                                    <div className="absolute top-0 left-0">
+                                                      <div className="bg-emerald-500 text-white p-0.5 rounded-br-lg shadow-sm">
+                                                        <CheckCircle2 className="w-2.5 h-2.5" />
+                                                      </div>
+                                                    </div>
+                                                  )}
+                                                </button>
+                                              </div>
+                                            </div>
+                                          )}
+                                        </div>
+                                      </div>
+                                    );
+                                  }
+
+                      const valInServing = (effectiveNutrients100g[nutrient.id] || 0) * currentServingInput / 100;
                                 
                       const labelName = LABEL_TO_CODE[nutrient.id];
                       const labelReq = labelName ? NUTRITION_LABELING_REQUIREMENTS.find(r => r.item_he === labelName) : null;
                       const isMandatory = labelReq ? isNutrientMandatory(labelReq) : false;
                       const isSelected = labelName ? manuallySelectedNutrients.has(labelName) : false;
+
+                      if (hasServingScenarioIngredients) {
+                        const valInServingScenario = getServingScenarioValuePer100g(nutrient.id) * currentServingInput / 100;
+
+                        if (isScenarioActive) {
+                          return (
+                            <button 
+                              key={`summary-${nutrient.id}`} 
+                              onClick={() => setShowCalculationDetails({ 
+                                nutrientId: nutrient.id, 
+                                label: nutrient.labelHe, 
+                                unit: nutrient.unitHe,
+                                targetWeight: currentServingInput,
+                                type: 'serving'
+                              })}
+                              className={`bg-amber-50/20 p-3 rounded-2xl border transition-all text-right flex flex-col justify-between ${isSelected ? 'border-amber-300 shadow-sm' : 'border-amber-100/50'} hover:border-amber-500 hover:shadow-md col-span-2 cursor-pointer group`}
+                            >
+                              <div className="flex justify-between items-start mb-2 gap-2 border-b border-stone-100 pb-1.5 w-full">
+                                <div className="flex flex-col items-start overflow-hidden text-right">
+                                  <p className="text-xs font-bold text-stone-700 truncate w-full text-right">{nutrient.labelHe}</p>
+                                  <span className="text-[8px] bg-amber-100 text-amber-805 font-black px-1.5 py-0.5 rounded-full mt-0.5">תרחיש מנה + בישול</span>
+                                </div>
+                                {labelName && (
+                                  <div className="flex items-center gap-1">
+                                    {(() => {
+                                      const tooltipText = getMarkingReasonText(nutrient.id, labelName);
+                                      return tooltipText ? (
+                                        <div className="relative group/tooltip inline-block z-10 font-sans">
+                                          <div className="p-0.5 rounded text-stone-400 hover:text-emerald-600 transition-colors cursor-help">
+                                            <Info className="w-3" />
+                                          </div>
+                                          <div className="absolute right-0 bottom-full mb-1.5 hidden group-hover/tooltip:block bg-stone-900 text-white text-[10px] p-2.5 rounded-lg w-56 leading-normal z-[200] shadow-xl text-right pointer-events-none border border-stone-800 font-medium">
+                                            {tooltipText}
+                                            <div className="absolute top-full right-2 border-4 border-transparent border-t-stone-900" />
+                                          </div>
+                                        </div>
+                                      ) : null;
+                                    })()}
+                                    <div
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        toggleLabelNutrient(labelName);
+                                      }}
+                                      className={`text-[8px] px-1.5 py-0.5 rounded font-bold uppercase shrink-0 transition-colors cursor-pointer ${
+                                        isMandatory 
+                                          ? 'bg-emerald-100 text-emerald-700 pointer-events-none' 
+                                          : isSelected 
+                                            ? 'bg-emerald-500 text-white' 
+                                            : 'bg-stone-100 text-stone-400 hover:bg-stone-200'
+                                      }`}
+                                      title={isMandatory ? 'חובה בתווית' : 'סמן להצגה בתווית'}
+                                    >
+                                      {isMandatory ? 'חובה' : isSelected ? 'בתווית' : '+ תווית'}
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+
+                              <div className="flex flex-col items-start mt-1">
+                                <span className="text-xl font-black text-amber-950 leading-none">
+                                  {formatNutrientValue(valInServingScenario)}
+                                </span>
+                                <span className="text-[10px] font-bold text-stone-400 mt-1.5">{nutrient.unitHe} למנה</span>
+                              </div>
+                              
+                              <div className="mt-2 text-center text-[8px] text-stone-300 font-bold uppercase w-full group-hover:text-stone-400 transition-colors">לחץ לפירוט חישוב</div>
+                            </button>
+                          );
+                        } else {
+                          return (
+                            <button 
+                              key={`summary-${nutrient.id}`} 
+                              onClick={() => setShowCalculationDetails({ 
+                                nutrientId: nutrient.id, 
+                                label: nutrient.labelHe, 
+                                unit: nutrient.unitHe,
+                                targetWeight: currentServingInput,
+                                type: 'base'
+                              })}
+                              className={`bg-white/80 p-3 rounded-2xl border transition-all text-right flex flex-col justify-between ${isSelected ? 'border-emerald-300 shadow-sm' : 'border-emerald-100'} hover:border-emerald-500 hover:shadow-md col-span-2 cursor-pointer group`}
+                            >
+                              <div className="flex justify-between items-start mb-2 gap-2 border-b border-stone-100 pb-1.5 w-full">
+                                <div className="flex flex-col items-start overflow-hidden text-right">
+                                  <p className="text-xs font-bold text-stone-700 truncate w-full text-right">{nutrient.labelHe}</p>
+                                  <span className="text-[8px] bg-stone-100 text-stone-600 font-semibold px-1.5 py-0.5 rounded mt-0.5">מתכון בסיס</span>
+                                </div>
+                                {labelName && (
+                                  <div className="flex items-center gap-1">
+                                    {(() => {
+                                      const tooltipText = getMarkingReasonText(nutrient.id, labelName);
+                                      return tooltipText ? (
+                                        <div className="relative group/tooltip inline-block z-10 font-sans">
+                                          <div className="p-0.5 rounded text-stone-400 hover:text-emerald-600 transition-colors cursor-help">
+                                            <Info className="w-3" />
+                                          </div>
+                                          <div className="absolute right-0 bottom-full mb-1.5 hidden group-hover/tooltip:block bg-stone-900 text-white text-[10px] p-2.5 rounded-lg w-56 leading-normal z-[200] shadow-xl text-right pointer-events-none border border-stone-800 font-medium">
+                                            {tooltipText}
+                                            <div className="absolute top-full right-2 border-4 border-transparent border-t-stone-900" />
+                                          </div>
+                                        </div>
+                                      ) : null;
+                                    })()}
+                                    <div
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        toggleLabelNutrient(labelName);
+                                      }}
+                                      className={`text-[8px] px-1.5 py-0.5 rounded font-bold uppercase shrink-0 transition-colors cursor-pointer ${
+                                        isMandatory 
+                                          ? 'bg-emerald-100 text-emerald-700 pointer-events-none' 
+                                          : isSelected 
+                                            ? 'bg-emerald-500 text-white' 
+                                            : 'bg-stone-100 text-stone-400 hover:bg-stone-200'
+                                      }`}
+                                      title={isMandatory ? 'חובה בתווית' : 'סמן להצגה בתווית'}
+                                    >
+                                      {isMandatory ? 'חובה' : isSelected ? 'בתווית' : '+ תווית'}
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+
+                              <div className="flex flex-col items-start mt-1">
+                                <span className="text-xl font-black text-emerald-990 leading-none">
+                                  {formatNutrientValue(valInServing)}
+                                </span>
+                                <span className="text-[10px] font-bold text-stone-400 mt-1.5">{nutrient.unitHe} למנה</span>
+                              </div>
+                              
+                              <div className="mt-2 text-center text-[8px] text-stone-300 font-bold uppercase w-full group-hover:text-stone-400 transition-colors">לחץ לפירוט חישוב</div>
+                            </button>
+                          );
+                        }
+                      }
 
                       return (
                         <button 
@@ -6089,13 +7467,16 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
                         </button>
                       );
                     })}
-                  </div>
+                    </div>
+                  </motion.div>
                 )}
-              </motion.div>
-            )}
-          </AnimatePresence>
-        </div>
-      ) : null}
+              </AnimatePresence>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  </>) : null}
 
             {/* Nutritional Value Management (Formerly Allergens) Section */}
             <div id="allergens-section" className="bg-stone-50 rounded-3xl p-6 border border-stone-200 mb-8 overflow-hidden transition-all duration-500">

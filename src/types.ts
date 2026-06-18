@@ -13,6 +13,7 @@ export interface CustomServing {
   description: string;
   weight: number;
   numServings?: number;
+  isServingScenario?: boolean;
 }
 
 export interface FoodServing {
@@ -90,6 +91,12 @@ export interface RecipeIngredient {
   isAdditive?: boolean;
   technologicalRole?: string;
   eNumber?: string;
+  originalAmount?: number;
+  originalUnit?: string;
+  density?: number;
+  originalConversionDetail?: string;
+  useConversion?: boolean;
+  previousManualWeight?: number;
 }
 
 export interface Recipe {

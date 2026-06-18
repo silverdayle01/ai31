@@ -30,9 +30,17 @@ export const MinimalMarkingMaintenance: React.FC = () => {
     try {
       setIsLoading(true);
       const response = await fetch('/api/minimal-marking-values');
-      const data = await response.json();
-      if (Array.isArray(data)) {
-        setValues(data);
+      if (!response.ok) {
+        throw new Error(`HTTP error! status: ${response.status}`);
+      }
+      const contentType = response.headers.get('content-type');
+      if (contentType && contentType.includes('application/json')) {
+        const data = await response.json();
+        if (Array.isArray(data)) {
+          setValues(data);
+        }
+      } else {
+        throw new Error(`Expected JSON but received ${contentType}`);
       }
     } catch (error) {
       console.error('Failed to fetch minimal marking values:', error);

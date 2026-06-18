@@ -28,8 +28,16 @@ export const FontMaintenance: React.FC = () => {
     try {
       setIsLoading(true);
       const response = await fetch('/api/font-standards');
-      const data = await response.json();
-      setStandards(data);
+      if (!response.ok) {
+        throw new Error(`HTTP error! status: ${response.status}`);
+      }
+      const contentType = response.headers.get('content-type');
+      if (contentType && contentType.includes('application/json')) {
+        const data = await response.json();
+        setStandards(data);
+      } else {
+        throw new Error(`Expected JSON but received ${contentType}`);
+      }
     } catch (error) {
       console.error('Failed to fetch standards:', error);
     } finally {
