@@ -9198,54 +9198,27 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                 return (
                   <div className="space-y-6">
                     {/* Control Bar */}
-                    <div className="bg-stone-50 border border-stone-200 rounded-2xl p-4 flex flex-col md:flex-row items-center justify-between gap-4 no-print shadow-sm">
-                      {/* Select View Mode: HTML vs SVG */}
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs font-black text-stone-600">סוג תצוגה:</span>
-                        <div className="bg-stone-200/50 p-1 rounded-xl flex gap-1">
-                          <button
-                            type="button"
-                            onClick={() => setViewMode("html")}
-                            className={`px-3 py-1.5 rounded-lg text-xs font-black transition-all ${
-                              viewMode === "html"
-                                ? "bg-stone-900 text-white shadow-sm"
-                                : "text-stone-600 hover:bg-stone-200"
-                            }`}
-                          >
-                            תצוגת HTML תקנית 🌐
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setViewMode("svg")}
-                            className={`px-3 py-1.5 rounded-lg text-xs font-black transition-all flex items-center gap-1.5 ${
-                              viewMode === "svg"
-                                ? "bg-purple-600 text-white shadow-sm"
-                                : "text-stone-600 hover:bg-stone-200"
-                            }`}
-                          >
-                            <Sparkles className="w-3.5 h-3.5 text-purple-200" />
-                            <span>מדבקת SVG וקטורית 🎨</span>
-                          </button>
-                        </div>
-                      </div>
-
-                      {/* Sizing controls bar for dynamic zoom with plus and minus */}
-                      <div className="flex items-center gap-3">
-                        <span className="text-xs font-black text-stone-600">קנה מידה:</span>
-                        <div className="flex items-center gap-2 bg-stone-100 border border-stone-250 rounded-xl p-1 shadow-inner">
+                    <div className="bg-stone-50 border border-stone-200 rounded-3xl p-5 flex flex-col md:flex-row items-center justify-between gap-5 no-print shadow-sm">
+                      {/* Sizing/Scale controls bar for dynamic zoom with plus and minus */}
+                      <div className="flex items-center gap-4 flex-wrap">
+                        <span className="text-xs font-bold text-stone-600 flex items-center gap-2">
+                          <Maximize2 className="w-4 h-4 text-stone-400" />
+                          קנה מידה תצוגה:
+                        </span>
+                        <div className="flex items-center gap-2 bg-white border border-stone-200 rounded-2xl p-1 shadow-sm">
                           <button
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
                               setZoomLevel((prev) => Math.max(prev - 0.1, 0.4));
                             }}
-                            className="flex items-center justify-center w-8 h-8 bg-stone-800 hover:bg-stone-700 text-stone-200 rounded-lg transition-all active:scale-95 text-sm"
+                            className="flex items-center justify-center w-8 h-8 rounded-xl bg-stone-50 hover:bg-stone-100 text-stone-700 hover:text-stone-900 border border-stone-100 transition-all active:scale-90"
                             title="הקטן תווית"
                           >
                             <Minus className="w-3.5 h-3.5" />
                           </button>
 
-                          <span className="text-stone-900 font-mono font-black text-xs min-w-[2.5rem] text-center select-none">
+                          <span className="text-stone-800 font-mono font-black text-sm min-w-[3rem] text-center select-none">
                             {Math.round(zoomLevel * 100)}%
                           </span>
 
@@ -9255,7 +9228,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                               e.stopPropagation();
                               setZoomLevel((prev) => Math.min(prev + 0.1, 1.8));
                             }}
-                            className="flex items-center justify-center w-8 h-8 bg-purple-600 hover:bg-purple-500 text-white rounded-lg transition-all active:scale-95 text-sm"
+                            className="flex items-center justify-center w-8 h-8 rounded-xl bg-stone-50 hover:bg-stone-100 text-stone-700 hover:text-stone-900 border border-stone-100 transition-all active:scale-90"
                             title="הגדל תווית"
                           >
                             <Plus className="w-3.5 h-3.5" />
@@ -9265,21 +9238,39 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                         <button
                           type="button"
                           onClick={() => setZoomLevel(1)}
-                          className="px-2.5 py-1.5 bg-stone-200 hover:bg-stone-300 text-stone-700 rounded-lg text-[10px] font-black transition-all"
+                          className="px-3 py-1.5 bg-stone-100 hover:bg-stone-200 text-stone-700 hover:text-stone-850 rounded-xl text-xs font-bold transition-all active:scale-95 border border-stone-200/50"
                         >
                           איפוס (100%)
                         </button>
                       </div>
 
-                      {/* Collapse back to shortened view */}
-                      <button
-                        type="button"
-                        onClick={() => setIsInternalExpanded(false)}
-                        className="flex items-center gap-1.5 px-3 py-1.5 bg-stone-100 hover:bg-stone-200 border border-stone-250 rounded-xl text-xs font-black text-stone-600 transition-all ml-auto md:ml-0"
-                      >
-                        <ChevronUp className="w-4 h-4 text-stone-400" />
-                        <span>חזרה למקוצרת</span>
-                      </button>
+                      {/* Action Buttons: Export PDF and Return to Collapsed View */}
+                      <div className="flex items-center gap-3 w-full md:w-auto justify-end flex-wrap">
+                        {isSaving ? (
+                          <div className="flex items-center gap-2 text-stone-450 text-xs font-bold px-4 py-3 bg-stone-100 rounded-2xl border border-stone-200">
+                            <Loader2 className="w-4 h-4 animate-spin text-emerald-600" />
+                            <span>מייצר קובץ PDF...</span>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={handleDownloadExpandedHTMLPDF}
+                            className="flex items-center gap-2 px-5 py-3 bg-emerald-600 hover:bg-emerald-500 hover:shadow-lg hover:shadow-emerald-600/10 active:scale-95 text-white font-black text-xs sm:text-sm rounded-2xl transition-all font-sans cursor-pointer whitespace-nowrap"
+                          >
+                            <FileText className="w-4.5 h-4.5 text-emerald-100" />
+                            <span>יצוא קובץ PDF 📏</span>
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => setIsInternalExpanded(false)}
+                          className="flex items-center gap-2 px-5 py-3 bg-stone-900 hover:bg-stone-800 text-white hover:shadow-lg hover:shadow-stone-950/10 active:scale-95 font-sans font-black text-xs sm:text-sm rounded-2xl transition-all whitespace-nowrap"
+                        >
+                          <ChevronUp className="w-4.5 h-4.5 text-stone-300" />
+                          <span>חזרה למקוצרת ↩</span>
+                        </button>
+                      </div>
                     </div>
 
                     {/* Content Section */}
@@ -9707,104 +9698,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                           </div>
                         )}
 
-                        {/* Export Action Bar at the very bottom of Expanded Label */}
-                        <div className="mt-8 pt-6 border-t border-stone-150 flex flex-col gap-4 no-print">
-                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 w-full animate-fade-in font-sans">
-                            <button
-                              type="button"
-                              onClick={handleDownloadExpandedHTMLPDF}
-                              className="py-4 bg-emerald-600 hover:bg-emerald-500 text-white rounded-2xl font-black text-sm flex items-center justify-center gap-3 transition-all shadow-lg active:scale-95"
-                            >
-                              <FileText className="w-5 h-5 text-emerald-100 animate-pulse" />
-                              <span>יצוא קובץ PDF מתוך תצוגה מורחבת 📏</span>
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={handleDownloadHTML}
-                              className="py-4 bg-stone-900 hover:bg-stone-850 text-white rounded-2xl font-black text-sm flex items-center justify-center gap-3 transition-all shadow-lg active:scale-95"
-                            >
-                              <FileCode className="w-5 h-5 text-emerald-400" />
-                              <span>שמור כקובץ HTML 🌐</span>
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => setShowJsonViewer(!showJsonViewer)}
-                              className={`py-4 rounded-2xl font-black text-sm flex items-center justify-center gap-3 border transition-all active:scale-95 ${
-                                showJsonViewer
-                                  ? "bg-amber-50 border-amber-300 text-amber-700"
-                                  : "bg-stone-100 hover:bg-stone-250 border-stone-250 text-stone-700"
-                              }`}
-                            >
-                              <Database className="w-5 h-5 text-emerald-600 animate-pulse" />
-                              <span>
-                                {showJsonViewer
-                                  ? "הסתר נתוני הדפסה (JSON) 📂"
-                                  : "הצג נתוני הדפסה מלאים כ-JSON 📂"}
-                              </span>
-                            </button>
-                          </div>
-
-                          {showJsonViewer && (
-                            <div className="bg-stone-950 border border-stone-800 rounded-2xl p-4 text-white text-right space-y-3 transition-all animate-fade-in font-sans">
-                              <div className="flex items-center justify-between border-b border-stone-850 pb-2">
-                                <span className="text-[10px] font-bold text-stone-500 uppercase tracking-wider">
-                                  נתוני הדפסה בפורמט JSON תקני
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    try {
-                                      navigator.clipboard.writeText(
-                                        JSON.stringify(getPrintDataJson(), null, 2),
-                                      );
-                                      setJsonCopySuccess(true);
-                                      setTimeout(() => setJsonCopySuccess(false), 2000);
-                                    } catch (e) {
-                                      console.error("Clipboard copy failed:", e);
-                                    }
-                                  }}
-                                  className="bg-stone-800 hover:bg-stone-700 text-white px-2.5 py-1 text-[11px] font-bold rounded-lg flex items-center gap-1 transition-all"
-                                >
-                                  {jsonCopySuccess ? "הועתק! ✓" : "העתק 📋"}
-                                </button>
-                              </div>
-                              <pre
-                                dir="ltr"
-                                className="font-mono text-[10px] text-teal-400 bg-black/50 p-3 rounded-xl max-h-[180px] overflow-auto select-all text-left border border-white/5"
-                              >
-                                {JSON.stringify(getPrintDataJson(), null, 2)}
-                              </pre>
-                            </div>
-                          )}
-
-                          <div className="pt-2 flex flex-col items-center gap-1.5 text-center font-sans">
-                            {isSaving ? (
-                              <div className="flex items-center gap-2 text-stone-500 font-extrabold text-sm sm:text-base">
-                                <Loader2 className="w-5 h-5 animate-spin text-emerald-600" />
-                                <span>מייצר קובץ PDF מובנה...</span>
-                              </div>
-                            ) : (
-                              <>
-                                <a
-                                  href="#"
-                                  onClick={(e) => {
-                                    e.preventDefault();
-                                    handleDownloadExpandedHTMLPDF();
-                                  }}
-                                  className="text-emerald-600 hover:text-emerald-700 font-black text-sm sm:text-base underline flex items-center gap-1.5 transition-all"
-                                >
-                                  <Download className="w-5 h-5 text-emerald-600 animate-bounce" />
-                                  <span>קישור ישיר להורדת קובץ ה-PDF המובנה (100%) 📥</span>
-                                </a>
-                                <span className="text-stone-400 text-[10px] font-bold">
-                                  הורדה ישירה ללא פתיחת דיאלוג הדפסה של הדפדפן
-                                </span>
-                              </>
-                            )}
-                          </div>
-                        </div>
+                        {/* Export Action Bar removed per UX/UI feedback */}
 
                       </div>
                     </div>

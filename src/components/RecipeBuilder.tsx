@@ -477,6 +477,10 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
   const [tempPrepInstructions, setTempPrepInstructions] = useState('');
   const [tempLabelInstructions, setTempLabelInstructions] = useState('');
   const [isLiquid, setIsLiquid] = useState<boolean>(false);
+  const [recipeDensity, setRecipeDensity] = useState<number | undefined>(undefined);
+  const [recipeDensityType, setRecipeDensityType] = useState<'estimate' | 'actual'>('estimate');
+  const [servingDensity, setServingDensity] = useState<number | undefined>(undefined);
+  const [servingDensityType, setServingDensityType] = useState<'estimate' | 'actual'>('estimate');
   const [manuallySelectedAllergens, setManuallySelectedAllergens] = useState<Set<string>>(new Set());
   const [manuallySelectedDeclarations, setManuallySelectedDeclarations] = useState<Set<string>>(new Set());
   const [allergenAiMessage, setAllergenAiMessage] = useState<string | null>(null);
@@ -1991,6 +1995,10 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
       setProjectName(initialRecipe.projectName || '');
       setLabelInstructions(initialRecipe.labelInstructions || '');
       setIsLiquid(initialRecipe.isLiquid || false);
+      setRecipeDensity(initialRecipe.recipeDensity);
+      setRecipeDensityType(initialRecipe.recipeDensityType || 'estimate');
+      setServingDensity(initialRecipe.servingDensity);
+      setServingDensityType(initialRecipe.servingDensityType || 'estimate');
       setIsShelfLifeFromAi(initialRecipe.isShelfLifeFromAi || false);
       setShelfLifeAiRecommendation(initialRecipe.shelfLifeAiRecommendation || null);
       setIsComplianceApplied(initialRecipe.isComplianceApplied || false);
@@ -2074,6 +2082,10 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
       setProjectName('');
       setLabelInstructions('');
       setIsLiquid(false);
+      setRecipeDensity(undefined);
+      setRecipeDensityType('estimate');
+      setServingDensity(undefined);
+      setServingDensityType('estimate');
       setIsShelfLifeFromAi(false);
       setShelfLifeAiRecommendation(null);
       setIsComplianceApplied(false);
@@ -5362,6 +5374,10 @@ Only output the raw valid JSON. Do not write anything outside the JSON.`;
         shelfLifeAfterOpeningDays,
         productDescription,
         isLiquid,
+        recipeDensity: isLiquid ? (recipeDensity !== undefined ? recipeDensity : undefined) : undefined,
+        recipeDensityType: isLiquid ? recipeDensityType : undefined,
+        servingDensity: hasServingScenarioIngredients ? (servingDensity !== undefined ? servingDensity : undefined) : undefined,
+        servingDensityType: hasServingScenarioIngredients ? servingDensityType : undefined,
         isShelfLifeFromAi,
         shelfLifeAiRecommendation,
         isComplianceApplied,
@@ -5867,6 +5883,73 @@ Only output the raw valid JSON. Do not write anything outside the JSON.`;
                           </div>
                         </div>
                       </div>
+
+                      {/* Density field for Liquid Recipe */}
+                      {isLiquid && (
+                        <div className="bg-emerald-50/40 border border-emerald-100 rounded-2xl p-5 mt-2 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 animate-fade-in shadow-sm">
+                          <div className="flex items-center gap-3">
+                            <div className="w-10 h-10 rounded-xl bg-emerald-500/10 flex items-center justify-center text-emerald-600 shrink-0">
+                              <Activity className="w-5 h-5 animate-pulse" />
+                            </div>
+                            <div>
+                              <h4 className="text-sm font-black text-emerald-900">מדדי צפיפות - מתכון נוזלי</h4>
+                              <p className="text-[11px] text-emerald-700 font-medium mt-0.5">צפיפות משמשת להמרת משקל לנפח (גרם/מ"ל) עבור מוצרים נוזליים</p>
+                            </div>
+                          </div>
+                          
+                          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-4 w-full sm:w-auto">
+                            {/* Input Density */}
+                            <div className="flex flex-col gap-1.5 min-w-[140px]">
+                              <label className="text-xs font-bold text-stone-600">ערך צפיפות</label>
+                              <div className="relative">
+                                <input
+                                  type="number"
+                                  step="0.01"
+                                  min="0.1"
+                                  max="5"
+                                  value={recipeDensity !== undefined ? recipeDensity : ''}
+                                  onChange={(e) => {
+                                    const val = e.target.value === '' ? undefined : parseFloat(e.target.value);
+                                    setRecipeDensity(val);
+                                  }}
+                                  placeholder="לדוגמה: 1.05"
+                                  className="w-full bg-white border border-stone-200 rounded-xl pl-12 pr-3 py-2 text-sm font-bold text-stone-900 focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/10 outline-none transition-all"
+                                />
+                                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[10px] font-black text-stone-400">g/ml</span>
+                              </div>
+                            </div>
+                            
+                            {/* Select Option: Estimate vs Actual */}
+                            <div className="flex flex-col gap-1.5">
+                              <label className="text-xs font-bold text-stone-600">סוג הערכת צפיפות</label>
+                              <div className="bg-stone-100 p-1 rounded-xl flex gap-1 h-[38px] items-center border border-stone-200/60">
+                                <button
+                                  type="button"
+                                  onClick={() => setRecipeDensityType('estimate')}
+                                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                                    recipeDensityType === 'estimate'
+                                      ? 'bg-white text-stone-900 shadow-sm border border-stone-200/50'
+                                      : 'text-stone-500 hover:text-stone-700'
+                                  }`}
+                                >
+                                  אומדן
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setRecipeDensityType('actual')}
+                                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                                    recipeDensityType === 'actual'
+                                      ? 'bg-emerald-600 text-white shadow-sm'
+                                      : 'text-stone-500 hover:text-stone-700'
+                                  }`}
+                                >
+                                  בפועל
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      )}
 
                       {/* Row 2: Commercial Recipe Name (after Project Name & SKU) */}
                       <div className="flex flex-col md:flex-row md:items-end gap-4">
@@ -6480,6 +6563,71 @@ Only output the raw valid JSON. Do not write anything outside the JSON.`;
                                 </>
                               )}
                             </button>
+                          </div>
+                        </div>
+
+                        {/* Density field for Serving Scenario */}
+                        <div className="bg-amber-50/40 border border-amber-100/80 rounded-2xl p-5 mb-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 animate-fade-in shadow-sm">
+                          <div className="flex items-center gap-3">
+                            <div className="w-10 h-10 rounded-xl bg-amber-500/10 flex items-center justify-center text-amber-700 shrink-0">
+                              <Activity className="w-5 h-5 animate-pulse" />
+                            </div>
+                            <div>
+                              <h4 className="text-sm font-black text-amber-900">מדדי צפיפות - תרחיש מנה</h4>
+                              <p className="text-[11px] text-amber-805 font-medium mt-0.5">צפיפות משמשת להמרת משקל לנפח (גרם/מ"ל) עבור תרחיש המנה הנוכחי</p>
+                            </div>
+                          </div>
+                          
+                          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-4 w-full sm:w-auto">
+                            {/* Input Density */}
+                            <div className="flex flex-col gap-1.5 min-w-[140px]">
+                              <label className="text-xs font-bold text-stone-600">ערך צפיפות</label>
+                              <div className="relative">
+                                <input
+                                  type="number"
+                                  step="0.01"
+                                  min="0.1"
+                                  max="5"
+                                  value={servingDensity !== undefined ? servingDensity : ''}
+                                  onChange={(e) => {
+                                    const val = e.target.value === '' ? undefined : parseFloat(e.target.value);
+                                    setServingDensity(val);
+                                  }}
+                                  placeholder="לדוגמה: 1.0"
+                                  className="w-full bg-white border border-stone-200 rounded-xl pl-12 pr-3 py-2 text-sm font-bold text-stone-900 focus:border-amber-500 focus:ring-4 focus:ring-amber-500/10 outline-none transition-all"
+                                />
+                                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[10px] font-black text-stone-400 font-sans">g/ml</span>
+                              </div>
+                            </div>
+                            
+                            {/* Select Option: Estimate vs Actual */}
+                            <div className="flex flex-col gap-1.5">
+                              <label className="text-xs font-bold text-stone-605">סוג הערכת צפיפות</label>
+                              <div className="bg-stone-100 p-1 rounded-xl flex gap-1 h-[38px] items-center border border-stone-200/60 font-sans">
+                                <button
+                                  type="button"
+                                  onClick={() => setServingDensityType('estimate')}
+                                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                                    servingDensityType === 'estimate'
+                                      ? 'bg-white text-stone-900 shadow-sm border border-stone-200/50'
+                                      : 'text-stone-500 hover:text-stone-700'
+                                  }`}
+                                >
+                                  אומדן
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setServingDensityType('actual')}
+                                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                                    servingDensityType === 'actual'
+                                      ? 'bg-amber-600 text-white shadow-sm'
+                                      : 'text-stone-500 hover:text-stone-700'
+                                  }`}
+                                >
+                                  בפועל
+                                </button>
+                              </div>
+                            </div>
                           </div>
                         </div>
 

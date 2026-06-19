@@ -166,6 +166,11 @@ export interface Recipe {
   creatorName?: string;
   creatorEmail?: string;
   shelfLifeAiRecommendation?: any;
+  isLiquid?: boolean;
+  recipeDensity?: number;
+  recipeDensityType?: 'estimate' | 'actual';
+  servingDensity?: number;
+  servingDensityType?: 'estimate' | 'actual';
   isComplianceApplied?: boolean;
   complianceResult?: any;
 }
