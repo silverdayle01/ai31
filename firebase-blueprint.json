@@ -1,0 +1,315 @@
+{
+  "entities": {
+    "Food": {
+      "title": "Food",
+      "description": "Main food record containing metadata and source information.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Unique ID, e.g., 'usda-123456'" },
+        "source": { "type": "string", "description": "Source of data: USDA, IL, or USER" },
+        "sourceRecordId": { "type": "integer", "description": "Original source ID (e.g., fdcId)" },
+        "dataType": { "type": "string", "description": "Type of data, e.g., Foundation, Branded" },
+        "nameEn": { "type": "string", "description": "English name" },
+        "nameHe": { "type": "string", "description": "Hebrew name" },
+        "description": { "type": "string", "description": "Detailed description" },
+        "category": { "type": "string", "description": "Food category" },
+        "baseUnit": { "type": "string", "description": "Base unit, usually 100g" },
+        "ingredientsText": { "type": "string", "description": "Full ingredients list" },
+        "brand": { "type": "string", "description": "Brand name" },
+        "barcode": { "type": "string", "description": "Product barcode" },
+        "aliases": { 
+          "type": "object", 
+          "properties": {
+            "he": { 
+              "type": "array", 
+              "items": { "type": "string" } 
+            }
+          },
+          "required": ["he"],
+          "description": "Alternative names or aliases for the food item" 
+        },
+        "publicationDate": { "type": "string", "format": "date", "description": "Original publication date" },
+        "lastSyncedAt": { "type": "string", "format": "date-time", "description": "Last sync timestamp" },
+        "userId": { "type": "string", "description": "Creator user UID" },
+        "isPublic": { "type": "boolean", "description": "Shared globally with all users" },
+        "sharedWith": { "type": "array", "items": { "type": "string" }, "description": "Array of user UIDs this food is shared with" }
+      },
+      "required": ["id", "source", "sourceRecordId", "nameEn", "baseUnit", "lastSyncedAt"]
+    },
+    "FoodServing": {
+      "title": "FoodServing",
+      "description": "Portion size information for a food item.",
+      "type": "object",
+      "properties": {
+        "amount": { "type": "number", "description": "Numeric amount" },
+        "unit": { "type": "string", "description": "Unit name, e.g., cup, piece" },
+        "gramWeight": { "type": "number", "description": "Weight in grams" }
+      },
+      "required": ["gramWeight"]
+    },
+    "FoodNutrient": {
+      "title": "FoodNutrient",
+      "description": "Nutritional value for a specific nutrient.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "description": "Unique code, e.g., energy_kcal" },
+        "sourceNutrientId": { "type": "integer", "description": "Original source nutrient ID" },
+        "name": { "type": "string", "description": "Nutrient name" },
+        "value": { "type": "number", "description": "Numeric value" },
+        "unit": { "type": "string", "description": "Unit, e.g., g, mg, kcal" },
+        "basis": { "type": "string", "description": "Basis for value, usually 100g" }
+      },
+      "required": ["code", "value", "unit", "basis"]
+    },
+    "FoodRawData": {
+      "title": "FoodRawData",
+      "description": "Original raw JSON data from the source.",
+      "type": "object",
+      "properties": {
+        "raw": { "type": "object", "description": "Raw JSON object" }
+      },
+      "required": ["raw"]
+    },
+    "Recipe": {
+      "title": "Recipe",
+      "description": "A user-created recipe composed of multiple food items.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "totalWeight": { "type": "number", "description": "Total weight of the final recipe in grams" },
+        "netWeight": { "type": "number", "description": "Optional net weight of the final recipe in grams" },
+        "ingredients": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "foodId": { "type": "string" },
+              "nameHe": { "type": "string" },
+              "weight": { "type": "number", "description": "Weight of this ingredient in grams" },
+              "nutrients": { "type": "object", "description": "Nutrients per 100g for this ingredient" }
+            },
+            "required": ["foodId", "weight"]
+          }
+        },
+        "nutrientsSummary": { "type": "object", "description": "Calculated total nutrients for the recipe" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "userId": { "type": "string" },
+        "cooking_factor_id": { "type": "string", "description": "Reference to a cooking factor ID" },
+        "isPublic": { "type": "boolean", "description": "Shared globally with all users" },
+        "sharedWith": { "type": "array", "items": { "type": "string" }, "description": "Array of user UIDs this recipe is shared with" }
+      },
+      "required": ["name", "totalWeight", "ingredients", "userId"]
+    },
+    "User": {
+      "title": "User",
+      "description": "User profile and role information.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "photoURL": { "type": "string" },
+        "role": { "type": "string", "enum": ["admin", "user"] },
+        "permissions": {
+          "type": "object",
+          "properties": {
+            "dashboard": { "type": "string", "enum": ["none", "read", "write"] },
+            "recipes": { "type": "string", "enum": ["none", "read", "write"] },
+            "foods": { "type": "string", "enum": ["none", "read", "write"] },
+            "maintenance": { "type": "string", "enum": ["none", "read", "write"] },
+            "users": { "type": "string", "enum": ["none", "read", "write"] },
+            "settings": { "type": "string", "enum": ["none", "read", "write"] }
+          }
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "lastLogin": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "role"]
+    },
+    "CookingFactor": {
+      "title": "Cooking Factor",
+      "description": "Factors used to calculate yield after cooking processes.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "process_name_he": { "type": "string", "description": "Hebrew name for the process" },
+        "process_name_en": { "type": "string", "description": "English name for the process" },
+        "yield_factor": { "type": "number", "description": "The factor (e.g., 0.80 for 20% loss)" },
+        "category": { "type": "string", "description": "Category (bakery, meat, jams)" },
+        "description": { "type": "string", "description": "Short explanation" },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["process_name_he", "yield_factor"]
+    },
+    "FoodAdditive": {
+      "title": "Food Additive",
+      "description": "Information about food additives (E-numbers).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "e_number": { "type": "string", "description": "International E-number" },
+        "name_he": { "type": "string", "description": "Hebrew name" },
+        "name_en": { "type": "string", "description": "English name" },
+        "category_he": { "type": "string", "description": "Category (preservative, stabilizer, etc.)" },
+        "ins_number": { "type": "string", "description": "INS number" },
+        "notes_he": { "type": "string", "description": "Regulatory notes" },
+        "is_allergen": { "type": "boolean", "description": "Whether it's a mandatory allergen" },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["e_number", "name_he"]
+    },
+    "FoodCategory": {
+      "title": "Food Category",
+      "description": "Ministry of Health food categories for regulatory classification.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "category_name_he": { "type": "string", "description": "Hebrew name of the category" },
+        "description": { "type": "string", "description": "Description of the category" }
+      },
+      "required": ["category_name_he"]
+    },
+    "AdditiveLimit": {
+      "title": "Additive Limit",
+      "description": "Regulatory limits for food additives per food category (ML - Maximum Level).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "additive_id": { "type": "string", "description": "Reference to food_additives document ID" },
+        "category_id": { "type": "string", "description": "Reference to food_categories document ID" },
+        "max_level_mg_kg": { "type": "number", "description": "Maximum allowed level in mg/kg" },
+        "is_gmp": { "type": "boolean", "description": "Good Manufacturing Practice (no numerical limit)" }
+      },
+      "required": ["additive_id", "category_id"]
+    },
+    "AllergenMaster": {
+      "title": "Allergen Master",
+      "description": "Primary allergen categories according to Annex II.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name_he": { "type": "string", "description": "Hebrew name" },
+        "name_en": { "type": "string", "description": "English name (Annex II)" },
+        "eu_ref_code": { "type": "string", "description": "Reference code, default 'Annex II 1169/2011'" },
+        "is_active": { "type": "boolean", "description": "Whether the allergen category is active" }
+      },
+      "required": ["name_he", "name_en"]
+    },
+    "AllergenKeyword": {
+      "title": "Allergen Keyword",
+      "description": "Keywords for automatic identification of allergens in recipes.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "allergen_id": { "type": "string", "description": "Reference to allergen_master document ID" },
+        "keyword": { "type": "string", "description": "The search keyword (e.g., 'Casein')" },
+        "is_exemption": { "type": "boolean", "description": "Whether this is a labeling exemption" },
+        "notes": { "type": "string", "description": "Explanation or clarification" }
+      },
+      "required": ["allergen_id", "keyword"]
+    },
+    "LabelVersion": {
+      "title": "Label Version",
+      "description": "A saved version of a nutrition label for a recipe.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "recipeId": { "type": "string", "description": "The target recipe" },
+        "title": { "type": "string", "description": "Short title for this version" },
+        "servingSizes": { "type": "array", "items": { "type": "number" } },
+        "selectedNutrients": { "type": "array", "items": { "type": "string" } },
+        "config": { "type": "object", "description": "Any additional UI config for the label" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "userId": { "type": "string" }
+      },
+      "required": ["recipeId", "title", "servingSizes", "selectedNutrients", "userId"]
+    },
+    "Declaration": {
+      "title": "Declaration",
+      "description": "Regulatory declarations, health claims, and warnings.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "text": { "type": "string", "description": "The declaration text in Hebrew" },
+        "category": { "type": "string", "description": "Optional category for grouping" }
+      },
+      "required": ["text"]
+    },
+    "SystemAsset": {
+      "title": "SystemAsset",
+      "description": "System-wide warning stickers and visual assets stored as strings.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "content": { "type": "string", "description": "Raw string content of the asset (e.g. SVG source)" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "content"]
+    }
+  },
+  "firestore": {
+    "/foods/{foodId}": {
+      "schema": "Food",
+      "description": "Collection of food items."
+    },
+    "/foods/{foodId}/servings/{servingId}": {
+      "schema": "FoodServing",
+      "description": "Portions for a food item."
+    },
+    "/foods/{foodId}/nutrients/{nutrientId}": {
+      "schema": "FoodNutrient",
+      "description": "Nutritional data for a food item."
+    },
+    "/foods/{foodId}/raw_data/current": {
+      "schema": "FoodRawData",
+      "description": "Raw source data for a food item."
+    },
+    "/recipes/{recipeId}": {
+      "schema": "Recipe",
+      "description": "Collection of user recipes."
+    },
+    "/users/{userId}": {
+      "schema": "User",
+      "description": "User profiles."
+    },
+    "/cooking_factors/{factorId}": {
+      "schema": "CookingFactor",
+      "description": "Collection of cooking yield factors."
+    },
+    "/food_additives/{additiveId}": {
+      "schema": "FoodAdditive",
+      "description": "Collection of food additives (E-numbers)."
+    },
+    "/food_categories/{categoryId}": {
+      "schema": "FoodCategory",
+      "description": "Collection of food categories."
+    },
+    "/additive_limits/{limitId}": {
+      "schema": "AdditiveLimit",
+      "description": "Collection of regulatory limits for additives."
+    },
+    "/allergens_master/{allergenId}": {
+      "schema": "AllergenMaster",
+      "description": "Master list of allergen categories."
+    },
+    "/allergen_keywords/{keywordId}": {
+      "schema": "AllergenKeyword",
+      "description": "Keywords for allergen detection."
+    },
+    "/label_versions/{versionId}": {
+      "schema": "LabelVersion",
+      "description": "Saved versions of nutrition labels."
+    },
+    "/declarations/{declarationId}": {
+      "schema": "Declaration",
+      "description": "Collection of regulatory declarations."
+    },
+    "/system_assets/{assetId}": {
+      "schema": "SystemAsset",
+      "description": "Collection of warning stickers and visual assets."
+    }
+  }
+}

@@ -1,0 +1,101 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function hasPermission(module, level) {
+      let user = get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+      return user.role == 'admin' || 
+             (user.permissions != null && 
+              user.permissions[module] != null && 
+              (user.permissions[module] == level || (level == 'read' && user.permissions[module] == 'write')));
+    }
+
+    function isGlobalAdmin() {
+      return request.auth.token.email == '061albert@gmail.com' || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    function isOwnerOrSharedFood(data) {
+      return data.userId == request.auth.uid || 
+             data.isPublic == true || 
+             (data.sharedWith != null && request.auth.uid in data.sharedWith) ||
+             data.source == 'USDA' || 
+             data.source == 'IL' || 
+             data.source == 'ISR';
+    }
+
+    function isOwnerOrSharedRecipe(data) {
+      return data.userId == request.auth.uid || 
+             data.isPublic == true || 
+             (data.sharedWith != null && request.auth.uid in data.sharedWith);
+    }
+
+    match /users/{userId} {
+      allow get: if isEmailVerified() && (request.auth.uid == userId || hasPermission('users', 'read'));
+      allow list: if isEmailVerified() && hasPermission('users', 'read');
+      allow create: if isEmailVerified() && (request.auth.uid == userId || hasPermission('users', 'write'));
+      allow update: if isEmailVerified() && (request.auth.uid == userId || hasPermission('users', 'write'));
+    }
+
+    match /foods/{foodId} {
+      allow read: if isEmailVerified() && (isGlobalAdmin() || isOwnerOrSharedFood(resource.data));
+      allow create: if isEmailVerified() && (isGlobalAdmin() || request.resource.data.userId == request.auth.uid);
+      allow update: if isEmailVerified() && (isGlobalAdmin() || (resource.data.userId == request.auth.uid && request.resource.data.userId == request.auth.uid));
+      allow delete: if isEmailVerified() && (isGlobalAdmin() || resource.data.userId == request.auth.uid);
+    }
+
+    match /recipes/{recipeId} {
+      allow read: if isEmailVerified() && (isGlobalAdmin() || isOwnerOrSharedRecipe(resource.data));
+      allow create: if isEmailVerified() && (isGlobalAdmin() || request.resource.data.userId == request.auth.uid);
+      allow update: if isEmailVerified() && (isGlobalAdmin() || (resource.data.userId == request.auth.uid && request.resource.data.userId == request.auth.uid));
+      allow delete: if isEmailVerified() && (isGlobalAdmin() || resource.data.userId == request.auth.uid);
+    }
+
+    match /cooking_factors/{id} {
+      allow read: if isEmailVerified() && hasPermission('maintenance', 'read');
+      allow write: if isEmailVerified() && hasPermission('maintenance', 'write');
+    }
+    match /food_additives/{id} {
+      allow read: if isEmailVerified() && hasPermission('maintenance', 'read');
+      allow write: if isEmailVerified() && hasPermission('maintenance', 'write');
+    }
+    match /additive_limits/{id} {
+      allow read: if isEmailVerified() && hasPermission('maintenance', 'read');
+      allow write: if isEmailVerified() && hasPermission('maintenance', 'write');
+    }
+    match /allergens_master/{id} {
+      allow read, write: if isEmailVerified();
+    }
+    match /allergen_keywords/{id} {
+      allow read: if isEmailVerified();
+      allow write: if isEmailVerified() && hasPermission('maintenance', 'write');
+    }
+    match /food_categories/{id} {
+      allow read: if isEmailVerified() && hasPermission('maintenance', 'read');
+      allow write: if isEmailVerified() && hasPermission('maintenance', 'write');
+    }
+    match /declarations/{id} {
+      allow read: if isEmailVerified() && hasPermission('maintenance', 'read');
+      allow write: if isEmailVerified() && hasPermission('maintenance', 'write');
+    }
+    match /label_versions/{id} {
+      allow read: if isEmailVerified() && hasPermission('recipes', 'read');
+      allow write: if isEmailVerified() && hasPermission('recipes', 'write');
+    }
+    match /system_assets/{id} {
+      allow read: if isEmailVerified();
+      allow write: if isEmailVerified() && isGlobalAdmin();
+    }
+  }
+}
