@@ -14,6 +14,7 @@ export interface CustomServing {
   weight: number;
   numServings?: number;
   isServingScenario?: boolean;
+  unit?: 'g' | 'ml';
 }
 
 export interface FoodServing {
@@ -168,9 +169,11 @@ export interface Recipe {
   shelfLifeAiRecommendation?: any;
   isLiquid?: boolean;
   recipeDensity?: number;
+  densityMlG?: number;
   recipeDensityType?: 'estimate' | 'actual';
   servingDensity?: number;
   servingDensityType?: 'estimate' | 'actual';
+  isServingLiquid?: boolean;
   isComplianceApplied?: boolean;
   complianceResult?: any;
 }

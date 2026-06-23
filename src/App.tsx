@@ -1928,7 +1928,7 @@ function App() {
     } catch (error: any) {
       console.warn("Firestore connection test result:", error);
       
-            // If it's a "permission-denied", "not-found", or "unauthenticated", it means we ARE connected to the server
+      // If it's a "permission-denied", "not-found", or "unauthenticated", it means we ARE connected to the server
       if (error?.code === 'permission-denied' || error?.code === 'not-found' || error?.code === 'unauthenticated' || error?.message?.toLowerCase().includes('permission') || error?.message?.toLowerCase().includes('unauthenticated')) {
         console.log("Firestore is online (received response from server):", error.code || error.message);
         setIsOffline(false);
@@ -1943,9 +1943,10 @@ function App() {
         !window.navigator.onLine;
 
       if (isOfflineError) {
-        if (retryCount < 2) {
-          console.log(`Connection test failed, retrying in 2s... (${retryCount + 1}/3)`);
-          await new Promise(resolve => setTimeout(resolve, 2000));
+        if (retryCount < 4) {
+          const waitMs = 3000 + retryCount * 1000;
+          console.log(`Connection test failed, retrying in ${waitMs / 1000}s... (${retryCount + 1}/5)`);
+          await new Promise(resolve => setTimeout(resolve, waitMs));
           return testConnection(retryCount + 1);
         }
         console.error("Firebase Connection Error: The client is offline or server unreachable.");
@@ -1998,11 +1999,20 @@ function App() {
       testConnection();
     }
 
+    // Auto healing: retry background connection test periodically every 12 seconds if marked offline
+    const intervalId = setInterval(() => {
+      if (isOffline && isAuthReady) {
+        console.log("Firestore marked offline. Running background periodic check...");
+        testConnection();
+      }
+    }, 12000);
+
     return () => {
       window.removeEventListener('online', handleBrowserOnline);
       window.removeEventListener('offline', handleBrowserOffline);
+      clearInterval(intervalId);
     };
-  }, [isAuthReady]);
+  }, [isAuthReady, isOffline]);
 
   // --- Data Fetching ---
   useEffect(() => {

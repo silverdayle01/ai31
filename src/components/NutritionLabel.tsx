@@ -137,6 +137,7 @@ interface NutritionLabelProps {
   isIngredientInProductName?: (name: string, currentName?: string) => boolean;
   showServingOnLabel?: boolean;
   isLiquid?: boolean;
+  recipeDensity?: number;
   onShowCalculationDetails?: (
     nutrientId: string,
     label: string,
@@ -605,6 +606,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
   isIngredientInProductName = (_name: string, _currentName?: string) => false,
   showServingOnLabel = false,
   isLiquid = false,
+  recipeDensity = 1,
   onShowCalculationDetails,
   recipeName = "",
   arabicName = "",
@@ -639,6 +641,15 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
   onFocusSection,
 }) => {
   const [isInternalExpanded, setIsInternalExpanded] = useState(false);
+
+  const getDisplayNetWeight = () => {
+    const rawVal = netWeight || totalWeight || 0;
+    if (isLiquid) {
+      const d = recipeDensity && recipeDensity > 0 ? recipeDensity : 1;
+      return Math.round(rawVal / d);
+    }
+    return Math.round(rawVal);
+  };
 
   const getNutrientIdFromLabel = (itemHe: string): string => {
     const labelToCode: Record<string, string> = {
@@ -2592,16 +2603,18 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
       })
       .map((s) => {
         const descAr = s.description === "מנה" ? "حصة" : "";
-        const unitAr = isLiquid ? "مل" : "غرام";
+        const sUnit = s.unit || (isLiquid ? "ml" : "g");
+        const unitHe = sUnit === "ml" ? 'מ"ל' : "ג'";
+        const unitAr = sUnit === "ml" ? "مل" : "غرام";
         const labelAr = isArabicEnabled
-          ? ` / ${descAr ? descAr + " " : ""}${s.weight}${unitAr}`
+          ? ` / ${descAr ? descAr + " " : ""}${s.weight} ${unitAr}`
           : "";
         return {
           id: s.id,
           size: s.weight,
           isServing: true,
           label:
-            `${s.description} ${s.weight}${isLiquid ? 'מ"ל' : "ג'"} ${s.numServings ? `(${s.numServings} מנות)` : ""}${labelAr}`.trim(),
+            `${s.description} ${s.weight} ${unitHe} ${s.numServings ? `(${s.numServings} מנות)` : ""}${labelAr}`.trim(),
           isAutomatic: false,
           isServingScenario: !!s.isServingScenario,
         };
@@ -2816,7 +2829,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
           const weightEl = document.createElement("div");
           weightEl.style.fontSize = `${fonts.info}mm`;
           weightEl.style.fontWeight = "bold";
-          weightEl.innerText = `תכולה: ${netWeight} ${isLiquid ? 'מ"ל' : "גרם"}`;
+          weightEl.innerText = `תכולה: ${getDisplayNetWeight()} ${isLiquid ? 'מ"ל' : "גרם"}`;
           panelDiv.appendChild(weightEl);
 
           // Red Symbols Section
@@ -3352,8 +3365,8 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
           }
           <div style="font-size: 9.5pt; font-weight: bold; margin-top: 2mm; color: black;">
             ${(isArabicEnabled || isArabicEnabledProp)
-              ? `תכולה נטו / الوزن الصافي: ${netWeight || totalWeight || 0} ${isLiquid ? 'מ"ל / مل' : "גרם / غرام"}`
-              : `תכולה נטו: ${netWeight || totalWeight || 0} ${isLiquid ? 'מ"ל' : "גרם"}`}
+              ? `תכולה נטו / الوزن الصافي: ${getDisplayNetWeight()} ${isLiquid ? 'מ"ל / مل' : "גרם / غرام"}`
+              : `תכולה נטו: ${getDisplayNetWeight()} ${isLiquid ? 'מ"ל' : "גרם"}`}
           </div>
         </div>
       `;
@@ -4316,8 +4329,8 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
           fill="#333333"
         >
           {isArabicEnabled
-            ? `תכולה נטו / الوزن الصافي: ${netWeight || totalWeight} ${isLiquid ? 'מ"ל / مل' : "גרם / غرام"}`
-            : `תכולה נטו: ${netWeight || totalWeight} ${isLiquid ? 'מ"ל' : "גרם"}`}
+            ? `תכולה נטו / الوزن الصافي: ${getDisplayNetWeight()} ${isLiquid ? 'מ"ל / مل' : "גרם / غرام"}`
+            : `תכולה נטו: ${getDisplayNetWeight()} ${isLiquid ? 'מ"ל' : "גרם"}`}
         </text>
 
         {/* Header Separator Line */}
@@ -5835,8 +5848,8 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                 ${isArabicEnabled && arabicName ? `<h2 class="pdf-product-title-ar">${arabicName}</h2>` : ""}
                 <div class="pdf-net-weight">
                   ${isArabicEnabled
-                    ? `תכולה נטו / المحتوى الصافي: ${netWeight || totalWeight} ${isLiquid ? 'מ"ל / مل' : "גרם / غرام"}`
-                    : `תכולה נטו: ${netWeight || totalWeight} ${isLiquid ? 'מ"ל' : "גרם"}`}
+                    ? `תכולה נטו / המחتوى الصافي: ${getDisplayNetWeight()} ${isLiquid ? 'מ"ל / مل' : "גרם / غرام"}`
+                    : `תכולה נטו: ${getDisplayNetWeight()} ${isLiquid ? 'מ"ל' : "גרם"}`}
                 </div>
               </div>
               
@@ -7066,8 +7079,8 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
       ${isArabicEnabled && arabicName ? `<h2 class="product-title-ar">${arabicName}</h2>` : ""}
       <div class="net-weight">
         ${isArabicEnabled
-          ? `תכולה נטו / المحتوى الصافي: ${netWeight || totalWeight} ${isLiquid ? 'מ"ל / مل' : "גרם / غرام"}`
-          : `תכולה נטו: ${netWeight || totalWeight} ${isLiquid ? 'מ"ל' : "גרם"}`}
+          ? `תכולה נטו / المحتوى الصافي: ${getDisplayNetWeight()} ${isLiquid ? 'מ"ל / مل' : "גרם / غرام"}`
+          : `תכולה נטו: ${getDisplayNetWeight()} ${isLiquid ? 'מ"ל' : "גרם"}`}
       </div>
     </div>
     
@@ -7224,8 +7237,8 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
               style={{ fontSize: "16pt", fontWeight: "bold", color: "#333" }}
             >
               {isArabicEnabled
-                ? `תכולה נטו / الوزن الصافي: ${netWeight || totalWeight} ${isLiquid ? 'מ"ל / مل' : "גרם / غرام"}`
-                : `תכולה נטו: ${netWeight || totalWeight} ${isLiquid ? 'מ"ל' : "גרם"}`}
+                ? `תכולה נטו / الوزن الصافي: ${getDisplayNetWeight()} ${isLiquid ? 'מ"ל / مل' : "גרם / غرام"}`
+                : `תכולה נטו: ${getDisplayNetWeight()} ${isLiquid ? 'מ"ל' : "גרם"}`}
             </div>
           </div>
 
@@ -8587,8 +8600,8 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                                       }}
                                     >
                                       {isArabicEnabled
-                                        ? `תכולה נטו / الوزن الصافي: ${netWeight || totalWeight} ${isLiquid ? 'מ"ל / مل' : "גרם / غرام"}`
-                                        : `תכולה נטו: {netWeight || totalWeight} ${isLiquid ? 'מ"ל' : "גרם"}`}
+                                        ? `תכולה נטו / الوزن الصافي: ${getDisplayNetWeight()} ${isLiquid ? 'מ"ל / @' : "גרם / غرام"}`.replace('@', 'مل')
+                                        : `תכולה נטו: ${getDisplayNetWeight()} ${isLiquid ? 'מ"ל' : "גרם"}`}
                                     </div>
                                     {!isPrintLabelEnabled && (
                                       <p
@@ -9372,8 +9385,8 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                                 }}
                               >
                                 {isArabicEnabled
-                                  ? `תכולה נטו / الوزن الصافي: ${netWeight || totalWeight} ${isLiquid ? 'מ"ל / مل' : "גרם / غرام"}`
-                                  : `תכולה נטו: ${netWeight || totalWeight} ${isLiquid ? 'מ"ל' : "גרם"}`}
+                                  ? `תכולה נטו / الوزن الصافي: ${getDisplayNetWeight()} ${isLiquid ? 'מ"ל / @' : "גרם / غرام"}`.replace('@', 'مل')
+                                  : `תכולה נטו: ${getDisplayNetWeight()} ${isLiquid ? 'מ"ל' : "גרם"}`}
                               </div>
                               {!isPrintLabelEnabled && (
                                 <p
