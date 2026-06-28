@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useMemo } from "react";
 import { db } from "../firebase";
 import { doc, getDoc, setDoc } from "firebase/firestore";
 import { createPortal } from "react-dom";
@@ -44,7 +44,8 @@ import {
   PackagingAiService,
   ShelfLifeRecommendation,
 } from "../services/ai/packaging-service";
-import { formatAdditiveName } from "../utils/recipe-utils";
+import { formatAdditiveName, mergeIngredientsByOriginalName } from "../utils/recipe-utils";
+import { AuditReport } from "./AuditReport";
 
 interface PrinterPreset {
   id: string;
@@ -641,6 +642,18 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
   onFocusSection,
 }) => {
   const [isInternalExpanded, setIsInternalExpanded] = useState(false);
+
+  const nutrientsSummary = useMemo(() => {
+    const summary: Record<string, number> = {};
+    (ingredients || [])
+      .filter((ing) => !ing.isServingScenario)
+      .forEach((ing) => {
+        (ing.nutrients || []).forEach((n) => {
+          summary[n.code] = (summary[n.code] || 0) + ((n.value * (ing.weight || 0)) / 100);
+        });
+      });
+    return summary;
+  }, [ingredients]);
 
   const getDisplayNetWeight = () => {
     const rawVal = netWeight || totalWeight || 0;
@@ -1918,10 +1931,12 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
   ) => {
     if (!isPrintIngredientsEnabled) return null;
 
-    const labelIngredients = ingredients.filter(
+    const rawLabelIngredients = ingredients.filter(
       (ing) => ing.showOnLabel !== false,
     );
-    if (labelIngredients.length === 0) return null;
+    if (rawLabelIngredients.length === 0) return null;
+
+    const labelIngredients = mergeIngredientsByOriginalName(rawLabelIngredients);
 
     // Process ingredients to group additives while preserving order by weight
     const processedGroups: {
@@ -1946,13 +1961,17 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
         }
         additiveGroups[role].push(ing);
       } else {
-        const isAllergen = Object.values(allergenUsage).some((usage: any) =>
-          usage.contains?.has(ing.nameHe),
-        );
+        const namesToCheck = ing.originalNamesList && ing.originalNamesList.length > 0
+          ? ing.originalNamesList
+          : [ing.nameHe];
+        const isAllergen = Object.values(allergenUsage).some((usage: any) => {
+          if (!usage || !usage.contains) return false;
+          return namesToCheck.some(name => usage.contains.has(name));
+        });
         const needsQid =
           ing.showQidOnLabel !== undefined
             ? ing.showQidOnLabel
-            : isIngredientInProductName(ing.nameHe);
+            : namesToCheck.some(name => isIngredientInProductName(name));
         const qidPct = Math.round((ing.weight / (totalWeight || 1)) * 100);
         const qidValue = needsQid ? ` (${qidPct}%)` : "";
 
@@ -2895,9 +2914,10 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
               containsAllergens,
               recipeName,
             );
-            const labelIngredients = ingredients.filter(
+            const rawLabelIngredients = ingredients.filter(
               (ing) => ing.showOnLabel !== false,
             );
+            const labelIngredients = mergeIngredientsByOriginalName(rawLabelIngredients);
 
             const processedGroups: {
               text: string;
@@ -2914,17 +2934,20 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                 }
                 additiveGroups[role].push(ing);
               } else {
+                const namesToCheck = ing.originalNamesList && ing.originalNamesList.length > 0
+                  ? ing.originalNamesList
+                  : [ing.nameHe];
                 const isAllergen =
                   containsAllergens.includes(ing.foodId || "") ||
-                  containsAllergens.includes(ing.nameHe) ||
+                  namesToCheck.some(name => containsAllergens.includes(name)) ||
                   resolvedContainsLocal.includes(ing.foodId || "") ||
                   allergens.some((a) => {
                     if (!resolvedContainsLocal.includes(a.id!)) return false;
                     const usage = allergenUsage[a.id!];
-                    return (
-                      usage?.contains.has(ing.nameHe) ||
+                    return namesToCheck.some(name =>
+                      usage?.contains.has(name) ||
                       usage?.contains.has(
-                        ing.nameHe.replace(/\s*\(\d+(\.\d+)?%\)/, ""),
+                        name.replace(/\s*\(\d+(\.\d+)?%\)/, ""),
                       )
                     );
                   });
@@ -2933,7 +2956,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                   ing.showQidOnLabel !== undefined
                     ? ing.showQidOnLabel
                     : isIngredientInProductName
-                      ? isIngredientInProductName(ing.nameHe)
+                      ? namesToCheck.some(name => isIngredientInProductName(name))
                       : false;
                 const qidPct = Math.round((ing.weight / (totalWeight || 1)) * 100);
                 const qidValue = needsQid ? ` (${qidPct}%)` : "";
@@ -5035,9 +5058,10 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
       const isPrintLabelEnabled = true;
       const isPrintPreparationInstructionsEnabled = true;
 
-      const labelIngredients = ingredients.filter(
+      const rawLabelIngredients = ingredients.filter(
         (ing) => ing.showOnLabel !== false,
       );
+      const labelIngredients = mergeIngredientsByOriginalName(rawLabelIngredients);
       const processedGroups: {
         id: string;
         text: string;
@@ -5058,21 +5082,26 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
           }
           additiveGroups[role].push(ing);
         } else {
+          const namesToCheck = ing.originalNamesList && ing.originalNamesList.length > 0
+            ? ing.originalNamesList
+            : [ing.nameHe];
           const isAllergen = Object.values(allergenUsage).some((usage: any) => {
             if (!usage || !usage.contains) return false;
-            if (typeof usage.contains.has === "function") {
-              return usage.contains.has(ing.nameHe);
-            }
-            if (typeof usage.contains.includes === "function") {
-              return usage.contains.includes(ing.nameHe);
-            }
-            return false;
+            return namesToCheck.some(name => {
+              if (typeof usage.contains.has === "function") {
+                return usage.contains.has(name) || usage.contains.has(ing.foodId || "");
+              }
+              if (typeof usage.contains.includes === "function") {
+                return usage.contains.includes(name) || usage.contains.includes(ing.foodId || "");
+              }
+              return false;
+            });
           });
           const needsQid =
             ing.showQidOnLabel !== undefined
               ? ing.showQidOnLabel
               : isIngredientInProductName
-                ? isIngredientInProductName(ing.nameHe)
+                ? namesToCheck.some(name => isIngredientInProductName(name))
                 : false;
           const qidPct = Math.round((ing.weight / (totalWeight || 1)) * 100);
           const qidValue = needsQid ? ` (${qidPct}%)` : "";
@@ -5975,9 +6004,10 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
   };
 
    const getPrintDataJson = () => {
-    const labelIngredients = ingredients.filter(
+    const rawLabelIngredients = ingredients.filter(
       (ing) => ing.showOnLabel !== false,
     );
+    const labelIngredients = mergeIngredientsByOriginalName(rawLabelIngredients);
     const processedGroups: {
       id: string;
       text: string;
@@ -5998,21 +6028,26 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
         }
         additiveGroups[role].push(ing);
       } else {
+        const namesToCheck = ing.originalNamesList && ing.originalNamesList.length > 0
+          ? ing.originalNamesList
+          : [ing.nameHe];
         const isAllergen = Object.values(allergenUsage).some((usage: any) => {
           if (!usage || !usage.contains) return false;
-          if (typeof usage.contains.has === "function") {
-            return usage.contains.has(ing.nameHe);
-          }
-          if (typeof usage.contains.includes === "function") {
-            return usage.contains.includes(ing.nameHe);
-          }
-          return false;
+          return namesToCheck.some(name => {
+            if (typeof usage.contains.has === "function") {
+              return usage.contains.has(name) || usage.contains.has(ing.foodId || "");
+            }
+            if (typeof usage.contains.includes === "function") {
+              return usage.contains.includes(name) || usage.contains.includes(ing.foodId || "");
+            }
+            return false;
+          });
         });
         const needsQid =
           ing.showQidOnLabel !== undefined
             ? ing.showQidOnLabel
             : isIngredientInProductName
-              ? isIngredientInProductName(ing.nameHe)
+              ? namesToCheck.some(name => isIngredientInProductName(name))
               : false;
         const qidPct = Math.round((ing.weight / (totalWeight || 1)) * 100);
         const qidValue = needsQid ? ` (${qidPct}%)` : "";
@@ -9817,13 +9852,35 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
           </motion.div>
         </div>
 
-        {/* Label Explanation Panel - Always Below Label */}
-        <motion.div
-          layoutId="regulation-guide-container"
-          className="w-full max-w-2xl mx-auto bg-white rounded-[2rem] border border-stone-200 text-right shadow-sm overflow-hidden h-fit cursor-pointer group hover:border-emerald-200 transition-all"
-          dir="rtl"
-          onClick={() => !isGuideZoomed && setIsGuideZoomed(true)}
-        >
+        {/* Side-by-Side: Audit Report and Label Explanation Panel (מדריך חוקי סימון תזונתי) */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 w-full max-w-7xl mx-auto mt-12 no-print">
+          {/* Column 1: Audit Report */}
+          {ingredients && ingredients.length > 0 && (
+            <div className="w-full">
+              <AuditReport 
+                recipeName={recipeName}
+                netWeight={netWeight}
+                totalWeight={totalWeight}
+                selectedIngredients={ingredients}
+                containsAllergens={containsAllergens}
+                mayContainAllergens={mayContainAllergens}
+                allergens={allergens}
+                allergenUsage={allergenUsage}
+                isLiquid={isLiquid}
+                nutrientsSummary={nutrientsSummary}
+                getLabelValue={getLabelValue}
+              />
+            </div>
+          )}
+
+          {/* Column 2: Label Explanation Panel */}
+          <div className="w-full">
+            <motion.div
+              layoutId="regulation-guide-container"
+              className="w-full bg-white rounded-[2rem] border border-stone-200 text-right shadow-sm overflow-hidden h-fit cursor-pointer group hover:border-emerald-200 transition-all"
+              dir="rtl"
+              onClick={() => !isGuideZoomed && setIsGuideZoomed(true)}
+            >
           <div className="w-full p-6 flex items-center justify-between text-stone-900">
             <div className="flex items-center gap-3 font-black">
               <div className="w-10 h-10 bg-emerald-50 rounded-xl flex items-center justify-center text-emerald-600 group-hover:bg-emerald-600 group-hover:text-white transition-all">
@@ -9919,6 +9976,8 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
             )}
           </AnimatePresence>
         </motion.div>
+          </div>
+        </div>
 
         {selectedIngredient &&
           createPortal(

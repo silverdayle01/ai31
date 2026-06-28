@@ -90,6 +90,7 @@ export interface RecipeIngredient {
   QUIDString?: string;
   showOnLabel?: boolean;
   showQidOnLabel?: boolean;
+  originalNamesList?: string[];
   isServingScenario?: boolean;
   isAdditive?: boolean;
   technologicalRole?: string;

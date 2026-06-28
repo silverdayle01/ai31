@@ -1,3 +1,5 @@
+import { RecipeIngredient, SubIngredient } from "../types";
+
 /**
  * Helper utility to consistently map any alphanumeric Firestore string ID
  * to a clean, stable numbers-only internal ID for the recipe.
@@ -74,3 +76,84 @@ export function formatAdditiveName(nameHe: string, eNumber?: string): string {
   
   return cleanName;
 }
+
+export function mergeSubIngredients(subs: SubIngredient[]): SubIngredient[] {
+  const merged: SubIngredient[] = [];
+  const nameToMerged = new Map<string, number>();
+  
+  subs.forEach(s => {
+    const key = s.nameHe.trim();
+    if (nameToMerged.has(key)) {
+      const idx = nameToMerged.get(key)!;
+      const target = merged[idx];
+      if (target.weightPer100g !== undefined && s.weightPer100g !== undefined) {
+        target.weightPer100g = Math.min(100, target.weightPer100g + s.weightPer100g);
+      }
+      if (target.percentage !== undefined && s.percentage !== undefined) {
+        target.percentage = Math.min(100, target.percentage + s.percentage);
+      }
+      if (s.showQidOnLabel === true) {
+        target.showQidOnLabel = true;
+      }
+    } else {
+      nameToMerged.set(key, merged.length);
+      merged.push({ ...s });
+    }
+  });
+  return merged;
+}
+
+export function mergeIngredientsByOriginalName(ingredients: RecipeIngredient[]): RecipeIngredient[] {
+  const merged: RecipeIngredient[] = [];
+  const originalNameToMergedIndex = new Map<string, number>();
+
+  ingredients.forEach((ing) => {
+    const origName = ing.originalName?.trim();
+    if (!origName) {
+      merged.push({ 
+        ...ing,
+        originalNamesList: [ing.nameHe]
+      });
+      return;
+    }
+
+    const isServing = !!ing.isServingScenario;
+    const key = `${origName.toLowerCase()}||${isServing}`;
+    if (originalNameToMergedIndex.has(key)) {
+      const idx = originalNameToMergedIndex.get(key)!;
+      const target = merged[idx];
+      
+      target.weight += ing.weight;
+      
+      if (ing.showQidOnLabel === true) {
+        target.showQidOnLabel = true;
+      }
+      
+      if (ing.subIngredients && ing.subIngredients.length > 0) {
+        if (!target.subIngredients) {
+          target.subIngredients = [];
+        }
+        target.subIngredients = mergeSubIngredients([...target.subIngredients, ...ing.subIngredients]);
+      }
+      
+      if (ing.isAdditive) {
+        target.isAdditive = true;
+      }
+
+      if (target.originalNamesList && !target.originalNamesList.includes(ing.nameHe)) {
+        target.originalNamesList.push(ing.nameHe);
+      }
+    } else {
+      originalNameToMergedIndex.set(key, merged.length);
+      merged.push({
+        ...ing,
+        nameHe: origName,
+        originalNamesList: [ing.nameHe],
+        subIngredients: ing.subIngredients ? mergeSubIngredients([...ing.subIngredients]) : undefined
+      });
+    }
+  });
+
+  return merged;
+}
+

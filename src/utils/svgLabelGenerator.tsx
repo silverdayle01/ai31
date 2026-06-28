@@ -3,7 +3,7 @@ import { Download } from 'lucide-react';
 import { RecipeIngredient, SubIngredient } from '../types';
 import { LabelRequirement } from '../constants/labelingRequirements';
 import { ALL_NUTRIENTS } from '../constants/nutrients';
-import { formatAdditiveName } from './recipe-utils';
+import { formatAdditiveName, mergeIngredientsByOriginalName } from './recipe-utils';
 
 const formatSubIngredientsPlainSVG = (
   subs: SubIngredient[], 
@@ -340,7 +340,8 @@ export const renderSvgLabelFromProps = (props: SvgLabelGeneratorProps) => {
     // SECTION 2: List of ingredients
     const showIngredients = isPrintIngredientsEnabled && ingredients && ingredients.length > 0;
     if (showIngredients) {
-      const labelIngredients = ingredients.filter(ing => ing.showOnLabel !== false);
+      const rawLabelIngredients = ingredients.filter(ing => ing.showOnLabel !== false);
+      const labelIngredients = mergeIngredientsByOriginalName(rawLabelIngredients);
       if (labelIngredients.length > 0) {
         const processedGroups: any[] = [];
         const additiveGroups: Record<string, RecipeIngredient[]> = {};
@@ -351,8 +352,13 @@ export const renderSvgLabelFromProps = (props: SvgLabelGeneratorProps) => {
             if (!additiveGroups[role]) additiveGroups[role] = [];
             additiveGroups[role].push(ing);
           } else {
-            const isAllergenCheck = allergenUsage && Object.values(allergenUsage).some((usage: any) => usage.contains?.has(ing.nameHe));
-            const needsQid = isIngredientInProductName ? isIngredientInProductName(ing.nameHe) : false;
+            const namesToCheck = ing.originalNamesList && ing.originalNamesList.length > 0
+              ? ing.originalNamesList
+              : [ing.nameHe];
+            const isAllergenCheck = allergenUsage && Object.values(allergenUsage).some((usage: any) => {
+              return namesToCheck.some(name => usage.contains?.has(name));
+            });
+            const needsQid = isIngredientInProductName ? namesToCheck.some(name => isIngredientInProductName(name)) : false;
             const qidBase = netWeight && netWeight > 0 ? netWeight : totalWeight;
             const qidPct = Math.round((ing.weight / (qidBase || 1)) * 100);
             const qidValue = needsQid ? ` (${qidPct}%)` : '';
@@ -374,7 +380,14 @@ export const renderSvgLabelFromProps = (props: SvgLabelGeneratorProps) => {
         Object.entries(additiveGroups).forEach(([role, group]) => {
           const names = group.map(ing => formatAdditiveName(ing.nameHe, ing.eNumber)).join(', ');
           
-          const isAnyAllergen = allergenUsage && group.some(ing => Object.values(allergenUsage).some((usage: any) => usage.contains?.has(ing.nameHe)));
+          const isAnyAllergen = allergenUsage && group.some(ing => {
+            const namesToCheck = ing.originalNamesList && ing.originalNamesList.length > 0
+              ? ing.originalNamesList
+              : [ing.nameHe];
+            return Object.values(allergenUsage).some((usage: any) => {
+              return namesToCheck.some(name => usage.contains?.has(name));
+            });
+          });
           const combinedWeight = group.reduce((sum, ing) => sum + ing.weight, 0);
           
           processedGroups.push({

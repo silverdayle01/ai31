@@ -419,8 +419,8 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
         className={`group transition-colors duration-200 border-b border-stone-100 ${rowBgClass}`}
       >
         {/* Order index cell */}
-        <td className={`sticky right-0 z-20 ${cellBgClass} transition-colors py-0.5 px-0.5 md:p-0.5 w-10 md:w-14 text-center border-l border-b border-stone-200/60 shadow-[3px_0_5px_-3px_rgba(0,0,0,0.02)]`}>
-          <div className="flex flex-col items-center justify-center gap-0.5">
+        <td className={`sticky right-0 z-20 ${cellBgClass} transition-colors align-middle pt-2.5 pb-2.5 px-0.5 md:pt-2.5 md:pb-2.5 w-10 md:w-14 text-center border-l border-b border-stone-200/60 shadow-[3px_0_5px_-3px_rgba(0,0,0,0.02)]`}>
+          <div className="flex flex-col items-center justify-start gap-0.5">
             <div className="flex flex-col -space-y-1.5">
               <button
                 onClick={() => moveIngredient(ing.originalIndex, "up")}
@@ -446,7 +446,7 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
         </td>
 
         {/* Ingredient Name & Sub-ingredients description cell */}
-        <td className={`sticky right-12 md:right-16 z-20 ${cellBgClass} transition-colors p-1 md:py-1 md:px-2 text-right border-l border-b border-stone-200/60 shadow-[3px_0_5px_-3px_rgba(0,0,0,0.02)] min-w-[200px] max-w-[320px]`}>
+        <td className={`sticky right-12 md:right-16 z-20 ${cellBgClass} transition-colors align-middle pt-2.5 pb-2.5 px-1 md:pt-2.5 md:pb-2.5 md:px-2 text-right border-l border-b border-stone-200/60 shadow-[3px_0_5px_-3px_rgba(0,0,0,0.02)] min-w-[200px] max-w-[320px]`}>
           <div className="flex flex-col gap-1 overflow-hidden">
             <div className="flex items-center gap-1.5 flex-wrap">
               <button
@@ -570,8 +570,8 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
         </td>
 
         {/* Ingredient Weight editor input with Conversion option */}
-        <td className="p-1 text-center border-b border-stone-200/60">
-          <div className="flex flex-col items-center justify-center gap-1">
+        <td className="p-1 pt-2.5 pb-2.5 align-middle text-center border-b border-stone-200/60">
+          <div className="flex flex-col items-center justify-start gap-1">
             <div className="flex items-center justify-center gap-1 focus-within:scale-[1.03] transition-all">
               <input
                 type="number"
@@ -694,11 +694,11 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
         </td>
 
         {/* Gross Percentage Column */}
-        <td className="p-1 text-center border-b border-stone-200/60">
+        <td className="p-1 pt-2.5 pb-2.5 align-middle text-center border-b border-stone-200/60">
           {ing.isServingScenario ? (
             <span className="text-stone-400 text-xs">-</span>
           ) : (
-            <div className="flex flex-col items-center justify-center gap-1">
+            <div className="flex flex-col items-center justify-start gap-1">
               <div className="flex items-center justify-center gap-1 focus-within:scale-[1.03] transition-all">
                 <input
                   type="number"
@@ -790,10 +790,10 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
           return (
             <td
               key={`cell-${n.id}-${nIdx}`}
-              className="p-1 text-center text-xs text-stone-500 font-rubik tabular-nums font-semibold hover:bg-stone-50/50 table-cell border-b border-stone-200/60"
+              className="p-1 pt-2.5 pb-2.5 align-middle text-center text-xs text-stone-500 font-rubik tabular-nums font-semibold hover:bg-stone-50/50 table-cell border-b border-stone-200/60"
             >
               {isTableEditingEnabled ? (
-                <div className="flex flex-col items-center gap-0.5">
+                <div className="flex flex-col items-center justify-start gap-0.5">
                   <input
                     type="number"
                     min="0"
@@ -806,27 +806,37 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
                         updateIngredientNutrient(ing.originalIndex, n.id, val);
                       }
                     }}
-                    className="w-16 px-1 py-0.5 text-center font-rubik text-xs font-black bg-white border border-stone-250 hover:border-stone-350 focus:border-blue-500 rounded-md outline-none transition-all text-stone-900 shadow-sm"
+                    className="w-16 px-1 py-0.5 text-center font-rubik text-xs font-black bg-white border border-stone-250 hover:border-stone-350 focus:border-blue-500 rounded-md outline-none transition-all text-stone-900 shadow-sm [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none [appearance:textfield]"
                   />
-                  <span className="text-[9px] font-bold text-stone-400 whitespace-nowrap">
-                    סה"כ: {totalVal !== undefined ? formatNutrientValue(totalVal) : "-"}
-                  </span>
+                  <div className="relative group/tooltip inline-block" title={`הערך המוצג (סה"כ) הוא יחסי למשקל הרכיב בפועל במתכון (${Number((ing.weight || 0).toFixed(2))} גרם)`}>
+                    <span className="text-[9px] font-bold text-stone-400 whitespace-nowrap cursor-help border-b border-dotted border-stone-300">
+                      סה"כ: {totalVal !== undefined ? formatNutrientValue(totalVal) : "-"}
+                    </span>
+                    <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-1 hidden group-hover/tooltip:block bg-stone-900 text-white text-[10px] px-2 py-1 rounded-md whitespace-nowrap z-[200] shadow-md pointer-events-none font-bold text-center font-sans">
+                      יחסי למשקל הרכיב בפועל ({Number((ing.weight || 0).toFixed(2))} ג')
+                    </div>
+                  </div>
                 </div>
               ) : (
-                <span className="text-stone-600 font-semibold tabular-nums">
-                  {totalVal !== undefined ? formatNutrientValue(totalVal) : "-"}
-                </span>
+                <div className="relative group/tooltip inline-block" title={`הערך המוצג (סה"כ) הוא יחסי למשקל הרכיב בפועל במתכון (${Number((ing.weight || 0).toFixed(2))} גרם)`}>
+                  <span className="text-stone-600 font-semibold tabular-nums cursor-help border-b border-dotted border-stone-250">
+                    {totalVal !== undefined ? formatNutrientValue(totalVal) : "-"}
+                  </span>
+                  <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-1 hidden group-hover/tooltip:block bg-stone-900 text-white text-[10px] px-2 py-1 rounded-md whitespace-nowrap z-[200] shadow-md pointer-events-none font-bold text-center font-sans">
+                    יחסי למשקל הרכיב בפועל ({Number((ing.weight || 0).toFixed(2))} ג')
+                  </div>
+                </div>
               )}
             </td>
           );
         })}
 
         {/* QUID percent calculate cell */}
-        <td className="p-1 text-center bg-stone-50/20 border-b border-stone-200/60">
+        <td className="p-1 pt-2.5 pb-2.5 align-middle text-center bg-stone-50/20 border-b border-stone-200/60">
           {isServingGroup ? (
             <span className="font-rubik text-[10px] md:text-xs font-bold text-stone-300">-</span>
           ) : (
-            <div className="flex flex-col items-center gap-0.5 justify-center">
+            <div className="flex flex-col items-center gap-0.5 justify-start">
               <span className="font-rubik text-[10px] md:text-xs font-bold text-stone-850 tabular-nums">
                 {totalWeight > 0 ? `${Math.round(((ing.weight || 0) / totalWeight) * 100)}%` : "0%"}
               </span>
@@ -857,8 +867,8 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
         </td>
 
         {/* Checkbox show on label */}
-        <td className="p-1 text-center border-b border-stone-200/60">
-          <div className="flex justify-center items-center">
+        <td className="p-1 pt-2.5 pb-2.5 align-middle text-center border-b border-stone-200/60">
+          <div className="flex justify-center items-start pt-1">
             <button
               type="button"
               disabled={!isTableEditingEnabled}
@@ -875,8 +885,8 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
         </td>
 
         {/* Toggle for Portion Scenario (תרחיש מנה) */}
-        <td className="p-1 text-center border-b border-stone-200/60">
-          <div className="flex justify-center items-center">
+        <td className="p-1 pt-2.5 pb-2.5 align-middle text-center border-b border-stone-200/60">
+          <div className="flex justify-center items-start pt-1">
             <button
               type="button"
               disabled={!isTableEditingEnabled}
@@ -897,8 +907,8 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
         </td>
 
         {/* Delete Action button */}
-        <td className="p-1 text-center border-b border-stone-200/60">
-          <div className="flex justify-center items-center">
+        <td className="p-1 pt-2.5 pb-2.5 align-middle text-center border-b border-stone-200/60">
+          <div className="flex justify-center items-start pt-0.5">
             <button
               type="button"
               onClick={() => removeIngredient(ing.originalIndex)}
@@ -1692,8 +1702,11 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
                     </span>
                   </h3>
                 </div>
-                <p className="text-stone-400 text-xs font-semibold leading-relaxed">
-                  סדר הרכיבים בטבלה קובע את סדר הופעתם בתווית על פי חוק המזון
+                <p className="text-stone-400 text-xs font-semibold leading-relaxed flex flex-wrap items-center gap-2">
+                  <span>סדר הרכיבים בטבלה קובע את סדר הופעתם בתווית על פי חוק המזון.</span>
+                  <span className="text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded-lg border border-emerald-200/60 font-black text-[10px] md:text-xs">
+                    * שימו לב: ערכי הנוטריאנטים (ויטמינים, מינרלים וכו') בטבלה מחושבים ומסוכמים באופן יחסי לפי משקל הרכיב במתכון (ריכוז ל-100 גרם כפול משקל הרכיב בפועל).
+                  </span>
                 </p>
               </div>
 
@@ -2148,7 +2161,7 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
                             return (
                               <th
                                 key={`header-${n.id}-${idx}`}
-                                className={`sticky top-0 z-30 p-1.5 md:p-2 text-center border-b border-stone-200 group/th relative table-cell ${
+                                className={`sticky top-0 z-30 p-1.5 md:p-2 text-center border-b border-stone-200 group/th group/tooltip relative table-cell cursor-help ${
                                   isMandatory
                                     ? "bg-[#f0fdf4] text-emerald-950 font-black"
                                     : "bg-[#f0f9ff] text-blue-950 font-black"
@@ -2161,6 +2174,9 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
                                   <span className="text-[10px] font-bold text-stone-400 uppercase tracking-widest whitespace-nowrap">
                                     ({n.unitHe})
                                   </span>
+                                </div>
+                                <div className="absolute top-full left-1/2 -translate-x-1/2 mt-2 hidden group-hover/tooltip:block bg-stone-900 text-white text-[11px] p-2.5 rounded-lg w-56 leading-normal z-[200] shadow-xl text-center pointer-events-none border border-stone-850 font-medium font-sans">
+                                  ריכוז {n.labelHe} ל-100 גרם. הערכים בטבלה ובשורות הסה"כ מחושבים יחסית למשקל הרכיב בפועל.
                                 </div>
                               </th>
                             );
@@ -2337,9 +2353,12 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
                                   return (
                                     <td
                                       key={`basic-summary-cell-${n.id}-${nIdx}`}
-                                      className="p-1.5 text-center text-xs text-emerald-955 font-rubik tabular-nums font-black table-cell bg-emerald-50/20 border-b border-emerald-100"
+                                      className="p-1.5 text-center text-xs text-emerald-955 font-rubik tabular-nums font-black table-cell bg-emerald-50/20 border-b border-emerald-100 group/tooltip relative cursor-help"
                                     >
-                                      {formatNutrientValue(sumContribution)}
+                                      <span>{formatNutrientValue(sumContribution)}</span>
+                                      <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 hidden group-hover/tooltip:block bg-stone-900 text-white text-[11px] p-2.5 rounded-lg w-56 leading-normal z-[200] shadow-xl text-center pointer-events-none border border-stone-850 font-medium font-sans">
+                                        סה"כ משקל ה-{n.labelHe} במתכון הבסיס ({n.unitHe}) - מחושב כסכום התרומות היחסיות של כל הרכיב
+                                      </div>
                                     </td>
                                   );
                                 })}
@@ -2417,9 +2436,12 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
                                   return (
                                     <td
                                       key={`serving-summary-cell-${n.id}-${nIdx}`}
-                                      className="p-1.5 text-center text-xs text-amber-955 font-rubik tabular-nums font-black table-cell bg-amber-50/20 border-b border-amber-100"
+                                      className="p-1.5 text-center text-xs text-amber-955 font-rubik tabular-nums font-black table-cell bg-amber-50/20 border-b border-amber-100 group/tooltip relative cursor-help"
                                     >
-                                      {formatNutrientValue(sumContribution)}
+                                      <span>{formatNutrientValue(sumContribution)}</span>
+                                      <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 hidden group-hover/tooltip:block bg-stone-900 text-white text-[11px] p-2.5 rounded-lg w-56 leading-normal z-[200] shadow-xl text-center pointer-events-none border border-stone-850 font-medium font-sans">
+                                        סה"כ משקל ה-{n.labelHe} בתרחיש מנה ({n.unitHe}) - מחושב כסכום התרומות היחסיות של כל רכיב
+                                      </div>
                                     </td>
                                   );
                                 })}
@@ -2605,7 +2627,7 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
                                         val,
                                       );
                                     }}
-                                    className={`w-20 md:w-24 px-2 py-1.5 text-center font-rubik text-xs md:text-sm font-black rounded-lg outline-none transition-all border shadow-sm ${
+                                    className={`w-20 md:w-24 px-2 py-1.5 text-center font-rubik text-xs md:text-sm font-black rounded-lg outline-none transition-all border shadow-sm [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none [appearance:textfield] ${
                                       isTableEditingEnabled
                                         ? "bg-white border-stone-250 hover:border-stone-350 focus:border-emerald-500 text-stone-900 focus:ring-4 focus:ring-emerald-500/10"
                                         : "bg-stone-50/70 border-stone-150 text-stone-550 cursor-not-allowed select-all"
@@ -2676,7 +2698,7 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
                                               );
                                             }
                                           }}
-                                          className="w-16 px-1 py-1 text-center font-rubik text-xs font-black bg-white border border-stone-250 hover:border-stone-350 focus:border-blue-500 rounded-md outline-none transition-all text-stone-900 shadow-sm"
+                                          className="w-16 px-1 py-1 text-center font-rubik text-xs font-black bg-white border border-stone-250 hover:border-stone-350 focus:border-blue-500 rounded-md outline-none transition-all text-stone-900 shadow-sm [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none [appearance:textfield]"
                                         />
                                         <span className="text-[9px] font-bold text-stone-400 whitespace-nowrap">
                                           סה"כ:{" "}
@@ -2938,7 +2960,7 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
                                       val,
                                     );
                                   }}
-                                  className="w-16 bg-transparent text-center font-rubik text-xs font-black text-stone-850 outline-none"
+                                  className="w-16 bg-transparent text-center font-rubik text-xs font-black text-stone-850 outline-none [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none [appearance:textfield]"
                                 />
                                 <span className="text-[10px] font-bold text-stone-400 uppercase">
                                   ג'
