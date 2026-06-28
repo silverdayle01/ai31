@@ -225,7 +225,7 @@ export const renderSvgLabelFromProps = (props: SvgLabelGeneratorProps) => {
     const tspanElements: React.ReactNode[] = [];
     
     parts.forEach((part, index) => {
-      if (part.toLowerCase() === 'strong' || part.toLowerCase() === '<b>') {
+      if (part.toLowerCase() === '<strong>' || part.toLowerCase() === '<b>' || part.toLowerCase() === 'strong') {
         isBold = true;
       } else if (part.toLowerCase() === '</strong>' || part.toLowerCase() === '</b>') {
         isBold = false;
@@ -820,7 +820,16 @@ export const renderSvgLabelFromProps = (props: SvgLabelGeneratorProps) => {
     }
 
     // SECTION 8: Kosher specifications
-    const showKosher = isPrintKosherEnabled && ((kosherCertifications && kosherCertifications.length > 0) || !!kosherType);
+    const kosherKeywordsDef = ['כשר', 'חלבי', 'פרווה', 'בשרי', 'רבנות', 'בד"צ', 'חוג', 'השגחת', 'מהדרין'];
+    const kosherDeclarations = (selectedDeclarations || [])
+      .map(id => (declarations || []).find(d => d.id === id)?.text || id)
+      .filter(text => kosherKeywordsDef.some(kw => text.includes(kw)));
+
+    const showKosher = isPrintKosherEnabled && (
+      (kosherCertifications && kosherCertifications.length > 0) || 
+      !!kosherType || 
+      kosherDeclarations.length > 0
+    );
     if (showKosher) {
       let typeText = '';
       if (kosherType === 'parve') typeText = 'כשר פרווה';
@@ -828,8 +837,19 @@ export const renderSvgLabelFromProps = (props: SvgLabelGeneratorProps) => {
       if (kosherType === 'meat') typeText = 'כשר בשרי';
       
       let kosherTextCombined = typeText ? `כשרות: <strong>${typeText}</strong>` : 'כשרות:';
-      if (kosherCertifications && kosherCertifications.length > 0) {
-        kosherTextCombined += ` (${kosherCertifications.join(', ')})`;
+      const allCerts = [...(kosherCertifications || [])];
+      kosherDeclarations.forEach(dec => {
+        if (!allCerts.includes(dec)) {
+          allCerts.push(dec);
+        }
+      });
+
+      if (allCerts.length > 0) {
+        if (typeText) {
+          kosherTextCombined += ` (${allCerts.join(', ')})`;
+        } else {
+          kosherTextCombined += ` ${allCerts.join(', ')}`;
+        }
       }
       
       const kosherFontSize = 11.3 * scale;

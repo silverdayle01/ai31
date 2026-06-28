@@ -45,6 +45,7 @@ export interface Food {
   dataType: string;
   nameEn: string;
   nameHe: string;
+  originalName?: string;
   description?: string;
   descriptionHe?: string | null;
   category: string;
@@ -78,6 +79,7 @@ export interface RecipeIngredient {
   instanceId: string;
   foodId: string;
   nameHe: string;
+  originalName?: string;
   weight: number;
   nutrients: FoodNutrient[];
   water_100g?: number;
@@ -98,6 +100,7 @@ export interface RecipeIngredient {
   originalConversionDetail?: string;
   useConversion?: boolean;
   previousManualWeight?: number;
+  grossPercentage?: number;
 }
 
 export interface Recipe {

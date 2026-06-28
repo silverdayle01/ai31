@@ -12,6 +12,7 @@ export const CATEGORIES = [
   { id: 'Sweets', he: 'ממתקים', en: 'Sweets' },
   { id: 'Beverages', he: 'משקאות', en: 'Beverages' },
   { id: 'Snacks', he: 'חטיפים', en: 'Snacks' },
+  { id: 'Composite', he: 'רכיבים מורכבים', en: 'Composite Ingredients' },
   { id: 'Other', he: 'אחר', en: 'Other' }
 ];
 

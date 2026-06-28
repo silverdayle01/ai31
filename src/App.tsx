@@ -160,6 +160,7 @@ import { FontMaintenance } from './components/FontMaintenance';
 import { MinimalMarkingMaintenance } from './components/MinimalMarkingMaintenance';
 import { SaaSSettings } from './components/SaaSSettings';
 import { ANNEX_II_ALLERGENS, INITIAL_ALLERGEN_KEYWORDS } from './constants/allergens';
+import { resolveLabelAllergenIds } from './components/NutritionLabel';
 import cookingFactorsJson from './constants/cooking_factors.json';
 
 // --- Static Fallbacks for Quota Limits ---
@@ -1474,6 +1475,7 @@ function App() {
     dataType: 'Manual',
     nameEn: '',
     nameHe: '',
+    originalName: '',
     description: '',
     descriptionHe: '',
     category: 'Vegetables',
@@ -1902,6 +1904,398 @@ function App() {
     }
   };
 
+  const getFinalLabelNutrients = (r: Recipe): Record<string, number> => {
+    const map: Record<string, number> = {};
+    const netW = r.netWeight;
+    const totalW = r.totalWeight;
+    const defaultFactor = 100 / (netW || totalW || 1);
+    const nutSummary = r.nutrientsSummary || {};
+    const useLabVals = r.labelConfig?.useLabValues || {};
+    const labVals = r.labelConfig?.labValues || {};
+    const calorieCalcMethod = r.labelConfig?.calorieCalculationMethod || 'standard';
+
+    ALL_NUTRIENTS.forEach(nutrient => {
+      if (nutrient.id === 'energy_kcal') {
+        return;
+      }
+      let val100 = (nutSummary[nutrient.id] || 0) * defaultFactor;
+      if (nutrient.id === 'water_g') {
+        const totalInRecipe = nutSummary['water_g'] || 0;
+        const weightLost = totalW - (netW || totalW);
+        const afterAmount = Math.max(0, totalInRecipe - weightLost);
+        val100 = netW ? (afterAmount * 100 / netW) : (totalInRecipe * 100 / totalW);
+      }
+
+      if (useLabVals[nutrient.id] && labVals[nutrient.id] !== undefined) {
+        map[nutrient.id] = labVals[nutrient.id];
+      } else {
+        map[nutrient.id] = val100;
+      }
+    });
+
+    // Calculate energy_kcal
+    if (useLabVals['energy_kcal'] && labVals['energy_kcal'] !== undefined) {
+      map['energy_kcal'] = labVals['energy_kcal'];
+    } else {
+      const protein = map['protein_g'] || 0;
+      const fat = map['fat_g'] || 0;
+      const carbs = map['carbs_g'] || 0;
+      const fiber = map['fiber_g'] || 0;
+      const alcohol = map['alcohol_g'] || 0;
+      const polyols = map['sugar_alcohols_g'] || 0;
+
+      const formulated = (protein * 4) + (Math.max(0, carbs - polyols) * 4) + (fat * 9) + (polyols * 2.4) + (alcohol * 7) + (fiber * 2);
+      const standard = (nutSummary['energy_kcal'] || 0) * defaultFactor;
+
+      map['energy_kcal'] = calorieCalcMethod === 'formulated' ? formulated : standard;
+    }
+
+    // Adjust for Liquid / Density (per 100ml)
+    if (r.isLiquid) {
+      const density = r.recipeDensity && r.recipeDensity > 0 ? r.recipeDensity : 1;
+      ALL_NUTRIENTS.forEach(nutrient => {
+        map[nutrient.id] = (map[nutrient.id] || 0) * density;
+      });
+    }
+
+    // Apply Israeli label standard rounding rules to match "תווית מורחבת" exactly
+    const labelRequirements = [
+      { item_he: 'אנרגיה (קלוריות)', code: 'energy_kcal', rounding_rule: 'round_to_nearest_whole_calorie' },
+      { item_he: 'אנרגיה', code: 'energy_kcal', rounding_rule: 'round_to_nearest_whole_calorie' },
+      { item_he: 'סך השומנים', code: 'fat_g', rounding_rule: 'display_0_if_below_0_5g' },
+      { item_he: 'חומצות שומן רוויות', code: 'saturated_fat_g', rounding_rule: 'lte_0_1g_special_display' },
+      { item_he: 'חומצות שומן טראנס', code: 'trans_fat_g', rounding_rule: 'lte_0_5g_special_display' },
+      { item_he: 'כולסטרול', code: 'cholesterol_mg', rounding_rule: null },
+      { item_he: 'נתרן', code: 'sodium_mg', rounding_rule: null },
+      { item_he: 'סך הפחמימות', code: 'carbs_g', rounding_rule: null },
+      { item_he: 'סוכרים', code: 'sugars_g', rounding_rule: null },
+      { item_he: 'רב-כהליים', code: 'sugar_alcohols_g', rounding_rule: 'do_not_display_if_below_0_5g' },
+      { item_he: 'עמילנים', code: 'starch_g', rounding_rule: null },
+      { item_he: 'סיבים תזונתיים', code: 'fiber_g', rounding_rule: null },
+      { item_he: 'חלבונים', code: 'protein_g', rounding_rule: null }
+    ];
+
+    const roundedMap: Record<string, number> = {};
+
+    ALL_NUTRIENTS.forEach(nutrient => {
+      const rawVal = map[nutrient.id] || 0;
+      const req = labelRequirements.find(lr => lr.code === nutrient.id);
+      
+      if (req) {
+        const itemHe = req.item_he;
+        const roundingRule = req.rounding_rule;
+        
+        let roundedVal = rawVal;
+        
+        if (rawVal === 0) {
+          roundedVal = 0;
+        } else if (roundingRule === 'lte_0_1g_special_display' && rawVal <= 0.1) {
+          roundedVal = 0.1;
+        } else if (roundingRule === 'lte_0_5g_special_display' && rawVal <= 0.5) {
+          roundedVal = 0.5;
+        } else if (roundingRule === 'do_not_display_if_below_0_5g' && rawVal < 0.5) {
+          roundedVal = 0;
+        } else if (['חלבונים', 'סך הפחמימות', 'סך השומנים', 'סוכרים'].includes(itemHe) && rawVal < 0.5) {
+          roundedVal = 0;
+        } else if (itemHe === 'נתרן' && rawVal < 5) {
+          roundedVal = 0;
+        } else if (itemHe === 'כולסטרול' && rawVal <= 2.5) {
+          roundedVal = 0;
+        } else if (nutrient.id === 'energy_kcal') {
+          roundedVal = Math.round(rawVal);
+        } else if (rawVal > 10) {
+          roundedVal = Math.round(rawVal);
+        } else if (rawVal >= 0.5) {
+          roundedVal = parseFloat(rawVal.toFixed(1));
+        } else {
+          roundedVal = 0;
+        }
+        
+        roundedMap[nutrient.id] = roundedVal;
+      } else {
+        if (rawVal === 0) {
+          roundedMap[nutrient.id] = 0;
+        } else if (rawVal > 10) {
+          roundedMap[nutrient.id] = Math.round(rawVal);
+        } else if (rawVal >= 0.5) {
+          roundedMap[nutrient.id] = parseFloat(rawVal.toFixed(1));
+        } else {
+          roundedMap[nutrient.id] = parseFloat(rawVal.toFixed(4));
+        }
+      }
+    });
+
+    return roundedMap;
+  };
+
+  const handleSyncRecipeToFood = async (recipe: Recipe) => {
+    try {
+      if (!recipe.id) return;
+      
+      const foodsRef = collection(db, 'foods');
+      const q = query(foodsRef, where('recipeId', '==', recipe.id));
+      const querySnapshot = await getDocs(q);
+      
+      const finalNutrientsMap = getFinalLabelNutrients(recipe);
+
+      const nutrientsList = ALL_NUTRIENTS.map(nutrient => {
+        const val = finalNutrientsMap[nutrient.id] || 0;
+        return {
+          code: nutrient.id,
+          name_en: nutrient.labelEn,
+          name_he: nutrient.labelHe,
+          value: val,
+          unit_en: nutrient.unitEn,
+          unit_he: nutrient.unitHe,
+          basis: 'Recipe calculation'
+        };
+      });
+
+      const mapSubIngredientSafely = (sub: any): any => {
+        return {
+          foodId: sub.foodId || '',
+          nameHe: sub.nameHe || '',
+          weightPer100g: sub.weightPer100g || 0,
+          percentage: sub.percentage !== undefined ? sub.percentage : null,
+          QUIDString: sub.QUIDString !== undefined ? sub.QUIDString : null,
+          subIngredients: Array.isArray(sub.subIngredients) ? sub.subIngredients.map(mapSubIngredientSafely) : [],
+          isAdditive: sub.isAdditive || false,
+          technologicalRole: sub.technologicalRole || '',
+          eNumber: sub.eNumber || '',
+          showQidOnLabel: sub.showQidOnLabel || false,
+          showOnLabel: sub.showOnLabel !== false,
+          weight: sub.weight || 0
+        };
+      };
+
+      const subIngredients = (recipe.ingredients || []).map(ing => mapSubIngredientSafely({
+        foodId: ing.foodId,
+        nameHe: ing.nameHe,
+        weightPer100g: recipe.totalWeight > 0 ? (ing.weight / recipe.totalWeight) * 100 : 0,
+        percentage: ing.percentage,
+        QUIDString: ing.QUIDString,
+        subIngredients: ing.subIngredients || [],
+        isAdditive: ing.isAdditive || false,
+        technologicalRole: ing.technologicalRole || '',
+        eNumber: ing.eNumber || '',
+        showQidOnLabel: ing.showQidOnLabel || false,
+        showOnLabel: ing.showOnLabel !== false,
+        weight: ing.weight
+      }));
+
+      const cleanNutrientsSummary: Record<string, number> = {};
+      Object.keys(finalNutrientsMap).forEach(k => {
+        const v = finalNutrientsMap[k];
+        if (v !== undefined && v !== null) {
+          cleanNutrientsSummary[k] = v;
+        }
+      });
+
+      const foodData = {
+        source: 'USER',
+        sourceRecordId: recipe.id,
+        dataType: 'recipe',
+        nameEn: recipe.name || '',
+        nameHe: recipe.name || '',
+        category: 'Composite',
+        baseUnit: recipe.isLiquid ? 'ml' : 'g',
+        lastSyncedAt: serverTimestamp(),
+        nutrients: nutrientsList,
+        nutrientsSummary: cleanNutrientsSummary,
+        subIngredients: subIngredients,
+        calculateNutrientsFromSubIngredients: false,
+        recipeId: recipe.id,
+        isCompositeIngredient: true,
+        containsAllergens: resolveLabelAllergenIds(recipe.containsAllergens || [], recipe.name),
+        mayContainAllergens: resolveLabelAllergenIds(recipe.mayContainAllergens || [], recipe.name),
+        userId: recipe.userId || user?.uid || '',
+        isPublic: false
+      };
+
+      const cleanedFoodData = cleanFirestoreData(foodData);
+      let foodId = '';
+
+      if (!querySnapshot.empty) {
+        const docId = querySnapshot.docs[0].id;
+        const foodDocRef = doc(db, 'foods', docId);
+        await updateDoc(foodDocRef, cleanedFoodData);
+        foodId = docId;
+      } else {
+        const docRef = await addDoc(foodsRef, {
+          ...cleanedFoodData,
+          id: ''
+        });
+        await updateDoc(docRef, { id: docRef.id });
+        foodId = docRef.id;
+      }
+
+      if (foodId && recipe.linkedFoodId !== foodId) {
+        await updateDoc(doc(db, 'recipes', recipe.id), {
+          linkedFoodId: foodId,
+          updatedAt: serverTimestamp()
+        });
+      }
+      
+      alert('המתכון סונכרן בהצלחה למאגר הרכיבים!');
+    } catch (err: any) {
+      console.error("Failed to sync recipe in App:", err);
+      alert('סנכרון נכשל: ' + err.message);
+    }
+  };
+
+  // Silent background auto-sync for composite recipes
+  useEffect(() => {
+    if (!isAuthReady || !user || recipes.length === 0 || foods.length === 0) return;
+    
+    const silentSync = async () => {
+      // Clean up/delete foods that are linked to recipes which are NO LONGER composite ingredients
+      const foodsToRemove = foods.filter(f => 
+        f.recipeId && 
+        f.userId === user.uid && 
+        !recipes.some(r => r.id === f.recipeId && r.isCompositeIngredient)
+      );
+      
+      if (foodsToRemove.length > 0) {
+        console.log(`Found ${foodsToRemove.length} orphaned composite foods in database. Deleting...`);
+        for (const food of foodsToRemove) {
+          try {
+            await deleteDoc(doc(db, 'foods', food.id));
+            console.log(`Deleted orphaned composite food: ${food.nameHe}`);
+          } catch (err) {
+            console.error(`Failed to delete orphaned food: ${food.nameHe}`, err);
+          }
+        }
+      }
+
+      const unsyncedRecipes = recipes.filter(r => 
+        r.isCompositeIngredient && 
+        r.userId === user.uid && 
+        !foods.some(f => f.recipeId === r.id)
+      );
+      
+      if (unsyncedRecipes.length > 0) {
+        console.log(`Found ${unsyncedRecipes.length} unsynced composite recipes. Auto-syncing...`);
+        for (const recipe of unsyncedRecipes) {
+          try {
+            const foodsRef = collection(db, 'foods');
+            
+            const finalNutrientsMap = getFinalLabelNutrients(recipe);
+
+            const nutrientsList = ALL_NUTRIENTS.map(nutrient => {
+              const val = finalNutrientsMap[nutrient.id] || 0;
+              return {
+                code: nutrient.id,
+                name_en: nutrient.labelEn,
+                name_he: nutrient.labelHe,
+                value: val,
+                unit_en: nutrient.unitEn,
+                unit_he: nutrient.unitHe,
+                basis: 'Recipe calculation'
+              };
+            });
+
+            const mapSubIngredientSafely = (sub: any): any => {
+              return {
+                foodId: sub.foodId || '',
+                nameHe: sub.nameHe || '',
+                weightPer100g: sub.weightPer100g || 0,
+                percentage: sub.percentage !== undefined ? sub.percentage : null,
+                QUIDString: sub.QUIDString !== undefined ? sub.QUIDString : null,
+                subIngredients: Array.isArray(sub.subIngredients) ? sub.subIngredients.map(mapSubIngredientSafely) : [],
+                isAdditive: sub.isAdditive || false,
+                technologicalRole: sub.technologicalRole || '',
+                eNumber: sub.eNumber || '',
+                showQidOnLabel: sub.showQidOnLabel || false,
+                showOnLabel: sub.showOnLabel !== false,
+                weight: sub.weight || 0
+              };
+            };
+
+            const subIngredients = (recipe.ingredients || []).map(ing => mapSubIngredientSafely({
+              foodId: ing.foodId,
+              nameHe: ing.nameHe,
+              weightPer100g: recipe.totalWeight > 0 ? (ing.weight / recipe.totalWeight) * 100 : 0,
+              percentage: ing.percentage,
+              QUIDString: ing.QUIDString,
+              subIngredients: ing.subIngredients || [],
+              isAdditive: ing.isAdditive || false,
+              technologicalRole: ing.technologicalRole || '',
+              eNumber: ing.eNumber || '',
+              showQidOnLabel: ing.showQidOnLabel || false,
+              showOnLabel: ing.showOnLabel !== false,
+              weight: ing.weight
+            }));
+
+            const cleanNutrientsSummary: Record<string, number> = {};
+            Object.keys(finalNutrientsMap).forEach(k => {
+              const v = finalNutrientsMap[k];
+              if (v !== undefined && v !== null) {
+                cleanNutrientsSummary[k] = v;
+              }
+            });
+
+            const foodData = {
+              source: 'USER',
+              sourceRecordId: recipe.id,
+              dataType: 'recipe',
+              nameEn: recipe.name || '',
+              nameHe: recipe.name || '',
+              category: 'Composite',
+              baseUnit: recipe.isLiquid ? 'ml' : 'g',
+              lastSyncedAt: serverTimestamp(),
+              nutrients: nutrientsList,
+              nutrientsSummary: cleanNutrientsSummary,
+              subIngredients: subIngredients,
+              calculateNutrientsFromSubIngredients: false,
+              recipeId: recipe.id,
+              isCompositeIngredient: true,
+              containsAllergens: resolveLabelAllergenIds(recipe.containsAllergens || [], recipe.name),
+              mayContainAllergens: resolveLabelAllergenIds(recipe.mayContainAllergens || [], recipe.name),
+              userId: recipe.userId || user?.uid || '',
+              isPublic: false
+            };
+
+            const cleanedFoodData = cleanFirestoreData(foodData);
+            
+            const q = query(foodsRef, where('recipeId', '==', recipe.id));
+            const querySnapshot = await getDocs(q);
+            let foodId = '';
+
+            if (!querySnapshot.empty) {
+              const docId = querySnapshot.docs[0].id;
+              const foodDocRef = doc(db, 'foods', docId);
+              await updateDoc(foodDocRef, cleanedFoodData);
+              foodId = docId;
+            } else {
+              const docRef = await addDoc(foodsRef, {
+                ...cleanedFoodData,
+                id: ''
+              });
+              await updateDoc(docRef, { id: docRef.id });
+              foodId = docRef.id;
+            }
+
+            if (foodId && recipe.linkedFoodId !== foodId) {
+              await updateDoc(doc(db, 'recipes', recipe.id), {
+                linkedFoodId: foodId,
+                updatedAt: serverTimestamp()
+              });
+            }
+            console.log(`Successfully auto-synced recipe: ${recipe.name}`);
+          } catch (err) {
+            console.error(`Failed to auto-sync recipe ${recipe.name}:`, err);
+          }
+        }
+      }
+    };
+    
+    const timer = setTimeout(() => {
+      silentSync();
+    }, 2000);
+    
+    return () => clearTimeout(timer);
+  }, [isAuthReady, user, recipes, foods]);
+
   const [isOffline, setIsOffline] = useState(false);
   const [isInIframe, setIsInIframe] = useState(false);
   const [isRetryingConnection, setIsRetryingConnection] = useState(false);
@@ -2089,6 +2483,7 @@ function App() {
             dataType: data.dataType || data.data_type,
             nameEn: data.nameEn || data.name_en,
             nameHe: data.nameHe || data.name_he,
+            originalName: data.originalName || data.original_name || '',
             description: data.description,
             descriptionHe: data.descriptionHe || data.description_he || null,
             category: data.category,
@@ -2822,6 +3217,8 @@ function App() {
           data_type: formData.dataType || 'Manual',
           name_en: formData.nameEn,
           name_he: formData.nameHe || null,
+          originalName: formData.originalName || '',
+          original_name: formData.originalName || '',
           description: formData.description || '',
           description_he: formData.descriptionHe || null,
           category: normalizeCategory(formData.category),
@@ -2862,6 +3259,7 @@ function App() {
             dataType: foodData.data_type,
             nameEn: foodData.name_en,
             nameHe: foodData.name_he || '',
+            originalName: foodData.originalName,
             description: foodData.description,
             descriptionHe: foodData.description_he || '',
             category: foodData.category,
@@ -3046,6 +3444,7 @@ function App() {
         dataType: food.dataType || 'Manual',
         nameEn: food.nameEn || '',
         nameHe: food.nameHe || '',
+        originalName: food.originalName || '',
         description: food.description || '',
         descriptionHe: food.descriptionHe || '',
         category: normalizeCategory(food.category),
@@ -3081,6 +3480,7 @@ function App() {
         dataType: 'Manual',
         nameEn: '',
         nameHe: initialName || '',
+        originalName: '',
         description: '',
         descriptionHe: '',
         category: '',
@@ -4382,7 +4782,10 @@ function App() {
     // Pre-filter by category, source and optimistic deletion for performance
     const categoryAndSourceFilteredFoods = foods.filter(f => {
       const categoryMatch = selectedCategory === 'הכל' || getCategoryHebrew(f.category) === getCategoryHebrew(selectedCategory);
-      const sourceMatch = sourceFilter === 'all' || f.source === sourceFilter;
+      const isUserSource = f.source === 'USER' || f.source === 'recipe';
+      const sourceMatch = sourceFilter === 'all' || 
+                          f.source === sourceFilter ||
+                          (sourceFilter === 'USER' && isUserSource);
       return categoryMatch && sourceMatch && !deletedFoodIds.has(f.id);
     });
 
@@ -4935,31 +5338,15 @@ function App() {
           )}
         </AnimatePresence>
 
-        {/* Global Search Header */}
-        <header className="h-20 bg-white border-b border-stone-100 flex items-center px-4 sm:px-10 justify-between shrink-0 sticky top-0 z-40">
-           <div className="flex items-center gap-4 flex-1">
-              <button 
-                onClick={() => setIsMobileMenuOpen(true)}
-                className="sm:hidden p-2 text-stone-500 hover:bg-stone-100 rounded-xl transition-all"
-              >
-                <List className="w-6 h-6" />
-              </button>
+        {/* Mobile menu trigger */}
+        <button 
+          onClick={() => setIsMobileMenuOpen(true)}
+          className="sm:hidden fixed top-4 right-4 z-50 p-2 bg-white/80 border border-stone-200 text-stone-600 rounded-xl shadow-sm backdrop-blur-xs cursor-pointer"
+        >
+          <List className="w-5 h-5" />
+        </button>
 
-           </div>
-           <div className="flex items-center gap-3 md:gap-6 ml-2">
-              <div className="hidden sm:flex md:flex items-center gap-3">
-                <div className="flex flex-col items-end">
-                   <p className="text-[10px] font-black text-stone-400 uppercase tracking-widest leading-none mb-1">מצב מערכת</p>
-                   <p className="text-xs font-bold text-emerald-600">סנכרון מלא</p>
-                </div>
-                <div className="w-10 h-1.5 bg-stone-100 rounded-full overflow-hidden">
-                   <div className="w-full h-full bg-emerald-500" />
-                </div>
-              </div>
-           </div>
-        </header>
-
-        <div className="flex-1 overflow-y-auto p-4 sm:p-10 bg-[#F8FAFC]">
+        <div className="flex-1 overflow-y-auto p-4 sm:p-6 bg-[#F8FAFC]">
           {activeTab === 'dashboard' && renderDashboard()}
           {activeTab === 'help' && (
             <div className="max-w-4xl mx-auto space-y-12 py-10" dir="rtl">
@@ -5330,7 +5717,7 @@ function App() {
                   </motion.div>
                 )}
                 {foodViewMode === 'grid' ? (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+                  <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-4">
                     <AnimatePresence mode="popLayout">
                       {filteredFoods.map((food) => (
                       <motion.div
@@ -5341,31 +5728,31 @@ function App() {
                         exit={{ opacity: 0, scale: 0.95 }}
                         transition={{ duration: 0.2 }}
                         whileHover={{ y: -4, transition: { duration: 0.1 } }}
-                        className="bg-white rounded-[2.5rem] border border-stone-100 p-8 shadow-sm hover:shadow-xl transition-all group cursor-pointer relative overflow-hidden flex flex-col h-full"
+                        className="bg-white rounded-2xl border border-stone-100 p-4 shadow-sm hover:shadow-xl transition-all group cursor-pointer relative overflow-hidden flex flex-col h-full"
                         onClick={() => openModal(food)}
                       >
-                      <div className="absolute top-0 right-0 w-32 h-32 bg-emerald-500/5 rounded-full blur-3xl -mr-16 -mt-16 group-hover:bg-emerald-500/10 transition-colors" />
+                      <div className="absolute top-0 right-0 w-24 h-24 bg-emerald-500/5 rounded-full blur-2xl -mr-12 -mt-12 group-hover:bg-emerald-500/10 transition-colors" />
                       
                       <div className="relative z-10">
-                        <div className="flex justify-between items-start mb-6">
-                          <div className="flex flex-wrap gap-1.5">
-                            <span className="px-3 py-1.5 bg-stone-100 text-stone-500 text-[10px] font-black rounded-full uppercase leading-tight border border-stone-200/50">
+                        <div className="flex justify-between items-start mb-3">
+                          <div className="flex flex-wrap gap-1">
+                            <span className="px-2 py-1 bg-stone-100 text-stone-500 text-[9px] font-black rounded-full uppercase leading-tight border border-stone-200/50">
                               {getCategoryHebrew(food.category)}
                             </span>
                             {(food.sourceRecordId || food.id) && (
-                              <span className={`px-3 py-1.5 ${
-                                food.source === 'USER'
-                                  ? 'bg-purple-50 text-purple-600 border-purple-100'
-                                  : food.dataType === 'recipe' 
-                                    ? 'bg-amber-50 text-amber-600 border-amber-100' 
+                              <span className={`px-2 py-1 ${
+                                food.dataType === 'recipe' || food.dataType === 'Composite' || food.source === 'recipe'
+                                  ? 'bg-amber-50 text-amber-600 border-amber-100' 
+                                  : food.source === 'USER'
+                                    ? 'bg-purple-50 text-purple-600 border-purple-100'
                                     : food.source === 'ISR' 
                                       ? 'bg-emerald-50 text-emerald-600 border-emerald-100' 
                                       : 'bg-blue-50 text-blue-600 border-blue-100'
-                              } text-[10px] font-black rounded-full border uppercase leading-tight`}>
-                                {food.source === 'USER' 
-                                  ? 'MY ID' 
-                                  : food.dataType === 'recipe' 
-                                    ? 'RECIPE ID' 
+                              } text-[9px] font-black rounded-full border uppercase leading-tight`}>
+                                {food.dataType === 'recipe' || food.dataType === 'Composite' || food.source === 'recipe'
+                                  ? 'RECIPE ID' 
+                                  : food.source === 'USER' 
+                                    ? 'MY ID' 
                                     : (food.source === 'ISR' ? 'ISR ID' : 'USDA ID')}: {food.sourceRecordId || food.id}
                               </span>
                             )}
@@ -5373,7 +5760,7 @@ function App() {
                               const foodUser = getFoodUserDisplay(food);
                               if (foodUser.displayName !== 'מערכת (גלובלי)') {
                                 return (
-                                  <span className="px-3 py-1.5 bg-violet-50 text-violet-700 border border-violet-100 text-[10px] font-black rounded-full uppercase leading-tight flex items-center gap-1">
+                                  <span className="px-2 py-1 bg-violet-50 text-violet-700 border border-violet-100 text-[9px] font-black rounded-full uppercase leading-tight flex items-center gap-1">
                                     <UserIcon className="w-2.5 h-2.5 shrink-0" />
                                     ע״י: {food.creatorName || foodUser.displayName}
                                   </span>
@@ -5382,7 +5769,7 @@ function App() {
                               return null;
                             })()}
                             {isAdmin && food.userId && food.userId !== user?.uid && (
-                              <span className="px-3 py-1.5 bg-amber-50 text-amber-700 border border-amber-100 text-[10px] font-black rounded-full uppercase leading-tight">
+                              <span className="px-2 py-1 bg-amber-50 text-amber-700 border border-amber-100 text-[9px] font-black rounded-full uppercase leading-tight">
                                 הועבר למשתמש
                               </span>
                             )}
@@ -5395,10 +5782,10 @@ function App() {
                                   setFoodToShare(food);
                                   setIsShareModalOpen(true);
                                 }}
-                                className="p-2.5 text-stone-400 hover:text-blue-600 hover:bg-blue-50 rounded-xl transition-all opacity-0 group-hover:opacity-100 border border-transparent hover:border-blue-100"
+                                className="p-1.5 text-stone-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-all opacity-0 group-hover:opacity-100 border border-transparent hover:border-blue-100"
                                 title="פרסם או העבר רכיב"
                               >
-                                <Share2 className="w-4 h-4" />
+                                <Share2 className="w-3.5 h-3.5" />
                               </button>
                             )}
                             {hasPermission('foods', 'write') && (
@@ -5407,27 +5794,27 @@ function App() {
                                   e.stopPropagation();
                                   handleDelete(food);
                                 }}
-                                className="p-2.5 text-stone-300 hover:text-red-600 hover:bg-red-50 rounded-xl transition-all opacity-0 group-hover:opacity-100 border border-transparent hover:border-red-100"
+                                className="p-1.5 text-stone-300 hover:text-red-600 hover:bg-red-50 rounded-lg transition-all opacity-0 group-hover:opacity-100 border border-transparent hover:border-red-100"
                                 title="מחק רכיב"
                               >
-                                <Trash2 className="w-4 h-4" />
+                                <Trash2 className="w-3.5 h-3.5" />
                               </button>
                             )}
                           </div>
                         </div>
 
-                        <div className="space-y-2 mb-8">
-                          <h3 className="text-xl font-black text-stone-900 leading-tight group-hover:text-emerald-600 transition-colors">
+                        <div className="space-y-1 mb-4">
+                          <h3 className="text-sm md:text-base font-black text-stone-900 leading-tight group-hover:text-emerald-600 transition-colors">
                             {food.nameHe || food.nameEn}
                           </h3>
                           {(() => {
                             const foodUser = getFoodUserDisplay(food);
                             if (foodUser.displayName !== 'מערכת (גלובלי)') {
                               return (
-                                <div className="flex items-center gap-2 mt-1 mb-2 px-2.5 py-1 bg-stone-50 border border-stone-100 rounded-xl w-fit">
-                                  <UserIcon className="w-3 h-3 text-stone-400 shrink-0" />
+                                <div className="flex items-center gap-1.5 mt-1 mb-1.5 px-2 py-0.5 bg-stone-50 border border-stone-100 rounded-lg w-fit">
+                                  <UserIcon className="w-2.5 h-2.5 text-stone-400 shrink-0" />
                                   <div className="flex flex-col text-right leading-none font-sans">
-                                    <span className="text-[10px] font-bold text-stone-700">{foodUser.displayName}</span>
+                                    <span className="text-[9px] font-bold text-stone-700">{foodUser.displayName}</span>
                                   </div>
                                 </div>
                               );
@@ -5565,18 +5952,18 @@ function App() {
                                 <div className="text-[10px] text-stone-400 font-bold uppercase">{food.nameEn}</div>
                                 <div className="flex flex-wrap gap-1 items-center mt-1">
                                   <span className={`px-2 py-0.5 text-[9px] font-black rounded-full border uppercase leading-tight ${
-                                    food.source === 'USER'
-                                      ? 'bg-purple-50 text-purple-600 border-purple-100'
-                                      : food.dataType === 'recipe' 
-                                        ? 'bg-amber-50 text-amber-600 border-amber-100' 
+                                    food.dataType === 'recipe' || food.dataType === 'Composite' || food.source === 'recipe'
+                                      ? 'bg-amber-50 text-amber-600 border-amber-100' 
+                                      : food.source === 'USER'
+                                        ? 'bg-purple-50 text-purple-600 border-purple-100'
                                         : food.source === 'ISR' 
                                           ? 'bg-emerald-50 text-emerald-600 border-emerald-100' 
                                           : 'bg-blue-50 text-blue-600 border-blue-100'
                                   }`}>
-                                    {food.source === 'USER' 
-                                      ? 'MY ID' 
-                                      : food.dataType === 'recipe' 
-                                        ? 'RECIPE ID' 
+                                    {food.dataType === 'recipe' || food.dataType === 'Composite' || food.source === 'recipe'
+                                      ? 'RECIPE ID' 
+                                      : food.source === 'USER' 
+                                        ? 'MY ID' 
                                         : (food.source === 'ISR' ? 'ISR ID' : 'USDA ID')}: {food.sourceRecordId || food.id}
                                   </span>
                                   {(() => {
@@ -5744,38 +6131,59 @@ function App() {
         {activeTab === 'recipes' && (
               <div className="space-y-6 font-heebo bg-[#F6F8FB] -m-4 sm:-m-10 p-4 sm:p-10 min-h-screen">
                 {/* Title Section */}
-                <div className="flex items-center gap-3 text-right">
-                  <div className="p-2.5 bg-blue-50 text-[#2563EB] rounded-2xl border border-blue-105/50">
-                    <BookOpen className="w-7 h-7" />
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 w-full text-right">
+                  <div className="flex items-center gap-3">
+                    <div className="p-2.5 bg-blue-50 text-[#2563EB] rounded-2xl border border-blue-105/50">
+                      <BookOpen className="w-7 h-7" />
+                    </div>
+                    <div>
+                      <h1 className="text-2xl font-black text-[#0F172A] m-0">מנהל מתכונים</h1>
+                      <p className="text-xs font-semibold text-[#64748B] mt-0.5">צפייה, עריכה ויצירת מתכונים לחומרי גלם ומוצרים</p>
+                    </div>
                   </div>
-                  <div>
-                    <h1 className="text-2xl font-black text-[#0F172A] m-0">מנהל מתכונים</h1>
-                    <p className="text-xs font-semibold text-[#64748B] mt-0.5">צפייה, עריכה ויצירת מתכונים לחומרי גלם ומוצרים</p>
+
+                  {/* System Status on the left of the header */}
+                  <div className="flex items-center gap-2 self-start sm:self-center bg-white border border-[#E2E8F0] p-2.5 px-4 rounded-2xl shadow-2xs">
+                    <div className="flex flex-col items-end leading-none">
+                       <p className="text-[9px] font-black text-stone-400 uppercase tracking-widest leading-none mb-1">מצב מערכת</p>
+                       <p className="text-[11px] font-extrabold text-emerald-600 leading-none">סנכרון מלא</p>
+                    </div>
+                    <div className="w-8 h-1 bg-stone-150 rounded-full overflow-hidden">
+                       <div className="w-full h-full bg-emerald-500" />
+                    </div>
                   </div>
                 </div>
 
                 {/* Search Bar, Quota Display & Create Recipe Button */}
                 <div className="flex flex-col lg:flex-row gap-4 items-stretch">
-                  <div className="flex-1 bg-white border border-[#E2E8F0] p-4 rounded-3xl shadow-sm relative">
-                    <div className="relative group">
-                      <Search className="absolute right-4.5 top-1/2 -translate-y-1/2 w-5 h-5 text-[#64748B] group-focus-within:text-[#2563EB] transition-colors pointer-events-none" />
-                      <input
-                        type="text"
-                        placeholder="חפש מתכון לפי מספר פנימי, מק״ט, שם מסחרי, או פרויקט..."
-                        value={recipeSearchTerm}
-                        onChange={(e) => setRecipeSearchTerm(e.target.value)}
-                        className="w-full pr-12 pl-12 py-3 bg-[#F8FAFC] border border-[#E2E8F0] rounded-2xl focus:bg-white focus:border-[#2563EB] focus:ring-4 focus:ring-blue-500/10 outline-none transition-all text-sm font-semibold text-[#0F172A] placeholder:text-[#64748B]/60"
-                        dir="rtl"
-                      />
-                      {recipeSearchTerm && (
-                        <button
-                          onClick={() => setRecipeSearchTerm('')}
-                          className="absolute left-4 top-1/2 -translate-y-1/2 p-1.5 text-[#64748B] hover:text-[#0F172A] hover:bg-[#F8FAFC] rounded-lg transition-all"
-                        >
-                          <X className="w-4 h-4" />
-                        </button>
-                      )}
-                    </div>
+                  <div className="flex-1 relative flex items-center bg-white border border-[#E2E8F0] rounded-3xl shadow-sm h-14 group focus-within:ring-4 focus-within:ring-blue-500/10 focus-within:border-[#2563EB] transition-all">
+                    <Search className="absolute right-4.5 w-5 h-5 text-[#64748B] group-focus-within:text-[#2563EB] transition-colors pointer-events-none" />
+                    <input
+                      type="text"
+                      placeholder="חפש מתכון לפי מספר פנימי, מק״ט, שם מסחרי, או פרויקט..."
+                      value={recipeSearchTerm}
+                      onChange={(e) => setRecipeSearchTerm(e.target.value)}
+                      className="w-full h-full pr-12 pl-24 bg-transparent border-none outline-none text-sm font-semibold text-[#0F172A] placeholder:text-[#64748B]/50"
+                      dir="rtl"
+                    />
+                    {recipeSearchTerm && (
+                      <button
+                        onClick={() => setRecipeSearchTerm('')}
+                        className="absolute left-14 top-1/2 -translate-y-1/2 p-1.5 text-[#64748B] hover:text-[#0F172A] rounded-lg transition-all cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    )}
+
+                    {hasPermission('recipes', 'write') && (
+                      <button
+                        onClick={() => openRecipeEditor()}
+                        className="absolute left-1.5 top-1.5 bottom-1.5 w-11 h-11 flex items-center justify-center bg-[#2563EB] hover:bg-blue-700 text-white rounded-2xl font-black transition-all active:scale-95 shadow-md hover:shadow-lg cursor-pointer select-none"
+                        title="צור מתכון חדש"
+                      >
+                        <Plus className="w-5 h-5" />
+                      </button>
+                    )}
                   </div>
 
                   {/* סה"כ מתכונים ומכסת מתכונים בצד שמאל של החיפוש */}
@@ -5853,15 +6261,7 @@ function App() {
                     );
                   })()}
 
-                  {hasPermission('recipes', 'write') && (
-                    <button
-                      onClick={() => openRecipeEditor()}
-                      className="flex items-center justify-center gap-2.5 bg-[#2563EB] text-white px-8 py-4 rounded-3xl font-black hover:bg-blue-700 transition-all active:scale-95 shadow-md hover:shadow-lg text-base shrink-0 select-none cursor-pointer"
-                    >
-                      <Plus className="w-5 h-5" />
-                      צור מתכון חדש
-                    </button>
-                  )}
+
                 </div>
 
                 {sortedRecipes.length === 0 ? (
@@ -5884,7 +6284,7 @@ function App() {
                     </button>
                   </motion.div>
                 ) : recipeViewMode === 'grid' ? (
-                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-10">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-5">
                     {sortedRecipes.map((recipe, index) => (
                       <motion.div
                         key={`recipe-grid-${recipe.id || 'no-id'}-${index}`}
@@ -5893,10 +6293,10 @@ function App() {
                         animate={{ opacity: 1, y: 0 }}
                         transition={{ delay: index * 0.08, duration: 0.5, ease: "easeOut" }}
                         whileHover={{ y: -8 }}
-                        className="group bg-[#FFFFFF] border border-[#E2E8F0] rounded-[2rem] overflow-hidden shadow-2xs hover:shadow-lg transition-all duration-300 flex flex-col h-full cursor-pointer relative font-heebo"
+                        className="group bg-[#FFFFFF] border border-[#E2E8F0] rounded-2xl overflow-hidden shadow-2xs hover:shadow-lg transition-all duration-300 flex flex-col h-full cursor-pointer relative font-heebo"
                         onClick={() => openRecipeEditor(recipe)}
                       >
-                        <div className="p-6 flex flex-col justify-between flex-1 h-full min-h-[350px] relative">
+                        <div className="p-4.5 flex flex-col justify-between flex-1 h-full min-h-[290px] relative">
                           <div className="relative">
                             {recipe.id && (
                               <span className="absolute top-0 right-1 text-[11px] font-black text-[#64748B] bg-[#F8FAFC] border border-[#E2E8F0] px-3 py-1 rounded-full shadow-3xs font-mono tracking-wider">
@@ -6112,10 +6512,28 @@ function App() {
                               </span>
                             )}
                             {recipe.isCompositeIngredient && (
-                              <span className="inline-flex items-center gap-1 text-[8px] font-black text-amber-600 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-100 uppercase tracking-tighter w-fit">
-                                <Layers className="w-2.5 h-2.5" />
-                                רכיב מורכב
-                              </span>
+                              <div className="flex flex-wrap gap-1.5 items-center">
+                                <span className="inline-flex items-center gap-1 text-[8px] font-black text-amber-600 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-100 uppercase tracking-tighter w-fit">
+                                  <Layers className="w-2.5 h-2.5" />
+                                  רכיב מורכב
+                                </span>
+                                {foods.some(f => f.recipeId === recipe.id) ? (
+                                  <span className="inline-flex items-center gap-1 text-[8px] font-black text-emerald-600 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-100 uppercase tracking-tighter w-fit">
+                                    מסונכרן למאגר
+                                  </span>
+                                ) : (
+                                  <button
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleSyncRecipeToFood(recipe);
+                                    }}
+                                    className="inline-flex items-center gap-1 text-[8px] font-black text-red-600 bg-red-50 hover:bg-red-100 px-1.5 py-0.5 rounded border border-red-100 cursor-pointer transition-all"
+                                    title="לחץ כאן כדי לסנכרן את המתכון למאגר הרכיבים"
+                                  >
+                                    לחץ לסנכרון למאגר הרכיבים ⚠️
+                                  </button>
+                                )}
+                              </div>
                             )}
                             <div className="flex flex-wrap gap-x-2 gap-y-1 text-[11px] text-stone-500 mt-1 font-semibold">
                               {recipe.projectName && (
@@ -6977,7 +7395,7 @@ function App() {
                                 <td className="p-4 text-xs font-bold text-stone-600">{getCategoryHebrew(f.category)}</td>
                                 <td className="p-4 text-center">
                                   <span className="px-2 py-0.5 rounded-md bg-stone-100 text-stone-600 text-[10px] font-black uppercase">
-                                    {f.source === 'USER' ? 'משתמש' : f.source}
+                                    {f.source === 'USER' ? 'משתמש' : f.source === 'recipe' ? 'מתכון' : f.source}
                                   </span>
                                 </td>
                                 <td className="p-4 text-center">
@@ -7361,9 +7779,9 @@ function App() {
                        <h2 className="text-2xl font-black text-stone-900 leading-tight">
                         {editingFood ? (isEditMode ? 'עריכת רכיב' : 'פרטי רכיב') : 'הוספת רכיב חדש'}
                       </h2>
-                      {editingFood?.dataType === 'recipe' && (
+                      {(editingFood?.dataType === 'recipe' || editingFood?.dataType === 'Composite' || editingFood?.source === 'recipe') && (
                         <span className="px-2 py-0.5 bg-amber-50 text-amber-600 border border-amber-100 text-[8px] font-black rounded-full uppercase tracking-widest">
-                          RECIPE ID: {editingFood.sourceRecordId}
+                          RECIPE ID: {editingFood.sourceRecordId || editingFood.id}
                         </span>
                       )}
                     </div>
@@ -7415,6 +7833,17 @@ function App() {
                             }}
                             className="w-full px-5 py-4 bg-stone-50 border-2 border-transparent rounded-[1.25rem] focus:bg-white focus:border-emerald-500/20 focus:ring-4 focus:ring-emerald-500/5 outline-none transition-all text-lg font-bold text-stone-900 placeholder:text-stone-300"
                             placeholder="לדוגמה: Chicken Breast (מאפשר אנגלית בלבד)"
+                          />
+                        </div>
+
+                        <div className="sm:col-span-2 group text-right" dir="rtl">
+                          <label className="block text-xs font-black text-stone-400 uppercase tracking-widest mb-2 px-1 text-right">שם מקורי (שם מהמאגר/רכיב מקורי)</label>
+                          <input
+                            type="text"
+                            value={formData.originalName || ''}
+                            onChange={e => setFormData({ ...formData, originalName: e.target.value })}
+                            className="w-full px-5 py-4 bg-stone-50 border-2 border-transparent rounded-[1.25rem] focus:bg-white focus:border-emerald-500/20 focus:ring-4 focus:ring-emerald-500/5 outline-none transition-all text-lg font-bold text-stone-900 placeholder:text-stone-300 text-right font-sans"
+                            placeholder="לדוגמה: Chicken, breast, meat only, raw (ניתן להשאיר ריק)"
                           />
                         </div>
 
@@ -8132,16 +8561,16 @@ function App() {
                           )}
                           {(editingFood?.sourceRecordId || editingFood?.id) && (
                             <span className={`px-4 py-2 ${
-                              editingFood.source === 'USER'
-                                ? 'bg-purple-50 text-purple-600 border-purple-100'
-                                : editingFood.dataType === 'recipe' 
-                                  ? 'bg-amber-50 text-amber-600 border-amber-100' 
+                              editingFood.dataType === 'recipe' || editingFood.dataType === 'Composite' || editingFood.source === 'recipe'
+                                ? 'bg-amber-50 text-amber-600 border-amber-100' 
+                                : editingFood.source === 'USER'
+                                  ? 'bg-purple-50 text-purple-600 border-purple-100'
                                   : 'bg-stone-100 text-stone-600 border-stone-200'
                             } rounded-xl text-xs font-mono font-bold border`}>
-                              {editingFood.source === 'USER'
-                                ? 'MY ID'
-                                : editingFood.dataType === 'recipe' 
-                                  ? 'RECIPE ID' 
+                              {editingFood.dataType === 'recipe' || editingFood.dataType === 'Composite' || editingFood.source === 'recipe'
+                                ? 'RECIPE ID' 
+                                : editingFood.source === 'USER'
+                                  ? 'MY ID'
                                   : (editingFood.source === 'ISR' ? 'ISR ID' : 'USDA ID')}: {editingFood.sourceRecordId || editingFood.id}
                             </span>
                           )}
@@ -8515,9 +8944,9 @@ function App() {
                       <h2 className="text-2xl font-black text-stone-900 leading-tight">
                         {editingFood ? (isEditMode ? 'עריכת רכיב' : 'פרטי רכיב') : 'הוספת רכיב חדש'}
                       </h2>
-                      {editingFood?.dataType === 'recipe' && (
+                      {(editingFood?.dataType === 'recipe' || editingFood?.dataType === 'Composite' || editingFood?.source === 'recipe') && (
                         <span className="px-2 py-0.5 bg-amber-50 text-amber-600 border border-amber-100 text-[8px] font-black rounded-full uppercase tracking-widest">
-                          RECIPE ID: {editingFood.sourceRecordId}
+                          RECIPE ID: {editingFood.sourceRecordId || editingFood.id}
                         </span>
                       )}
                     </div>
@@ -8569,6 +8998,17 @@ function App() {
                             }}
                             className="w-full px-5 py-4 bg-stone-50 border-2 border-transparent rounded-[1.25rem] focus:bg-white focus:border-emerald-500/20 focus:ring-4 focus:ring-emerald-500/5 outline-none transition-all text-lg font-bold text-stone-900 placeholder:text-stone-300 text-right"
                             placeholder="לדוגמה: Chicken Breast (מאפשר אנגלית בלבד)"
+                          />
+                        </div>
+
+                        <div className="sm:col-span-2 group text-right" dir="rtl">
+                          <label className="block text-xs font-black text-stone-400 uppercase tracking-widest mb-2 px-1 text-right">שם מקורי (שם מהמאגר/רכיב מקורי)</label>
+                          <input
+                            type="text"
+                            value={formData.originalName || ''}
+                            onChange={e => setFormData({ ...formData, originalName: e.target.value })}
+                            className="w-full px-5 py-4 bg-stone-50 border-2 border-transparent rounded-[1.25rem] focus:bg-white focus:border-emerald-500/20 focus:ring-4 focus:ring-emerald-500/5 outline-none transition-all text-lg font-bold text-stone-900 placeholder:text-stone-300 text-right font-sans"
+                            placeholder="לדוגמה: Chicken, breast, meat only, raw (ניתן להשאיר ריק)"
                           />
                         </div>
 
@@ -9286,16 +9726,16 @@ function App() {
                           )}
                           {(editingFood?.sourceRecordId || editingFood?.id) && (
                             <span className={`px-4 py-2 ${
-                              editingFood.source === 'USER'
-                                ? 'bg-purple-50 text-purple-600 border-purple-100'
-                                : editingFood.dataType === 'recipe' 
-                                  ? 'bg-amber-50 text-amber-600 border-amber-100' 
+                              editingFood.dataType === 'recipe' || editingFood.dataType === 'Composite' || editingFood.source === 'recipe'
+                                ? 'bg-amber-50 text-amber-600 border-amber-100' 
+                                : editingFood.source === 'USER'
+                                  ? 'bg-purple-50 text-purple-600 border-purple-100'
                                   : 'bg-stone-100 text-stone-600 border-stone-200'
                             } rounded-xl text-xs font-mono font-bold border`}>
-                              {editingFood.source === 'USER'
-                                ? 'MY ID'
-                                : editingFood.dataType === 'recipe' 
-                                  ? 'RECIPE ID' 
+                              {editingFood.dataType === 'recipe' || editingFood.dataType === 'Composite' || editingFood.source === 'recipe'
+                                ? 'RECIPE ID' 
+                                : editingFood.source === 'USER'
+                                  ? 'MY ID'
                                   : (editingFood.source === 'ISR' ? 'ISR ID' : 'USDA ID')}: {editingFood.sourceRecordId || editingFood.id}
                             </span>
                           )}

@@ -344,10 +344,12 @@ export function scoreMatch(query: SearchQuery, food: any, translatedTerm?: strin
   const foodDesc = food.nameEn || food.description || '';
   const foodNameHe = food.nameHe || '';
   const aliasesHe = food.aliases?.he || (Array.isArray(food.aliases) ? food.aliases : []);
+  const foodOriginalName = food.originalName || food.original_name || '';
   
   const queryText = query.original_query || '';
   
   const targets = [foodNameHe, foodDesc, ...aliasesHe];
+  if (foodOriginalName) targets.push(foodOriginalName);
   if (food.category) targets.push(food.category);
   
   const evalResult = evaluateSearchMatch(queryText, targets);

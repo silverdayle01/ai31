@@ -63,13 +63,13 @@ import {
 import { cleanFirestoreData } from '../utils/firestore';
 import { PackagingAiService, ShelfLifeRecommendation } from '../services/ai/packaging-service';
 import { db, auth } from '../firebase';
-import { collection, addDoc, updateDoc, doc, serverTimestamp, setDoc, query, where, getDocs, orderBy, onSnapshot } from 'firebase/firestore';
+import { collection, addDoc, updateDoc, deleteDoc, doc, serverTimestamp, setDoc, query, where, getDocs, orderBy, onSnapshot } from 'firebase/firestore';
 import { Food, Recipe, RecipeIngredient, CookingFactor, FoodAdditive, FoodCategory, AdditiveLimit, SubIngredient, FoodNutrient, AllergenMaster, AllergenKeyword, LabelVersion, Declaration, EntityDetail, CustomServing } from '../types';
 import { ALL_NUTRIENTS, MANDATORY_NUTRIENTS } from '../constants/nutrients';
 import { CATEGORIES, getCategoryHebrew as getStandardCategoryHebrew, normalizeCategory } from '../constants/categories';
 import { NUTRITION_LABELING_REQUIREMENTS, LabelRequirement } from '../constants/labelingRequirements';
 import { getNumericId } from '../utils/recipe-utils';
-import { NutritionLabel } from './NutritionLabel';
+import { NutritionLabel, resolveLabelAllergenIds } from './NutritionLabel';
 import { AllergenLabel } from './AllergenLabel';
 import { AuditReport } from './AuditReport';
 import { IngredientsSection } from './IngredientsSection';
@@ -84,7 +84,7 @@ const formatAiError = (error: any): string => {
   const lowercaseMsg = msg.toLowerCase();
   
   if (lowercaseMsg.includes('quota') || lowercaseMsg.includes('exhausted') || lowercaseMsg.includes('limit') || lowercaseMsg.includes('429')) {
-    return 'חריגה ממכסת הקריאות של ה-AI (Gemini 3.5 Flash). כדי למנוע את הפסקת השירות עבור המשתמשים, באפשרותכם להפעיל מסלול בתשלום (Pay-as-you-go) ב-Google AI Studio על ידי הגדרת כרטיס אשראי לפרויקט.';
+    return 'חריגה ממכסת הקריאות של ה-AI (Gemini 3.5 Flash). כדי למנוע את הפסקת השירות, באפשרותכם להזין מפתח API אישי משלכם בלשונית "הגדרות SaaS" או להפעיל מסלול בתשלום (Pay-as-you-go) ב-Google AI Studio.';
   }
   if (lowercaseMsg.includes('api key') || lowercaseMsg.includes('missing_api_key') || lowercaseMsg.includes('מפתח') || lowercaseMsg.includes('key')) {
     return 'מפתח ה-Gemini API אינו מוגדר כראוי או חסר במערכת. אנא ודאו שטענתם מפתח תקני ב-AI Studio Settings.';
@@ -381,6 +381,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
   onAiAnalysisRun,
 }) => {
   const [name, setName] = useState('');
+  const [currentRecipeId, setCurrentRecipeId] = useState<string | undefined>(initialRecipe?.id);
   const [nameArabic, setNameArabic] = useState<string>('');
   const [showExitConfirm, setShowExitConfirm] = useState(false);
   const [isPublic, setIsPublic] = useState(initialRecipe?.isPublic || false);
@@ -400,6 +401,9 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
   const [searchSource, setSearchSource] = useState<string>('all');
   const [isFilterPopoverOpen, setIsFilterPopoverOpen] = useState<boolean>(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [tempGrossWeightStr, setTempGrossWeightStr] = useState<string | undefined>(undefined);
+  const [tempNetWeightStr, setTempNetWeightStr] = useState<string | undefined>(undefined);
+  const [tempPackagingWeightStr, setTempPackagingWeightStr] = useState<string | undefined>(undefined);
   const [showNutrientsSummary, setShowNutrientsSummary] = useState(false);
   const [showCalculationDetails, setShowCalculationDetails] = useState<{ nutrientId: string, label: string, unit: string, targetWeight?: number, type?: 'base' | 'serving' } | null>(null);
   const [servingSizes, setServingSizes] = useState<CustomServing[]>([]);
@@ -540,8 +544,134 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
       const q = query(foodsRef, where('recipeId', '==', recipeId));
       const querySnapshot = await getDocs(q);
       
+      const getFinalLabelNutrients = (r: Recipe): Record<string, number> => {
+        const map: Record<string, number> = {};
+        const netW = r.netWeight;
+        const totalW = r.totalWeight;
+        const defaultFactor = 100 / (netW || totalW || 1);
+        const nutSummary = r.nutrientsSummary || {};
+        const useLabVals = r.labelConfig?.useLabValues || {};
+        const labVals = r.labelConfig?.labValues || {};
+        const calorieCalcMethod = r.labelConfig?.calorieCalculationMethod || 'standard';
+
+        ALL_NUTRIENTS.forEach(nutrient => {
+          if (nutrient.id === 'energy_kcal') {
+            return;
+          }
+          let val100 = (nutSummary[nutrient.id] || 0) * defaultFactor;
+          if (nutrient.id === 'water_g') {
+            const totalInRecipe = nutSummary['water_g'] || 0;
+            const weightLost = totalW - (netW || totalW);
+            const afterAmount = Math.max(0, totalInRecipe - weightLost);
+            val100 = netW ? (afterAmount * 100 / netW) : (totalInRecipe * 100 / totalW);
+          }
+
+          if (useLabVals[nutrient.id] && labVals[nutrient.id] !== undefined) {
+            map[nutrient.id] = labVals[nutrient.id];
+          } else {
+            map[nutrient.id] = val100;
+          }
+        });
+
+        // Calculate energy_kcal
+        if (useLabVals['energy_kcal'] && labVals['energy_kcal'] !== undefined) {
+          map['energy_kcal'] = labVals['energy_kcal'];
+        } else {
+          const protein = map['protein_g'] || 0;
+          const fat = map['fat_g'] || 0;
+          const carbs = map['carbs_g'] || 0;
+          const fiber = map['fiber_g'] || 0;
+          const alcohol = map['alcohol_g'] || 0;
+          const polyols = map['sugar_alcohols_g'] || 0;
+
+          const formulated = (protein * 4) + (Math.max(0, carbs - polyols) * 4) + (fat * 9) + (polyols * 2.4) + (alcohol * 7) + (fiber * 2);
+          const standard = (nutSummary['energy_kcal'] || 0) * defaultFactor;
+
+          map['energy_kcal'] = calorieCalcMethod === 'formulated' ? formulated : standard;
+        }
+
+        // Adjust for Liquid / Density (per 100ml)
+        if (r.isLiquid) {
+          const density = r.recipeDensity && r.recipeDensity > 0 ? r.recipeDensity : 1;
+          ALL_NUTRIENTS.forEach(nutrient => {
+            map[nutrient.id] = (map[nutrient.id] || 0) * density;
+          });
+        }
+
+        // Apply Israeli label standard rounding rules to match "תווית מורחבת" exactly
+        const labelRequirements = [
+          { item_he: 'אנרגיה (קלוריות)', code: 'energy_kcal', rounding_rule: 'round_to_nearest_whole_calorie' },
+          { item_he: 'אנרגיה', code: 'energy_kcal', rounding_rule: 'round_to_nearest_whole_calorie' },
+          { item_he: 'סך השומנים', code: 'fat_g', rounding_rule: 'display_0_if_below_0_5g' },
+          { item_he: 'חומצות שומן רוויות', code: 'saturated_fat_g', rounding_rule: 'lte_0_1g_special_display' },
+          { item_he: 'חומצות שומן טראנס', code: 'trans_fat_g', rounding_rule: 'lte_0_5g_special_display' },
+          { item_he: 'כולסטרול', code: 'cholesterol_mg', rounding_rule: null },
+          { item_he: 'נתרן', code: 'sodium_mg', rounding_rule: null },
+          { item_he: 'סך הפחמימות', code: 'carbs_g', rounding_rule: null },
+          { item_he: 'סוכרים', code: 'sugars_g', rounding_rule: null },
+          { item_he: 'רב-כהליים', code: 'sugar_alcohols_g', rounding_rule: 'do_not_display_if_below_0_5g' },
+          { item_he: 'עמילנים', code: 'starch_g', rounding_rule: null },
+          { item_he: 'סיבים תזונתיים', code: 'fiber_g', rounding_rule: null },
+          { item_he: 'חלבונים', code: 'protein_g', rounding_rule: null }
+        ];
+
+        const roundedMap: Record<string, number> = {};
+
+        ALL_NUTRIENTS.forEach(nutrient => {
+          const rawVal = map[nutrient.id] || 0;
+          const req = labelRequirements.find(lr => lr.code === nutrient.id);
+          
+          if (req) {
+            const itemHe = req.item_he;
+            const roundingRule = req.rounding_rule;
+            
+            let roundedVal = rawVal;
+            
+            if (rawVal === 0) {
+              roundedVal = 0;
+            } else if (roundingRule === 'lte_0_1g_special_display' && rawVal <= 0.1) {
+              roundedVal = 0.1;
+            } else if (roundingRule === 'lte_0_5g_special_display' && rawVal <= 0.5) {
+              roundedVal = 0.5;
+            } else if (roundingRule === 'do_not_display_if_below_0_5g' && rawVal < 0.5) {
+              roundedVal = 0;
+            } else if (['חלבונים', 'סך הפחמימות', 'סך השומנים', 'סוכרים'].includes(itemHe) && rawVal < 0.5) {
+              roundedVal = 0;
+            } else if (itemHe === 'נתרן' && rawVal < 5) {
+              roundedVal = 0;
+            } else if (itemHe === 'כולסטרול' && rawVal <= 2.5) {
+              roundedVal = 0;
+            } else if (nutrient.id === 'energy_kcal') {
+              roundedVal = Math.round(rawVal);
+            } else if (rawVal > 10) {
+              roundedVal = Math.round(rawVal);
+            } else if (rawVal >= 0.5) {
+              roundedVal = parseFloat(rawVal.toFixed(1));
+            } else {
+              roundedVal = 0;
+            }
+            
+            roundedMap[nutrient.id] = roundedVal;
+          } else {
+            if (rawVal === 0) {
+              roundedMap[nutrient.id] = 0;
+            } else if (rawVal > 10) {
+              roundedMap[nutrient.id] = Math.round(rawVal);
+            } else if (rawVal >= 0.5) {
+              roundedMap[nutrient.id] = parseFloat(rawVal.toFixed(1));
+            } else {
+              roundedMap[nutrient.id] = parseFloat(rawVal.toFixed(4));
+            }
+          }
+        });
+
+        return roundedMap;
+      };
+
+      const finalNutrientsMap = getFinalLabelNutrients(recipe);
+
       const nutrientsList: FoodNutrient[] = ALL_NUTRIENTS.map(nutrient => {
-        const val = recipe.nutrientsSummary[nutrient.id] || 0;
+        const val = finalNutrientsMap[nutrient.id] || 0;
         return {
           code: nutrient.id,
           name_en: nutrient.labelEn,
@@ -553,7 +683,24 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
         };
       });
 
-      const subIngredients: SubIngredient[] = recipe.ingredients.map(ing => ({
+      const mapSubIngredientSafely = (sub: any): any => {
+        return {
+          foodId: sub.foodId || '',
+          nameHe: sub.nameHe || '',
+          weightPer100g: sub.weightPer100g || 0,
+          percentage: sub.percentage !== undefined ? sub.percentage : null,
+          QUIDString: sub.QUIDString !== undefined ? sub.QUIDString : null,
+          subIngredients: Array.isArray(sub.subIngredients) ? sub.subIngredients.map(mapSubIngredientSafely) : [],
+          isAdditive: sub.isAdditive || false,
+          technologicalRole: sub.technologicalRole || '',
+          eNumber: sub.eNumber || '',
+          showQidOnLabel: sub.showQidOnLabel || false,
+          showOnLabel: sub.showOnLabel !== false,
+          weight: sub.weight || 0
+        };
+      };
+
+      const subIngredients: SubIngredient[] = recipe.ingredients.map(ing => mapSubIngredientSafely({
         foodId: ing.foodId,
         nameHe: ing.nameHe,
         weightPer100g: recipe.totalWeight > 0 ? (ing.weight / recipe.totalWeight) * 100 : 0,
@@ -568,33 +715,45 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
         weight: ing.weight
       }));
 
+      const cleanNutrientsSummary: Record<string, number> = {};
+      Object.keys(finalNutrientsMap).forEach(k => {
+        const v = finalNutrientsMap[k];
+        if (v !== undefined && v !== null) {
+          cleanNutrientsSummary[k] = v;
+        }
+      });
+
       const foodData: Partial<Food> = {
-        source: 'recipe',
+        source: 'USER',
         sourceRecordId: recipeId,
-        dataType: 'Composite',
-        nameEn: recipe.name,
-        nameHe: recipe.name,
-        category: 'רכיבים מורכבים',
-        baseUnit: 'g',
+        dataType: 'recipe',
+        nameEn: recipe.name || '',
+        nameHe: recipe.name || '',
+        category: 'Composite',
+        baseUnit: recipe.isLiquid ? 'ml' : 'g',
         lastSyncedAt: serverTimestamp(),
         nutrients: nutrientsList,
-        nutrientsSummary: recipe.nutrientsSummary,
+        nutrientsSummary: cleanNutrientsSummary,
         subIngredients: subIngredients,
         calculateNutrientsFromSubIngredients: false,
         recipeId: recipeId,
         isCompositeIngredient: true,
-        userId: recipe.userId,
+        containsAllergens: resolveLabelAllergenIds(recipe.containsAllergens || [], recipe.name),
+        mayContainAllergens: resolveLabelAllergenIds(recipe.mayContainAllergens || [], recipe.name),
+        userId: recipe.userId || userId || '',
         isPublic: false
       };
+
+      const cleanedFoodData = cleanFirestoreData(foodData);
 
       if (!querySnapshot.empty) {
         const docId = querySnapshot.docs[0].id;
         const foodDocRef = doc(db, 'foods', docId);
-        await updateDoc(foodDocRef, foodData);
+        await updateDoc(foodDocRef, cleanedFoodData);
         return docId;
       } else {
         const docRef = await addDoc(foodsRef, {
-          ...foodData,
+          ...cleanedFoodData,
           id: ''
         });
         await updateDoc(docRef, { id: docRef.id });
@@ -1888,6 +2047,40 @@ ${factorsText}
     return true;
   }, [selectedIngredients]);
 
+  // Automatically sort ingredients if the order is incorrect (e.g. after adding or editing weight)
+  useEffect(() => {
+    if (!isOrderCorrect && selectedIngredients.length > 1) {
+      const standard = [...selectedIngredients]
+        .filter(ing => !ing.isServingScenario)
+        .sort((a, b) => b.weight - a.weight);
+      const serving = [...selectedIngredients]
+        .filter(ing => ing.isServingScenario)
+        .sort((a, b) => b.weight - a.weight);
+      
+      const sorted = [...standard, ...serving];
+      
+      let changed = false;
+      if (sorted.length === selectedIngredients.length) {
+        for (let i = 0; i < sorted.length; i++) {
+          if (
+            sorted[i].instanceId !== selectedIngredients[i].instanceId || 
+            sorted[i].weight !== selectedIngredients[i].weight
+          ) {
+            changed = true;
+            break;
+          }
+        }
+      } else {
+        changed = true;
+      }
+      
+      if (changed) {
+        setSelectedIngredients(sorted);
+        setError(null);
+      }
+    }
+  }, [selectedIngredients, isOrderCorrect]);
+
   const moveIngredient = (index: number, direction: 'up' | 'down') => {
     const newIngs = [...selectedIngredients];
     const targetIndex = direction === 'up' ? index - 1 : index + 1;
@@ -2029,6 +2222,7 @@ ${factorsText}
 
   useEffect(() => {
     if (initialRecipe) {
+      setCurrentRecipeId(initialRecipe.id);
       setName(initialRecipe.name);
       setNameArabic(initialRecipe.nameArabic || '');
       setNetWeight(initialRecipe.netWeight);
@@ -2142,6 +2336,7 @@ ${factorsText}
       setComplianceResult(initialRecipe.complianceResult || null);
       setNameBeforeCompliance(null);
     } else {
+      setCurrentRecipeId(undefined);
       setName('');
       setNetWeight(undefined);
       setSelectedCookingFactorId('');
@@ -2351,7 +2546,7 @@ ${factorsText}
     const calculatedWeight = selectedIngredients
       .filter(ing => !ing.isServingScenario)
       .reduce((sum, ing) => sum + (ing.weight || 0), 0);
-    setTotalWeight(calculatedWeight);
+    setTotalWeight(Number(calculatedWeight.toFixed(2)));
   }, [selectedIngredients]);
 
   const totalSolids = useMemo(() => {
@@ -2385,7 +2580,10 @@ ${factorsText}
     const foodResults = foods.map(f => {
       const normalizedFCategory = normalizeCategory(f.category);
       const matchesCategory = searchCategory === 'הכל' || normalizedFCategory === searchCategory;
-      const matchesSource = searchSource === 'all' || f.source === searchSource;
+      const isUserSource = String(f.source).toUpperCase() === 'USER' || String(f.source).toUpperCase() === 'RECIPE';
+      const matchesSource = searchSource === 'all' || 
+                            String(f.source).toUpperCase() === String(searchSource).toUpperCase() ||
+                            (String(searchSource).toUpperCase() === 'USER' && isUserSource);
       if (!matchesCategory || !matchesSource) return null;
 
       const evalResult = evaluateSearchMatch(searchTerm, [f.nameHe, f.nameEn, ...(f.aliases?.he || [])]);
@@ -3130,6 +3328,9 @@ Only output the raw valid JSON. Do not write anything outside the JSON.`;
     const labelAfter = useServingForAtwater ? "אחרי תהליך הכנת מנה (תיאורטי)" : "אחרי הכנה (תיאורטי)";
     const labelOverride = useServingForAtwater ? "ערך מעבדה למנה (סופי)" : "בדיקת מעבדה (סופי)";
 
+    const baseIngredientsCount = selectedIngredients.filter(ing => !ing.isServingScenario).length;
+    const servingIngredientsCount = selectedIngredients.filter(ing => ing.isServingScenario).length;
+
     return createPortal(
       <div className="fixed inset-0 z-[100000] flex items-center justify-center p-4 bg-stone-900/60 backdrop-blur-sm shadow-2xl" onClick={() => setShowCalculationDetails(null)}>
         <motion.div 
@@ -3205,7 +3406,12 @@ Only output the raw valid JSON. Do not write anything outside the JSON.`;
                   <tfoot className="bg-emerald-50/50 font-black border-t-2 border-emerald-100 font-sans">
                     <tr className="font-sans">
                       <td className="p-4 text-emerald-900 font-bold font-sans">
-                        {isServing ? "סיכום ביניים לתרחיש (ברוטו)" : "סיכום ביניים (ברוטו)"}
+                        <div>{isServing ? "סיכום ביניים לתרחיש (ברוטו)" : "סיכום ביניים (ברוטו)"}</div>
+                        <div className="text-[10px] text-stone-500 font-bold mt-1">
+                          {isServing 
+                            ? `(${baseIngredientsCount} רכיבי בסיס, ${servingIngredientsCount} רכיבי תרחיש)`
+                            : `(${baseIngredientsCount} רכיבי בסיס)`}
+                        </div>
                       </td>
                       <td className="p-4 text-center text-emerald-900 font-mono font-bold">{totalRawWeight.toFixed(1)}</td>
                       <td className="p-4 text-center text-stone-300 font-bold">-</td>
@@ -4165,6 +4371,7 @@ Only output the raw valid JSON. Do not write anything outside the JSON.`;
       instanceId: `ing-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`,
       foodId: food.id,
       nameHe: targetName,
+      originalName: food.originalName,
       weight,
       nutrients: food.nutrients || [],
       water_100g,
@@ -4238,17 +4445,177 @@ Only output the raw valid JSON. Do not write anything outside the JSON.`;
     setSelectedIngredients(selectedIngredients.filter((_, i) => i !== index));
   };
 
-  const updateIngredientWeight = (index: number, weight: number) => {
+  const updateIngredientWeight = (index: number, weight: number | undefined) => {
+    let finalWeight = weight;
+    if (finalWeight === undefined || isNaN(finalWeight) || finalWeight < 0) {
+      finalWeight = 0;
+    }
+
+    const otherWeightsSum = selectedIngredients
+      .filter((ing, i) => i !== index && !ing.isServingScenario)
+      .reduce((sum, ing) => sum + (ing.weight || 0), 0);
+    const newTotalWeight = otherWeightsSum + finalWeight;
+
     const nextIngredients = selectedIngredients.map((ing, i) => {
-      if (i !== index) return ing;
-      const solids = weight * (1 - (ing.water_100g || 0) / 100);
+      if (i !== index) {
+        let newPct = ing.grossPercentage;
+        if (newPct !== undefined && newTotalWeight > 0) {
+          newPct = Number((((ing.weight || 0) / newTotalWeight) * 100).toFixed(2));
+        }
+        return {
+          ...ing,
+          grossPercentage: newPct
+        };
+      }
+      const solids = finalWeight * (1 - (ing.water_100g || 0) / 100);
+      const newPct = newTotalWeight > 0 ? Number(((finalWeight / newTotalWeight) * 100).toFixed(2)) : undefined;
       return {
         ...ing,
-        weight,
+        weight: finalWeight,
         solids,
-        previousManualWeight: weight
+        previousManualWeight: finalWeight,
+        grossPercentage: ing.grossPercentage !== undefined ? newPct : undefined
       };
     });
+    setSelectedIngredients(nextIngredients);
+    setError(null);
+  };
+
+  const updateIngredientGrossPercentage = (index: number, grossPercentage: number | undefined) => {
+    let finalPct = grossPercentage;
+    if (finalPct === undefined || isNaN(finalPct) || finalPct < 0) {
+      const nextIngredients = selectedIngredients.map((ing, i) => {
+        if (i === index) {
+          return {
+            ...ing,
+            grossPercentage: undefined
+          };
+        }
+        return ing;
+      });
+      setSelectedIngredients(nextIngredients);
+      setError(null);
+      return;
+    }
+
+    // Clamp finalPct between 0 and 100
+    finalPct = Math.max(0, Math.min(100, finalPct));
+
+    let currentTotal = Number(totalWeight.toFixed(2));
+    if (currentTotal <= 0 || !currentTotal || isNaN(currentTotal)) {
+      currentTotal = 100;
+    }
+
+    const otherIngredients = selectedIngredients.filter((ing, i) => i !== index && !ing.isServingScenario);
+
+    // Sum of old percentages of other standard ingredients
+    let otherPctsSum = 0;
+    const oldPcts = selectedIngredients.map((ing, i) => {
+      if (ing.isServingScenario || i === index) return 0;
+      const pct = ing.grossPercentage !== undefined
+        ? ing.grossPercentage
+        : (currentTotal > 0 ? (ing.weight / currentTotal) * 100 : 0);
+      otherPctsSum += pct;
+      return pct;
+    });
+
+    const remainingPct = 100 - finalPct;
+
+    let accumulatedWeightSum = 0;
+    let accumulatedPctSum = 0;
+    
+    // Find the last other standard ingredient index to adjust for rounding discrepancies
+    let lastOtherStandardIdx = -1;
+    for (let i = selectedIngredients.length - 1; i >= 0; i--) {
+      if (i !== index && !selectedIngredients[i].isServingScenario) {
+        lastOtherStandardIdx = i;
+        break;
+      }
+    }
+
+    const nextIngredients = selectedIngredients.map((ing, i) => {
+      if (ing.isServingScenario) return ing;
+
+      if (i === index) {
+        const targetWeight = Number(((finalPct / 100) * currentTotal).toFixed(2));
+        accumulatedWeightSum += targetWeight;
+        accumulatedPctSum += finalPct;
+        return {
+          ...ing,
+          weight: targetWeight,
+          solids: targetWeight * (1 - (ing.water_100g || 0) / 100),
+          grossPercentage: Number(finalPct.toFixed(2))
+        };
+      }
+
+      // Calculate the new percentage for this other ingredient
+      let newPct = 0;
+      if (otherPctsSum > 0) {
+        newPct = oldPcts[i] * (remainingPct / otherPctsSum);
+      } else if (otherIngredients.length > 0) {
+        newPct = remainingPct / otherIngredients.length;
+      }
+      
+      newPct = Number(newPct.toFixed(2));
+      let newWeight = Number(((newPct / 100) * currentTotal).toFixed(2));
+
+      // If it is the last other standard ingredient, adjust for rounding so total percent is exactly 100% and total weight is exactly currentTotal
+      if (i === lastOtherStandardIdx) {
+        const expectedPct = Math.max(0, 100 - accumulatedPctSum);
+        newPct = Number(expectedPct.toFixed(2));
+        
+        const expectedWeight = Math.max(0, currentTotal - accumulatedWeightSum);
+        newWeight = Number(expectedWeight.toFixed(2));
+      } else {
+        accumulatedWeightSum += newWeight;
+        accumulatedPctSum += newPct;
+      }
+
+      return {
+        ...ing,
+        weight: newWeight,
+        solids: newWeight * (1 - (ing.water_100g || 0) / 100),
+        grossPercentage: newPct
+      };
+    });
+
+    setSelectedIngredients(nextIngredients);
+    setTotalWeight(currentTotal);
+    setError(null);
+  };
+
+  const updateTotalWeight = (newTotalWeight: number) => {
+    let finalTotalWeight = Number(newTotalWeight.toFixed(2));
+    if (finalTotalWeight === undefined || isNaN(finalTotalWeight) || finalTotalWeight <= 0) {
+      finalTotalWeight = 100;
+    }
+
+    const standardIngs = selectedIngredients.filter(ing => !ing.isServingScenario);
+    const currentSum = standardIngs.reduce((sum, ing) => sum + (ing.weight || 0), 0);
+
+    const nextIngredients = selectedIngredients.map((ing) => {
+      if (ing.isServingScenario) return ing;
+      
+      let newWeight = ing.weight;
+      if (currentSum > 0) {
+        newWeight = Number((ing.weight * (finalTotalWeight / currentSum)).toFixed(2));
+      } else if (standardIngs.length > 0) {
+        newWeight = Number((finalTotalWeight / standardIngs.length).toFixed(2));
+      } else {
+        newWeight = 0;
+      }
+
+      const pct = finalTotalWeight > 0 ? Number(((newWeight / finalTotalWeight) * 100).toFixed(2)) : undefined;
+
+      return {
+        ...ing,
+        weight: newWeight,
+        solids: newWeight * (1 - (ing.water_100g || 0) / 100),
+        grossPercentage: pct
+      };
+    });
+
+    setTotalWeight(finalTotalWeight);
     setSelectedIngredients(nextIngredients);
     setError(null);
   };
@@ -4401,6 +4768,26 @@ Only output the raw valid JSON. Do not write anything outside the JSON.`;
     const newIngs = [...selectedIngredients];
     newIngs[index].showQidOnLabel = show;
     setSelectedIngredients(newIngs);
+  };
+
+  const updateIngredientOriginalName = async (index: number, newOriginalName: string) => {
+    const newIngs = [...selectedIngredients];
+    if (!newIngs[index]) return;
+    newIngs[index].originalName = newOriginalName;
+    setSelectedIngredients(newIngs);
+
+    const ing = selectedIngredients[index];
+    if (ing && ing.foodId) {
+      try {
+        const foodDocRef = doc(db, 'foods', ing.foodId);
+        await updateDoc(foodDocRef, {
+          originalName: newOriginalName,
+          original_name: newOriginalName
+        });
+      } catch (err) {
+        console.error("Failed to update originalName on master food:", err);
+      }
+    }
   };
 
   const updateIngredientServingScenario = (index: number, isServingScenario: boolean) => {
@@ -5164,30 +5551,19 @@ Only output the raw valid JSON. Do not write anything outside the JSON.`;
               QUIDString: undefined
             };
           }
-          const currentNet = netWeight || totalWeight;
           const isQidNeeded = ing.showQidOnLabel !== undefined ? ing.showQidOnLabel : isIngredientInProductName(ing.nameHe);
           const parsedPercentageFromName = parsePercentFromName(ing.nameHe);
           
-          const percentageValue = parsedPercentageFromName !== undefined ? parsedPercentageFromName : (currentNet > 0 ? (ing.weight / currentNet) * 100 : 0);
+          const percentageValue = parsedPercentageFromName !== undefined ? parsedPercentageFromName : (totalWeight > 0 ? (ing.weight / totalWeight) * 100 : 0);
           const rounded = Math.round(percentageValue);
           
           let calculatedQUID = '';
-          if (isQidNeeded && currentNet > 0) {
-            if (percentageValue > 100) {
-              calculatedQUID = `שימשו ${rounded} גרם ל-100 גרם מוצר`;
-            } else {
-              calculatedQUID = `${rounded}% מתוך נטו`;
-            }
+          if (isQidNeeded && totalWeight > 0) {
+            calculatedQUID = `${rounded}%`;
           }
 
-          const finalQUID = ing.QUIDString || (calculatedQUID || undefined);
-          let finalPercentage = parsedPercentageFromName !== undefined ? parsedPercentageFromName : ing.percentage;
-
-          if (finalQUID?.includes('שימשו') && finalQUID?.includes('ל-100 גרם מוצר')) {
-            finalPercentage = undefined;
-          } else if (finalPercentage === undefined && !ing.QUIDString && isQidNeeded) {
-            finalPercentage = rounded;
-          }
+          const finalQUID = isQidNeeded ? (parsedPercentageFromName !== undefined ? `${parsedPercentageFromName}%` : `${rounded}%`) : undefined;
+          let finalPercentage = parsedPercentageFromName !== undefined ? parsedPercentageFromName : (isQidNeeded ? rounded : undefined);
 
           return {
             ...ing,
@@ -5261,8 +5637,10 @@ Only output the raw valid JSON. Do not write anything outside the JSON.`;
       const isOwner = initialRecipe?.userId === userId;
       const isShared = initialRecipe?.sharedWith?.includes(userId);
       
-      if (initialRecipe?.id && (isAdmin || isOwner || isShared)) {
-        recipe.id = initialRecipe.id;
+      const recipeIdToUse = currentRecipeId || initialRecipe?.id;
+      
+      if (recipeIdToUse && (isAdmin || isOwner || isShared)) {
+        recipe.id = recipeIdToUse;
         if ((isAdmin || isShared) && initialRecipe.userId) {
           recipe.userId = initialRecipe.userId;
         }
@@ -5280,21 +5658,37 @@ Only output the raw valid JSON. Do not write anything outside the JSON.`;
       
       const savedRecipeId = await onSave(recipe);
       
-      if (isCompositeIngredient && savedRecipeId) {
-        const recipeToSync = { ...recipe, id: savedRecipeId };
-        const foodId = await syncRecipeToFoodItem(savedRecipeId, recipeToSync);
-        
-        if (foodId && linkedFoodId !== foodId) {
-          setLinkedFoodId(foodId);
-          recipeToSync.linkedFoodId = foodId;
-          await onSave(recipeToSync);
+      if (savedRecipeId) {
+        setCurrentRecipeId(savedRecipeId);
+        if (isCompositeIngredient) {
+          const recipeToSync = { ...recipe, id: savedRecipeId };
+          const foodId = await syncRecipeToFoodItem(savedRecipeId, recipeToSync);
+          
+          if (foodId && linkedFoodId !== foodId) {
+            setLinkedFoodId(foodId);
+            recipeToSync.linkedFoodId = foodId;
+            await onSave(recipeToSync);
+          }
+        } else {
+          try {
+            const foodsRef = collection(db, 'foods');
+            const q = query(foodsRef, where('recipeId', '==', savedRecipeId));
+            const querySnapshot = await getDocs(q);
+            if (!querySnapshot.empty) {
+              for (const docSnap of querySnapshot.docs) {
+                await deleteDoc(doc(db, 'foods', docSnap.id));
+              }
+              console.log(`Deleted recipe food sync item for recipeId ${savedRecipeId} because it is no longer composite`);
+            }
+          } catch (err) {
+            console.error("Failed to delete synchronized food item:", err);
+          }
         }
       }
       
       setSuccessMessage('המתכון נשמר בהצלחה!');
       setTimeout(() => {
         setSuccessMessage(null);
-        onClose();
       }, 1500);
 
     } catch (err: any) {
@@ -5807,8 +6201,11 @@ Only output the raw valid JSON.`;
                           setExpandedIngredientIndices={setExpandedIngredientIndices}
                           updateIngredientWeight={updateIngredientWeight}
                           updateIngredientConversion={updateIngredientConversion}
+                          updateIngredientGrossPercentage={updateIngredientGrossPercentage}
+                          updateTotalWeight={updateTotalWeight}
                           updateIngredientShowOnLabel={updateIngredientShowOnLabel}
                           updateIngredientShowQidOnLabel={updateIngredientShowQidOnLabel}
+                          updateIngredientOriginalName={updateIngredientOriginalName}
                            updateIngredientServingScenario={updateIngredientServingScenario}
                           isIngredientInProductName={isIngredientInProductName}
                           updateIngredientNutrient={updateIngredientNutrient}
@@ -6057,30 +6454,55 @@ Only output the raw valid JSON.`;
                     
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
                       {/* Gross Weight */}
-                      <div className="bg-gradient-to-br from-stone-50 via-white to-stone-50/30 rounded-xl p-3.5 border border-stone-200 hover:border-slate-300 hover:shadow-lg transition-all duration-200 flex flex-col justify-between group/gross shadow-sm">
-                        <div className="flex items-center justify-between mb-2 whitespace-nowrap">
-                          <span className="text-[10px] font-bold text-stone-500 font-rubik leading-tight">משקל ברוטו (Gross)</span>
+                      <div className="bg-[#f8fafc] rounded-xl p-3.5 border border-stone-200 hover:border-slate-300 hover:shadow-lg transition-all duration-200 flex flex-col justify-between group/gross shadow-sm">
+                        <div className="flex items-center justify-between mb-2">
+                          <span className="text-[10px] font-bold text-stone-550 font-rubik leading-tight">משקל ברוטו (Gross)</span>
                           <span className="w-5 h-5 bg-stone-100 text-stone-600 rounded flex items-center justify-center text-[9px] font-black border border-stone-200/40 shrink-0">G</span>
                         </div>
-                        <div className="flex flex-col gap-1 my-1.5 justify-center min-h-[44px]">
-                          {isLiquid ? (
-                            <>
-                              <div className="flex items-baseline gap-1 font-bold">
-                                <span className="text-2xl font-black text-stone-900 tabular-nums tracking-tighter">
-                                  {Math.round(totalWeight / (recipeDensity || 1))}
-                                </span>
-                                <span className="text-[10px] font-black text-emerald-600 uppercase tracking-widest">מ"ל</span>
-                              </div>
-                              <div className="text-[11px] text-stone-500 font-extrabold font-sans leading-none mt-0.5">
-                                ({totalWeight} ג')
-                              </div>
-                            </>
-                          ) : (
-                            <div className="flex items-baseline gap-1 font-bold">
-                              <span className="text-2xl font-black text-stone-900 tabular-nums tracking-tighter">
-                                {totalWeight}
-                              </span>
-                              <span className="text-[9.5px] font-black text-stone-400 uppercase tracking-widest">ג'</span>
+                        <div className="flex flex-col gap-1 my-1.5 min-h-[44px]">
+                          <div className="flex items-center gap-1.5 bg-white/90 hover:bg-white focus-within:bg-white focus-within:ring-2 focus-within:ring-slate-500/10 px-2.5 py-1.5 rounded-xl border border-stone-200 focus-within:border-slate-500 transition-all shadow-inner">
+                            <input 
+                              type="number" 
+                              value={
+                                tempGrossWeightStr !== undefined
+                                  ? tempGrossWeightStr
+                                  : isLiquid
+                                    ? (totalWeight ? Math.round(totalWeight / (recipeDensity || 1)).toString() : '')
+                                    : (totalWeight ? totalWeight.toString() : '')
+                              }
+                              onChange={(e) => {
+                                setTempGrossWeightStr(e.target.value);
+                              }}
+                              onBlur={() => {
+                                if (tempGrossWeightStr === "" || tempGrossWeightStr === undefined) {
+                                  updateTotalWeight(100);
+                                } else {
+                                  const parsed = parseFloat(parseFloat(tempGrossWeightStr).toFixed(2));
+                                  if (!isNaN(parsed) && parsed >= 0) {
+                                    if (isLiquid) {
+                                      updateTotalWeight(parsed * (recipeDensity || 1));
+                                    } else {
+                                      updateTotalWeight(parsed);
+                                    }
+                                  } else {
+                                    updateTotalWeight(100);
+                                  }
+                                }
+                                setTempGrossWeightStr(undefined);
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") {
+                                  e.currentTarget.blur();
+                                }
+                              }}
+                              className="bg-transparent text-lg font-bold text-slate-950 w-full outline-none border-none p-0 focus:ring-0 placeholder:text-slate-300/60 tabular-nums tracking-tight [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none [appearance:textfield]"
+                              placeholder={isLiquid ? Math.round(100 / (recipeDensity || 1)).toString() : "100"}
+                            />
+                            <span className="text-[10px] font-black text-slate-400 uppercase shrink-0">{isLiquid ? 'מ"ל' : "ג'"}</span>
+                          </div>
+                          {isLiquid && (
+                            <div className="text-[11px] text-stone-500 font-extrabold font-sans leading-none mt-0.5">
+                              משקל: <span className="tabular-nums font-extrabold">{totalWeight} ג'</span>
                             </div>
                           )}
                         </div>
@@ -6127,17 +6549,40 @@ Only output the raw valid JSON.`;
                           <div className="flex items-center gap-1.5 bg-white/90 hover:bg-white focus-within:bg-white focus-within:ring-2 focus-within:ring-emerald-500/10 px-2.5 py-1.5 rounded-xl border border-emerald-200 focus-within:border-emerald-500 transition-all shadow-inner">
                             <input 
                               type="number" 
-                              value={isLiquid ? (netWeight ? Math.round(netWeight / (recipeDensity || 1)) : '') : (netWeight || '')}
+                              value={
+                                tempNetWeightStr !== undefined
+                                  ? tempNetWeightStr
+                                  : isLiquid
+                                    ? (netWeight ? Math.round(netWeight / (recipeDensity || 1)).toString() : '')
+                                    : (netWeight ? netWeight.toString() : '')
+                              }
                               onChange={(e) => {
-                                const val = e.target.value ? Number(e.target.value) : undefined;
-                                if (isLiquid && val !== undefined) {
-                                  setNetWeight(val * (recipeDensity || 1));
+                                setTempNetWeightStr(e.target.value);
+                              }}
+                              onBlur={() => {
+                                if (tempNetWeightStr === "" || tempNetWeightStr === undefined) {
+                                  setNetWeight(undefined);
                                 } else {
-                                  setNetWeight(val);
+                                  const parsed = parseFloat(parseFloat(tempNetWeightStr).toFixed(2));
+                                  if (!isNaN(parsed) && parsed >= 0) {
+                                    if (isLiquid) {
+                                      setNetWeight(parsed * (recipeDensity || 1));
+                                    } else {
+                                      setNetWeight(parsed);
+                                    }
+                                  } else {
+                                    setNetWeight(undefined);
+                                  }
+                                }
+                                setTempNetWeightStr(undefined);
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") {
+                                  e.currentTarget.blur();
                                 }
                               }}
                               disabled={!!selectedCookingFactorId && cookingFactors.find(f => f.id === selectedCookingFactorId)?.yield_factor !== 1}
-                              className={`bg-transparent text-lg font-bold text-emerald-950 w-full outline-none border-none p-0 focus:ring-0 placeholder:text-emerald-300/60 tabular-nums tracking-tight ${!!selectedCookingFactorId && cookingFactors.find(f => f.id === selectedCookingFactorId)?.yield_factor !== 1 ? 'opacity-50 cursor-not-allowed' : ''}`}
+                              className={`bg-transparent text-lg font-bold text-emerald-950 w-full outline-none border-none p-0 focus:ring-0 placeholder:text-emerald-300/60 tabular-nums tracking-tight [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none [appearance:textfield] ${!!selectedCookingFactorId && cookingFactors.find(f => f.id === selectedCookingFactorId)?.yield_factor !== 1 ? 'opacity-50 cursor-not-allowed' : ''}`}
                               placeholder={isLiquid ? Math.round(totalWeight / (recipeDensity || 1)).toString() : totalWeight.toString()}
                             />
                             <span className="text-[10px] font-black text-emerald-600 uppercase shrink-0">{isLiquid ? 'מ"ל' : "ג'"}</span>
@@ -6162,10 +6607,36 @@ Only output the raw valid JSON.`;
                         <div className="flex items-center gap-1.5 my-1.5 bg-white/90 hover:bg-white focus-within:bg-white focus-within:ring-2 focus-within:ring-sky-500/10 px-2.5 py-1.5 rounded-xl border border-sky-200 focus-within:border-sky-500 transition-all shadow-inner">
                           <input 
                             type="number" 
-                            value={packagingWeightGrams || ''}
-                            onChange={(e) => setPackagingWeightGrams(e.target.value ? Number(e.target.value) : undefined)}
+                            value={
+                              tempPackagingWeightStr !== undefined
+                                ? tempPackagingWeightStr
+                                : packagingWeightGrams !== undefined
+                                  ? packagingWeightGrams.toString()
+                                  : ''
+                            }
+                            onChange={(e) => {
+                              setTempPackagingWeightStr(e.target.value);
+                            }}
+                            onBlur={() => {
+                              if (tempPackagingWeightStr === "" || tempPackagingWeightStr === undefined) {
+                                setPackagingWeightGrams(undefined);
+                              } else {
+                                const parsed = parseFloat(parseFloat(tempPackagingWeightStr).toFixed(2));
+                                if (!isNaN(parsed) && parsed >= 0) {
+                                  setPackagingWeightGrams(parsed);
+                                } else {
+                                  setPackagingWeightGrams(undefined);
+                                }
+                              }
+                              setTempPackagingWeightStr(undefined);
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.currentTarget.blur();
+                              }
+                            }}
                             placeholder="0"
-                            className="bg-transparent text-lg font-bold text-sky-950 w-full outline-none border-none p-0 focus:ring-0 placeholder:text-sky-300 tabular-nums tracking-tight"
+                            className="bg-transparent text-lg font-bold text-sky-950 w-full outline-none border-none p-0 focus:ring-0 placeholder:text-sky-300 tabular-nums tracking-tight [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none [appearance:textfield]"
                           />
                           <span className="text-[10px] font-black text-sky-500 uppercase shrink-0">ג'</span>
                         </div>
@@ -7304,6 +7775,22 @@ Only output the raw valid JSON.`;
                                               </div>
                                             </div>
                                           )}
+
+                                          {/* View Calculation Details Button for the Energy Card */}
+                                          <button
+                                            type="button"
+                                            onClick={() => setShowCalculationDetails({ 
+                                              nutrientId: 'energy_kcal', 
+                                              label: nutrient.labelHe, 
+                                              unit: nutrient.unitHe,
+                                              targetWeight: currentServingInput,
+                                              type: isScenarioActive ? 'serving' : 'base'
+                                            })}
+                                            className="w-full py-2 flex items-center justify-center gap-1.5 bg-emerald-500/10 hover:bg-emerald-600 hover:text-white text-emerald-800 transition-all text-[11px] font-black rounded-xl cursor-pointer select-none border border-emerald-500/20 shadow-sm mt-1"
+                                          >
+                                            <Eye className="w-3.5 h-3.5" />
+                                            <span>פירוט חישוב אנרגיה</span>
+                                          </button>
                                         </div>
                                       </div>
                                     );
@@ -9411,7 +9898,7 @@ Only output the raw valid JSON.`;
                   selectedNutrients={selectedLabelNutrients}
                   getLabelValue={getLabelValue}
                   onFocusSection={handleFocusSection}
-                  onSaveVersion={initialRecipe?.id ? handleSaveLabelVersion : undefined}
+                  onSaveVersion={(currentRecipeId || initialRecipe?.id) ? handleSaveLabelVersion : undefined}
                   labelVersions={labelVersions}
                   onLoadVersion={handleLoadLabelVersion}
                   isArabicEnabledProp={isArabicEnabled}
@@ -9659,8 +10146,7 @@ Only output the raw valid JSON.`;
                       return usage?.contains.has(ing.nameHe);
                     });
                     
-                    const qidBase = netWeight || totalWeight || 1;
-                    const qidPct = Math.round((ing.weight / qidBase) * 100);
+                    const qidPct = Math.round((ing.weight / (totalWeight || 1)) * 100);
                     const isQidNeeded = ing.showQidOnLabel !== undefined ? ing.showQidOnLabel : isIngredientInProductName(ing.nameHe);
                     const qidValue = isQidNeeded ? ` (${qidPct}%)` : '';
                     

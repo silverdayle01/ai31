@@ -547,6 +547,132 @@ app.get("/api/font-standards", (req, res) => {
     const getLocalHeuristicFallback = () => {
       const promptLower = prompt.toLowerCase();
 
+      // Heuristic Dictionary for translation
+      const commonTranslationDict: Record<string, string> = {
+        'milk': 'חלב',
+        'water': 'מים',
+        'sugar': 'סוכר',
+        'salt': 'מלח',
+        'flour': 'קמח',
+        'wheat': 'חיטה',
+        'egg': 'ביצה',
+        'eggs': 'ביצים',
+        'butter': 'חמאה',
+        'oil': 'שמן',
+        'cheese': 'גבינה',
+        'yeast': 'שמורים',
+        'cocoa': 'קקאו',
+        'chocolate': 'שוקולד',
+        'vanilla': 'וניל',
+        'extract': 'תמצית',
+        'soy': 'סויה',
+        'lecithin': 'לציטין',
+        'preservative': 'חומר משמר',
+        'color': 'צבע מאכל',
+        'acid': 'חומצה',
+        'citric': 'לימון',
+        'whey': 'מי גבינה',
+        'powder': 'אבקה',
+        'starch': 'עמילן',
+        'corn': 'תירס',
+        'syrup': 'סירופ',
+        'natural': 'טבעי',
+        'artificial': 'מלאכותי',
+        'flavor': 'חומר טעם וריח'
+      };
+
+      const translateTextHeuristically = (text: string) => {
+        if (!text || text === 'N/A') return 'לא צוין';
+        const words = text.split(/[\s,.\-()]+/);
+        const translatedWords = words.map(w => {
+          const clean = w.toLowerCase().replace(/[^a-z]/g, '');
+          return commonTranslationDict[clean] || w;
+        });
+        return translatedWords.join(' ');
+      };
+
+      // 0.a USDA Alias Generation Fallback (for AliasAiService)
+      if (prompt.includes("עליך לעבד רשימת רכיבים ממאגר USDA Foundation Foods")) {
+        const matches = [...prompt.matchAll(/\d+\.\s+description:\s*["']([^"']+)["']/g)];
+        const descriptionsList = matches.length > 0 ? matches.map(m => m[1]) : [prompt.substring(0, 100)];
+        
+        const results = descriptionsList.map(desc => {
+          const nameHe = translateTextHeuristically(desc);
+          return {
+            professional_name: nameHe,
+            professional_description: `רכיב מזון איכותי מועשר: ${nameHe}`,
+            aliases: [nameHe, "רכיב " + nameHe, "מוצר " + nameHe]
+          };
+        });
+
+        return {
+          text: JSON.stringify(results)
+        };
+      }
+
+      // 0.b English to Hebrew Food Translation Fallback
+      if (prompt.includes("Translate the following food information from English to Hebrew.")) {
+        const nameMatch = prompt.match(/Name:\s*([^\n\r]+)/);
+        const descMatch = prompt.match(/Description:\s*([^\n\r]+)/);
+        const ingMatch = prompt.match(/Ingredients:\s*([^\n\r]+)/);
+
+        const nameEn = nameMatch ? nameMatch[1].trim() : "מוצר מזון";
+        const descEn = descMatch ? descMatch[1].trim() : "";
+        const ingEn = ingMatch ? ingMatch[1].trim() : "";
+
+        const nameHe = translateTextHeuristically(nameEn);
+        const descriptionHe = translateTextHeuristically(descEn);
+        const ingredientsTextHe = translateTextHeuristically(ingEn);
+
+        return {
+          text: JSON.stringify({
+            nameHe: nameHe,
+            descriptionHe: descriptionHe,
+            ingredientsTextHe: ingredientsTextHe
+          })
+        };
+      }
+
+      // 0.c Bulk Extraction and Translation Fallback
+      if (prompt.includes("You are a professional nutrition data extractor and translator.")) {
+        const chunkMatch = prompt.match(/Text to process:\s*([\s\S]+)$/i);
+        const textToProcess = chunkMatch ? chunkMatch[1].trim() : prompt;
+        
+        const lines = textToProcess.split('\n').map(l => l.trim()).filter(l => l.length > 2);
+        const extracted: any[] = [];
+        
+        lines.forEach((line) => {
+          if (line.toLowerCase().includes('ingredients:') || line.toLowerCase().includes('nutrition') || line.startsWith('{') || line.startsWith('[')) {
+            return;
+          }
+          
+          const namePart = line.split(/[,;\t]+/)[0] || line;
+          const cleanName = namePart.replace(/^\d+[\s\.]*/, '').trim();
+          
+          if (cleanName.length > 1) {
+            const nameHe = translateTextHeuristically(cleanName);
+            extracted.push({
+              name: nameHe,
+              aliases: [nameHe, "רכיב " + nameHe, "מוצר " + nameHe],
+              description: `רכיב שהופק אוטומטית מקלט מקומי: ${line}`,
+              ingredients: "",
+              category: "Other",
+              unit: "100 גרם",
+              nutrients: {
+                energy_kcal: 0,
+                protein_g: 0,
+                carbs_g: 0,
+                fat_g: 0
+              }
+            });
+          }
+        });
+
+        return {
+          text: JSON.stringify(extracted)
+        };
+      }
+
       // 1. English Translation Fallback
       if (prompt.includes("Translate this food recipe name from Hebrew to professional English:")) {
         const nameMatch = prompt.match(/Translate this food recipe name from Hebrew to professional English:\s*["']([^"']+)["']/);

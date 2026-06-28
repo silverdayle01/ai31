@@ -442,7 +442,7 @@ const SUB_ALLERGENS_MAP_AR: Record<string, string> = {
   "8_macadamia": "الماكاديميا",
 };
 
-const resolveLabelAllergenIds = (
+export const resolveLabelAllergenIds = (
   ids: string[],
   recipeName?: string,
 ): string[] => {
@@ -1953,8 +1953,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
           ing.showQidOnLabel !== undefined
             ? ing.showQidOnLabel
             : isIngredientInProductName(ing.nameHe);
-        const qidBase = netWeight && netWeight > 0 ? netWeight : totalWeight;
-        const qidPct = Math.round((ing.weight / (qidBase || 1)) * 100);
+        const qidPct = Math.round((ing.weight / (totalWeight || 1)) * 100);
         const qidValue = needsQid ? ` (${qidPct}%)` : "";
 
         let subText = "";
@@ -2936,9 +2935,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                     : isIngredientInProductName
                       ? isIngredientInProductName(ing.nameHe)
                       : false;
-                const qidBase =
-                  netWeight && netWeight > 0 ? netWeight : totalWeight;
-                const qidPct = Math.round((ing.weight / (qidBase || 1)) * 100);
+                const qidPct = Math.round((ing.weight / (totalWeight || 1)) * 100);
                 const qidValue = needsQid ? ` (${qidPct}%)` : "";
 
                 let subText = "";
@@ -3386,8 +3383,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                 return usage?.contains.has(ing.nameHe);
               });
 
-            const qidBase = netWeight || totalWeight || 1;
-            const qidPct = Math.round((ing.weight / qidBase) * 100);
+            const qidPct = Math.round((ing.weight / (totalWeight || 1)) * 100);
             const isQidNeeded =
               ing.showQidOnLabel !== undefined
                 ? ing.showQidOnLabel
@@ -5078,8 +5074,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
               : isIngredientInProductName
                 ? isIngredientInProductName(ing.nameHe)
                 : false;
-          const qidBase = netWeight && netWeight > 0 ? netWeight : totalWeight;
-          const qidPct = Math.round((ing.weight / (qidBase || 1)) * 100);
+          const qidPct = Math.round((ing.weight / (totalWeight || 1)) * 100);
           const qidValue = needsQid ? ` (${qidPct}%)` : "";
 
           let subText = "";
@@ -5593,9 +5588,10 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
         const eLines = entities
           .map((entity) => {
             let roleText = "יצרן:";
-            if (entity.role === "manufacturer") roleText = 'מיוצר ע"י:';
-            if (entity.role === "importer") roleText = "יבואן:";
-            if (entity.role === "distributor") roleText = 'משווק ע"י:';
+            const entityRole = entity.type || (entity as any).role;
+            if (entityRole === "manufacturer") roleText = 'מיוצר ע"י:';
+            if (entityRole === "importer") roleText = "יבואן:";
+            if (entityRole === "distributor") roleText = 'משווק ע"י:';
 
             const nameValue = entity.nameHe || entity.name || "שם פירמה";
             const addrValue = entity.addressHe || entity.address || "כתובת";
@@ -5617,7 +5613,17 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
       if (kosherType === "dairy") typeTextHe = "כשר חלבי / حلال ألبان";
       if (kosherType === "meat") typeTextHe = "כשר בשרי / حلال لحوم";
 
-      const hasCerts = kosherCertifications && kosherCertifications.length > 0;
+      const kosherKeywordsDef = ["כשר", "חלבי", "פרווה", "בשרי", "רבנות", 'בד"צ', "חוג", "השגחת", "מהדרין"];
+      const kosherDeclarations = (selectedDeclarations || [])
+        .map((id) => declarations?.find((d) => d.id === id)?.text || id)
+        .filter((text) => kosherKeywordsDef.some((kw) => text.includes(kw)));
+
+      const mergedCerts = [...(kosherCertifications || [])];
+      kosherDeclarations.forEach((dec) => {
+        if (!mergedCerts.includes(dec)) mergedCerts.push(dec);
+      });
+
+      const hasCerts = mergedCerts.length > 0;
       const hasType = !!kosherType;
 
       if (isPrintKosherEnabled && (hasCerts || hasType)) {
@@ -5625,7 +5631,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
           ? `<span style="font-weight: 950; font-size: ${Math.max(8, Math.round(9.5 * compScale))}pt; background-color: #ffffff; padding: 1px 6px; border: 1px solid #cbd5e1; border-radius: 4px; display: inline-block; margin-bottom: ${1 * compScale}mm;">${typeTextHe}</span>`
           : "";
         if (hasCerts) {
-          kosherDesc += `<div style="font-size: ${Math.max(7.5, Math.round(9 * compScale))}pt; color: #334155; font-style: italic;">בהשגחת: ${kosherCertifications.join(", ")}</div>`;
+          kosherDesc += `<div style="font-size: ${Math.max(7.5, Math.round(9 * compScale))}pt; color: #334155; font-style: italic;">בהשגחת: ${mergedCerts.join(", ")}</div>`;
         }
         kosherHtml = `
           <div>
@@ -6008,8 +6014,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
             : isIngredientInProductName
               ? isIngredientInProductName(ing.nameHe)
               : false;
-        const qidBase = netWeight && netWeight > 0 ? netWeight : totalWeight;
-        const qidPct = Math.round((ing.weight / (qidBase || 1)) * 100);
+        const qidPct = Math.round((ing.weight / (totalWeight || 1)) * 100);
         const qidValue = needsQid ? ` (${qidPct}%)` : "";
 
         let subText = "";
@@ -6302,18 +6307,21 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
         kosherType: kosherType,
         kosherTypeLabelHe: activeKosherTypeLabel,
         kosherCertifications,
-        entities: entities.map((e) => ({
-          roleHe:
-            e.role === "manufacturer"
-              ? 'מיוצר ע"י'
-              : e.role === "importer"
-                ? "יבואן"
-                : e.role === "distributor"
-                  ? 'משווק ע"י'
-                  : "עסק",
-          name: e.nameHe || e.name,
-          address: e.addressHe || e.address,
-        })),
+        entities: entities.map((e) => {
+          const r = e.type || (e as any).role;
+          return {
+            roleHe:
+              r === "manufacturer"
+                ? 'מיוצר ע"י'
+                : r === "importer"
+                  ? "יבואן"
+                  : r === "distributor"
+                    ? 'משווק ע"י'
+                    : "עסק",
+            name: e.nameHe || e.name,
+            address: e.addressHe || e.address,
+          };
+        }),
       },
       declarationsHe: filteredDeclarations,
       stamps: svgStamps,
@@ -6724,17 +6732,32 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
       `;
     }
 
+    const kosherKeywordsDef = ["כשר", "חלבי", "פרווה", "בשרי", "רבנות", 'בד"צ', "חוג", "השגחת", "מהדרין"];
+    const kosherDeclarations = (printData.declarationsHe || [])
+      .filter((text) => kosherKeywordsDef.some((kw) => text.includes(kw)));
+
     let kosherHtml = "";
+    const hasCerts = printData.kosherAndBusiness.kosherCertifications.length > 0;
+    const hasType = !!printData.kosherAndBusiness.kosherTypeLabelHe;
+    const hasKosherDecls = kosherDeclarations.length > 0;
+
     if (
       printData.printConfiguration.isPrintKosherEnabled &&
-      (printData.kosherAndBusiness.kosherCertifications.length > 0 ||
-        printData.kosherAndBusiness.kosherTypeLabelHe)
+      (hasCerts || hasType || hasKosherDecls)
     ) {
       let kosherDesc = printData.kosherAndBusiness.kosherTypeLabelHe
         ? `<span style="font-weight: 950; font-size: 10pt; background-color: #ffffff; padding: 2px 8px; border: 1px solid #cbd5e1; border-radius: 4px; display: inline-block; margin-bottom: 4px;">${printData.kosherAndBusiness.kosherTypeLabelHe}</span>`
         : "";
-      if (printData.kosherAndBusiness.kosherCertifications.length > 0) {
-        kosherDesc += `<div style="font-size: 9.5pt; color: #334155; font-style: italic;">בהשגחת: ${printData.kosherAndBusiness.kosherCertifications.join(", ")}</div>`;
+      
+      const allCerts = [...printData.kosherAndBusiness.kosherCertifications];
+      kosherDeclarations.forEach((dec) => {
+        if (!allCerts.includes(dec)) {
+          allCerts.push(dec);
+        }
+      });
+
+      if (allCerts.length > 0) {
+        kosherDesc += `<div style="font-size: 9.5pt; color: #334155; font-style: italic;">בהשגחת: ${allCerts.join(", ")}</div>`;
       }
       kosherHtml = `
         <div style="text-align: right; margin-bottom: 12px;">
@@ -8909,6 +8932,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                                       gap: `${16 * zoomLevel}px`,
                                     }}
                                   >
+                                    {renderKosherInfo(false, zoomLevel)}
                                     {renderManufacturerInfo(false, zoomLevel)}
                                     {renderShelfLifeLabelBlock(
                                       false,
@@ -9694,6 +9718,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                                 gap: `${16 * zoomLevel}px`,
                               }}
                             >
+                              {renderKosherInfo(false, zoomLevel)}
                               {renderManufacturerInfo(false, zoomLevel)}
                               {renderShelfLifeLabelBlock(
                                 false,
