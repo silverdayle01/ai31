@@ -1704,46 +1704,9 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
                     <span className="block text-[9px] font-black text-stone-400 uppercase tracking-wide">
                       סה"כ משקל גולמי:
                     </span>
-                    <div className="flex items-center gap-1 mt-0.5" onClick={(e) => e.stopPropagation()}>
-                      <input
-                        type="number"
-                        value={
-                          tempTotalWeight !== undefined
-                            ? tempTotalWeight
-                            : totalWeight === 0 || totalWeight === undefined
-                            ? ""
-                            : totalWeight.toString()
-                        }
-                        placeholder="100"
-                        min="0"
-                        step="any"
-                        onChange={(e) => {
-                          const valStr = e.target.value;
-                          setTempTotalWeight(valStr);
-                        }}
-                        onBlur={() => {
-                          if (tempTotalWeight === "" || tempTotalWeight === undefined) {
-                            updateTotalWeight?.(100);
-                          } else {
-                            const parsed = parseFloat(parseFloat(tempTotalWeight).toFixed(2));
-                            if (!isNaN(parsed) && parsed > 0) {
-                              updateTotalWeight?.(parsed);
-                            } else {
-                              updateTotalWeight?.(100);
-                            }
-                          }
-                          setTempTotalWeight(undefined);
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") {
-                            e.currentTarget.blur();
-                          }
-                        }}
-                        className="w-20 px-1.5 py-0.5 text-center font-rubik text-xs font-black text-blue-900 bg-blue-50 border border-blue-200 rounded-lg outline-none focus:ring-4 focus:ring-blue-500/10 cursor-text [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none [appearance:textfield]"
-                        title="לחץ לעדכון סה''כ משקל"
-                      />
-                      <span className="text-[10px] font-bold text-blue-600">ג'</span>
-                    </div>
+                    <span className="font-rubik text-sm font-black text-blue-900 mt-0.5 block">
+                      {Number(totalWeight.toFixed(2))} ג'
+                    </span>
                   </div>
                   <div className="w-px h-8 bg-stone-200" />
                   <div className="text-right">
@@ -2296,10 +2259,47 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
 
                                 {/* Weight column */}
                                 <td className="p-1.5 text-center bg-emerald-50/30">
-                                  <div className="flex items-center justify-center gap-1.5 leading-none">
-                                    <span className="font-rubik text-xs md:text-sm font-black text-emerald-955">
-                                      {Number(basicIngredients.reduce((sum, ing) => sum + (ing.weight || 0), 0).toFixed(2))}
-                                    </span>
+                                  <div className="flex items-center justify-center gap-1.5 leading-none" onClick={(e) => e.stopPropagation()}>
+                                    <input
+                                      type="number"
+                                      disabled={!isTableEditingEnabled}
+                                      value={
+                                        tempTotalWeight !== undefined
+                                          ? tempTotalWeight
+                                          : totalWeight === 0 || totalWeight === undefined
+                                          ? ""
+                                          : totalWeight.toString()
+                                      }
+                                      placeholder="100"
+                                      min="0"
+                                      step="any"
+                                      onChange={(e) => {
+                                        const valStr = e.target.value;
+                                        setTempTotalWeight(valStr);
+                                      }}
+                                      onBlur={() => {
+                                        if (tempTotalWeight === "" || tempTotalWeight === undefined) {
+                                          updateTotalWeight?.(100);
+                                        } else {
+                                          const parsed = parseFloat(parseFloat(tempTotalWeight).toFixed(2));
+                                          if (!isNaN(parsed) && parsed > 0) {
+                                            updateTotalWeight?.(parsed);
+                                          } else {
+                                            updateTotalWeight?.(100);
+                                          }
+                                        }
+                                        setTempTotalWeight(undefined);
+                                      }}
+                                      onKeyDown={(e) => {
+                                        if (e.key === "Enter") {
+                                          e.currentTarget.blur();
+                                        }
+                                      }}
+                                      className={`w-20 px-1.5 py-0.5 text-center font-rubik text-xs font-black text-emerald-900 bg-white border border-emerald-200 rounded-lg outline-none focus:ring-4 focus:ring-emerald-500/10 cursor-text [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none [appearance:textfield] ${
+                                        !isTableEditingEnabled ? "opacity-60 cursor-not-allowed" : ""
+                                      }`}
+                                      title="לחץ לעדכון סה''כ משקל למתכון בסיס"
+                                    />
                                     <span className="text-[10px] md:text-xs font-bold text-emerald-600 uppercase">
                                       ג'
                                     </span>
@@ -2811,102 +2811,6 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
                       </tbody>
                     </table>
                   </div>
-
-                  {/* Summary ribbon at bottom of table */}
-                  {filteredSelectedIngredients.length > 0 && (
-                    <div className="bg-[#f8fafc] border-t border-stone-200 py-3 px-4 md:px-6 flex flex-wrap items-center justify-between gap-4 font-sans text-xs md:text-sm text-stone-600">
-                      <div className="flex flex-wrap items-center gap-4">
-                        <span className="font-bold text-stone-800">
-                          סיכומי ביניים:
-                        </span>
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <div className="flex items-center gap-1">
-                            <span className="text-stone-400">סה"כ רכיבים:</span>
-                            <span className="font-black text-[#1e293b]">
-                              {selectedIngredients.length}
-                            </span>
-                          </div>
-                          <span className="text-stone-300">|</span>
-                          <div className="flex items-center gap-1 bg-emerald-50 px-2 py-0.5 rounded-lg border border-emerald-100 shadow-sm">
-                            <span className="text-emerald-700 font-bold text-[10px] md:text-xs">מתכון בסיס:</span>
-                            <span className="font-black text-emerald-950 text-xs font-rubik">
-                              {basicIngredients.length}
-                            </span>
-                          </div>
-                          {servingScenarioIngredients.length > 0 && (
-                            <>
-                              <span className="text-stone-300">|</span>
-                              <div className="flex items-center gap-1 bg-amber-50 px-2 py-0.5 rounded-lg border border-amber-100 shadow-sm">
-                                <span className="text-amber-700 font-bold text-[10px] md:text-xs">תרחיש מנה:</span>
-                                <span className="font-black text-amber-950 text-xs font-rubik">
-                                  {servingScenarioIngredients.length}
-                                </span>
-                              </div>
-                            </>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-1">
-                          <span className="text-stone-400">
-                            סה"כ משקל גולמי:
-                          </span>
-                            <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
-                            <input
-                              type="number"
-                              value={
-                                tempTotalWeight !== undefined
-                                  ? tempTotalWeight
-                                  : totalWeight === 0 || totalWeight === undefined
-                                  ? ""
-                                  : totalWeight.toString()
-                              }
-                              placeholder="100"
-                              min="0"
-                              step="any"
-                              onChange={(e) => {
-                                const valStr = e.target.value;
-                                setTempTotalWeight(valStr);
-                              }}
-                              onBlur={() => {
-                                if (tempTotalWeight === "" || tempTotalWeight === undefined) {
-                                  updateTotalWeight?.(100);
-                                } else {
-                                  const parsed = parseFloat(parseFloat(tempTotalWeight).toFixed(2));
-                                  if (!isNaN(parsed) && parsed > 0) {
-                                    updateTotalWeight?.(parsed);
-                                  } else {
-                                    updateTotalWeight?.(100);
-                                  }
-                                }
-                                setTempTotalWeight(undefined);
-                              }}
-                              onKeyDown={(e) => {
-                                if (e.key === "Enter") {
-                                  e.currentTarget.blur();
-                                }
-                              }}
-                              className="w-20 px-1.5 py-0.5 text-center font-rubik text-xs font-black text-blue-900 bg-blue-50 border border-blue-200 rounded-lg outline-none focus:ring-4 focus:ring-blue-500/10 cursor-text [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none [appearance:textfield]"
-                              title="לחץ לעדכון סה''כ משקל"
-                            />
-                              <span className="text-[10px] font-bold text-blue-600">ג'</span>
-                            </div>
-                        </div>
-                      </div>
-
-                      {visibleNutrients.length > 0 && (
-                        <div className="hidden lg:flex flex-wrap items-center gap-2 text-[10px] bg-stone-100/50 p-1.5 rounded-xl border border-stone-200/50">
-                          <span className="font-bold text-stone-500">
-                            מקרא צבעים:
-                          </span>
-                          <span className="px-1.5 py-0.5 rounded bg-[#f0fdf4] border border-[#dcfce7] text-emerald-800 font-extrabold font-rubik">
-                            חובה (סימון תזונתי)
-                          </span>
-                          <span className="px-1.5 py-0.5 rounded bg-[#f0f9ff] border border-[#e0f2fe] text-blue-800 font-extrabold font-rubik">
-                            רשות (ויטמינים ומים)
-                          </span>
-                        </div>
-                      )}
-                    </div>
-                  )}
                 </motion.div>
               ) : (
                 /* Card-based grid fallback layout for Recipe Ingredients */
