@@ -508,20 +508,113 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
   const [showShelfLifeRules, setShowShelfLifeRules] = useState(false);
   const [showDeclarationRules, setShowDeclarationRules] = useState(false);
 
+  type StepId = 'ingredients' | 'nutrients_summary' | 'serving_dilution' | 'allergens' | 'declarations' | 'shelf_life' | 'producer' | 'kosher' | 'label_design' | 'audit_report';
+
+  const [activeStep, setActiveStep] = useState<StepId>('ingredients');
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+
+  const scrollToSection = (sectionId: StepId) => {
+    setActiveStep(sectionId);
+    let targetId = '';
+    if (sectionId === 'ingredients') {
+      targetId = 'ingredients-section-container';
+    } else if (sectionId === 'nutrients_summary') {
+      setShowNutrientsSummary(true);
+      targetId = 'nutrients-summary-section';
+    } else if (sectionId === 'serving_dilution') {
+      targetId = 'output-section';
+    } else if (sectionId === 'allergens') {
+      setShowAllergensSection(true);
+      targetId = 'allergens-section';
+    } else if (sectionId === 'declarations') {
+      setShowDeclarationsSection(true);
+      targetId = 'declarations-section';
+    } else if (sectionId === 'shelf_life') {
+      targetId = 'shelf-life-section';
+    } else if (sectionId === 'producer') {
+      targetId = 'entities-section';
+    } else if (sectionId === 'kosher') {
+      targetId = 'kosher-section';
+    } else if (sectionId === 'label_design') {
+      targetId = 'preview-section';
+    } else if (sectionId === 'audit_report') {
+      targetId = 'audit-report-section';
+    }
+    
+    if (targetId) {
+      setTimeout(() => {
+        const element = document.getElementById(targetId);
+        if (element) {
+          element.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          element.classList.add('ring-4', 'ring-emerald-500/10', 'transition-all', 'duration-500');
+          setTimeout(() => {
+            element.classList.remove('ring-4', 'ring-emerald-555/10', 'ring-4', 'ring-emerald-500/10');
+          }, 2000);
+        }
+      }, 100);
+    }
+  };
+
+  const handleScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    const container = e.currentTarget;
+    const containerScrollTop = container.scrollTop;
+    
+    const ingredientsEl = document.getElementById('ingredients-section-container');
+    const nutrientsEl = document.getElementById('nutrients-summary-section');
+    const outputEl = document.getElementById('output-section');
+    const allergensEl = document.getElementById('allergens-section');
+    const declarationsEl = document.getElementById('declarations-section');
+    const shelfLifeEl = document.getElementById('shelf-life-section');
+    const entitiesEl = document.getElementById('entities-section');
+    const kosherEl = document.getElementById('kosher-section');
+    const previewEl = document.getElementById('preview-section');
+    const auditEl = document.getElementById('audit-report-section');
+    
+    const sections = [
+      { id: 'ingredients', el: ingredientsEl },
+      { id: 'nutrients_summary', el: nutrientsEl },
+      { id: 'serving_dilution', el: outputEl },
+      { id: 'allergens', el: allergensEl },
+      { id: 'declarations', el: declarationsEl },
+      { id: 'shelf_life', el: shelfLifeEl },
+      { id: 'producer', el: entitiesEl },
+      { id: 'kosher', el: kosherEl },
+      { id: 'label_design', el: previewEl },
+      { id: 'audit_report', el: auditEl }
+    ];
+    
+    let currentActive: StepId = 'ingredients';
+    sections.forEach(sec => {
+      if (sec.el) {
+        const offsetTop = sec.el.offsetTop;
+        if (offsetTop - 150 <= containerScrollTop) {
+          currentActive = sec.id as StepId;
+        }
+      }
+    });
+    
+    setActiveStep(currentActive);
+  };
+
   const handleFocusSection = (sectionKey: string) => {
     let targetId = '';
     if (sectionKey === "ingredients") {
       targetId = "ingredients-section-container";
+      setActiveStep("ingredients");
     } else if (sectionKey === "allergens") {
       setShowAllergensSection(true);
       targetId = "allergens-section";
+      setActiveStep("allergens");
     } else if (sectionKey === "declarations") {
       setShowDeclarationsSection(true);
       targetId = "declarations-section";
+      setActiveStep("declarations");
     } else if (sectionKey === "kosher") {
       targetId = "kosher-section";
+      setActiveStep("kosher");
     } else if (sectionKey === "entities") {
       targetId = "entities-section";
+      setActiveStep("producer");
     }
 
     if (targetId) {
@@ -5916,274 +6009,366 @@ Only output the raw valid JSON.`;
             )}
           </AnimatePresence>
 
-          <div className="flex-1 overflow-y-auto p-4 lg:p-8 relative">
-            <div className="w-full space-y-10">
+          <div className="flex-1 overflow-y-auto p-4 lg:p-8 relative" onScroll={handleScroll}>
+            <div className="w-full flex flex-col lg:flex-row gap-8 items-start">
+              
+              {/* Sticky Stepper Sidebar/Topbar */}
+              <div className={`w-full lg:shrink-0 lg:sticky lg:top-2 h-fit z-30 mb-6 lg:mb-0 transition-all duration-300 ${
+                isSidebarCollapsed ? 'lg:w-20' : 'lg:w-64'
+              }`}>
+                <div className="bg-white/95 border border-stone-200/80 rounded-[2rem] shadow-[0_4px_20px_rgba(0,0,0,0.02)] text-right flex flex-col justify-start overflow-hidden backdrop-blur-md">
+                  
+                  {/* Sticky Header - Always fixed at the top */}
+                  <div className="p-4 border-b border-stone-100 flex items-center justify-between bg-white z-10 select-none shrink-0">
+                    {!isSidebarCollapsed ? (
+                      <h4 className="text-xs font-black text-stone-500 uppercase tracking-wider">שלבי פיתוח המתכון</h4>
+                    ) : (
+                      <div className="w-8 h-8 rounded-xl bg-stone-50 flex items-center justify-center shrink-0">
+                        <Activity className="w-4 h-4 text-stone-400 animate-pulse" />
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
+                      className="p-1.5 hover:bg-stone-50 rounded-xl text-stone-400 hover:text-stone-700 transition-colors cursor-pointer shrink-0"
+                      title={isSidebarCollapsed ? "הצג שלבי פיתוח" : "צמצם חלון שלבים"}
+                    >
+                      <ChevronLeft className={`w-4 h-4 transition-transform duration-300 ${isSidebarCollapsed ? 'rotate-180' : ''}`} />
+                    </button>
+                  </div>
+                  
+                  {/* Scrollable list of steps */}
+                  <div className={`p-4 text-right flex gap-2.5 custom-sticker-scrollbar transition-all duration-300 ${
+                    isSidebarCollapsed 
+                      ? 'hidden lg:flex lg:flex-col lg:overflow-y-auto lg:max-h-[calc(100vh-230px)]' 
+                      : 'flex flex-row overflow-x-auto lg:flex-col lg:overflow-y-auto lg:max-h-[calc(100vh-230px)]'
+                  }`}>
+                    {[
+                      { id: 'ingredients', num: 1, label: 'שם ורכיבי המתכון', icon: Layers, desc: 'שם מתכון, חומרי גלם, QUID ומשקלים' },
+                      { id: 'nutrients_summary', num: 2, label: 'סיכום ערכים תזונתיים', icon: Calculator, desc: 'לפני ואחרי בישול ואפיה' },
+                      { id: 'serving_dilution', num: 3, label: 'חישוב מנות ודילול', icon: Scale, desc: 'דילול, מנות ואחוזי לחות' },
+                      { id: 'allergens', num: 4, label: 'קביעת אלרגנים למתכון', icon: AlertTriangle, desc: 'אלרגניים והנחיות סימון' },
+                      { id: 'declarations', num: 5, label: 'קביעת הצהרות למתכון', icon: FileText, desc: 'הצהרות רגולטוריות ותנאים' },
+                      { id: 'shelf_life', num: 6, label: 'מידע ותאריכי תפוקה', icon: Calendar, desc: 'תאריכי ייצור, פג תוקף וחיי מדף' },
+                      { id: 'producer', num: 7, label: 'פריטי יצרן', icon: Building2, desc: 'יצרן, משווק וארץ ייצור' },
+                      { id: 'kosher', num: 8, label: 'כשרות', icon: CheckCircle2, desc: 'סוג כשרות והשגחה' },
+                      { id: 'label_design', num: 9, label: 'ניהול בניית תווית', icon: Eye, desc: 'עיצוב התווית ופרמטרים' },
+                      { id: 'audit_report', num: 10, label: 'דוח אנליזה', icon: Activity, desc: 'בדיקת תקינות ועמידה בתקן 1145' },
+                    ].map((step, idx) => {
+                      const Icon = step.icon;
+                      const isActive = activeStep === step.id;
+                      return (
+                        <button
+                          key={step.id}
+                          type="button"
+                          onClick={() => scrollToSection(step.id as any)}
+                          title={isSidebarCollapsed ? step.label : undefined}
+                          className={`flex items-center rounded-2xl text-right transition-all cursor-pointer w-full group relative shrink-0 ${
+                            isSidebarCollapsed 
+                              ? 'justify-center p-1.5' 
+                              : 'gap-3 p-2'
+                          } ${
+                            isActive 
+                              ? 'bg-emerald-50 border border-emerald-100/50 text-emerald-900 font-extrabold shadow-sm' 
+                              : 'hover:bg-stone-50 border border-transparent text-stone-600 hover:text-stone-900 font-medium'
+                          }`}
+                        >
+                          {/* Desktop connecting line */}
+                          {idx < 9 && (
+                            <div className={`hidden lg:block absolute bg-stone-150 group-hover:bg-stone-200 transition-colors z-0 ${
+                              isSidebarCollapsed 
+                                ? 'left-1/2 -translate-x-1/2 top-[34px] w-[2px] h-[16px]' 
+                                : 'right-[23px] top-[34px] w-[2px] h-[16px]'
+                            }`} />
+                          )}
+                          
+                          <div className={`w-8 h-8 rounded-xl flex items-center justify-center transition-all relative z-10 shrink-0 ${
+                            isActive 
+                              ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/20' 
+                              : 'bg-stone-100 text-stone-500 group-hover:bg-stone-200'
+                          }`}>
+                            <Icon className="w-4 h-4" />
+                          </div>
+                          
+                          {!isSidebarCollapsed && (
+                            <div className="flex flex-col text-right min-w-0">
+                              <span className="text-xs sm:text-[13px] leading-tight truncate">{step.label}</span>
+                              <span className="text-[10px] text-stone-400 font-bold hidden lg:block leading-normal mt-0.5 truncate">{step.desc}</span>
+                            </div>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              {/* Main Content Column */}
+              <div className="flex-1 space-y-10 min-w-0 w-full">
+                <div className="w-full space-y-10">
               
               {/* Main Editor Section */}
               <div className="space-y-10">
-                {/* Metadata Section - Professional Light Design */}
-                <div className="bg-white rounded-[2.5rem] p-8 text-stone-900 shadow-[0_8px_40px_rgba(0,0,0,0.04)] border border-stone-100 relative overflow-hidden group">
-                  {/* Decorative Elements - Subtle gradients */}
-                  <div className="absolute top-0 right-0 w-64 h-64 bg-emerald-500/5 rounded-full blur-3xl -translate-y-1/2 translate-x-1/2" />
-                  <div className="absolute bottom-0 left-0 w-32 h-32 bg-blue-500/5 rounded-full blur-2xl translate-y-1/2 -translate-x-1/2" />
-                  
-                  <div className="relative z-10">
-                    <div className="flex flex-col gap-6">
 
-                      {/* Symmetrical Metadata Layout: Row 1 has Project Name next to SKU, Row 2 has Commercial Name next to Action Buttons */}
-                      <div className="flex flex-col gap-6">
-                        {/* Row 1: Project Name (span 9) next to SKU (span 3) */}
-                        <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-end">
-                          {/* שם פרויקט */}
-                          <div className="md:col-span-9 flex flex-col gap-2">
-                            <div className="flex items-center gap-2 px-1">
-                              <Folder className="w-3.5 h-3.5 text-stone-400" />
-                              <label className="block text-xs sm:text-[13px] font-semibold text-slate-600 uppercase tracking-wide">שם פרויקט (עד 40 תווים)</label>
-                            </div>
-                            <input 
-                              type="text" 
-                              value={projectName}
-                              onChange={(e) => setProjectName(e.target.value.slice(0, 40))}
-                              maxLength={40}
-                              className="w-full bg-white border border-stone-200 rounded-xl px-4 py-3 text-base font-semibold text-stone-900 focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/10 outline-none transition-all placeholder:text-stone-400 text-right h-[48px] box-border"
-                              placeholder="הזן שם פרויקט..."
-                            />
+                      <div id="ingredients-section-container" className="rounded-3xl transition-all duration-500 space-y-6">
+                        {/* שם מתכון - מסגרת דקה עם פינות מעוגלות */}
+                        <div className="bg-white rounded-[1.5rem] p-6 border border-stone-200/80 shadow-[0_4px_20px_rgba(0,0,0,0.01)] relative overflow-hidden text-right group">
+                          {/* Title block */}
+                          <div className="flex items-center gap-2 pb-3 mb-5 border-b border-stone-100 select-none">
+                            <Sparkles className="w-4 h-4 text-emerald-600 shrink-0" />
+                            <h3 className="text-sm font-black text-stone-800">שם מתכון</h3>
                           </div>
-
-                          {/* מק״ט */}
-                          <div className="md:col-span-3 flex flex-col gap-2">
-                            <div className="flex items-center gap-2 px-1">
-                              <Hash className="w-3.5 h-3.5 text-stone-400" />
-                              <label className="block text-xs sm:text-[13px] font-semibold text-slate-600 uppercase tracking-wide">מק"ט</label>
-                            </div>
-                            <div className="relative group">
-                              <input 
-                               type="text" 
-                               value={sku}
-                               onChange={(e) => {
-                                 const filtered = e.target.value.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 20);
-                                 setSku(filtered);
-                               }}
-                               className={`w-full bg-stone-50 border rounded-xl px-4 py-3 text-sm font-semibold text-stone-850 focus:bg-white focus:ring-4 outline-none transition-all placeholder:text-stone-300 pl-12 text-right h-[48px] box-border ${
-                                 sku && sku.length < 4 
-                                   ? 'border-red-300 focus:border-red-500 focus:ring-red-500/10' 
-                                   : 'border-stone-200 focus:border-emerald-500 focus:ring-emerald-500/10'
-                               }`}
-                               placeholder="מק״ט..."
-                              />
-                              <button
-                               type="button"
-                               onClick={(e) => {
-                                 e.preventDefault();
-                                 const date = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-                                 const random = Math.floor(Math.random() * 1000).toString().padStart(3, '0');
-                                 setSku(`SKU_${date}_${random}`.slice(0, 20));
-                               }}
-                               className="absolute left-3 top-1/2 -translate-y-1/2 p-2 text-stone-400 hover:text-emerald-600 transition-colors cursor-pointer animate-none"
-                               title="חולל מק״ט תקני"
-                              >
-                               <Sparkles className="w-4 h-4" />
-                              </button>
-                            </div>
-                            {sku && sku.length < 4 && (
-                              <span className="text-[10px] text-red-500 font-bold block px-1">הערה: מק״ט חייב להיות לפחות 4 תווים</span>
-                            )}
-                          </div>
-                        </div>
-
-                        {/* Row 2: Commercial Name (span 9) next to Action Buttons (span 3) */}
-                        <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-end">
-                          {/* שם המתכון המסחרי */}
-                          <div className="md:col-span-9 flex flex-col gap-2">
-                            <div className="flex items-center gap-2 px-1">
-                              <Sparkles className="w-3.5 h-3.5 text-emerald-500" />
-                              <label className="block text-xs sm:text-[13px] font-semibold text-slate-600 uppercase tracking-wide">שם המתכון המסחרי</label>
-                            </div>
-                            <div className="relative group">
-                              <div className="absolute -inset-1 bg-gradient-to-r from-emerald-500/10 to-blue-500/10 blur-xl group-focus-within:opacity-100 opacity-0 transition-opacity rounded-2xl pointer-events-none" />
-                              <input 
-                                type="text" 
-                                value={name}
-                                onChange={(e) => {
-                                  setName(e.target.value);
-                                  setIsComplianceApplied(false);
-                                }}
-                                onBlur={() => {
-                                    const syncedName = autoSyncRecipeName(name, selectedIngredients, netWeight, totalWeight);
-                                    setName(syncedName);
-                                    setSelectedIngredients(prev => autoMarkQidForFeaturedIngredients(prev, syncedName));
-                                }}
-                                className="w-full bg-white border border-stone-200 rounded-xl px-4 py-3 text-base font-semibold text-stone-900 focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/10 outline-none transition-all placeholder:text-stone-400 relative z-10 text-right h-[48px] box-border"
-                                placeholder="הזן שם מסחרי למתכון..."
-                              />
-                            </div>
-                          </div>
-
-                          {/* Action Buttons underneath the SKU column */}
-                          <div className="md:col-span-3 flex flex-row gap-2 items-stretch h-[48px]">
-                            {/* בדיקת תקינות השם button */}
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.preventDefault();
-                                checkNameCompliance();
-                              }}
-                              disabled={isCheckingCompliance}
-                              className={`flex items-center justify-center gap-1.5 px-2 rounded-xl text-xs font-black border transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer shadow-sm h-full flex-1 min-w-0 select-none ${
-                                isComplianceApplied 
-                                  ? 'bg-emerald-600 border-emerald-500 text-white shadow-emerald-500/10 font-bold animate-pulse' 
-                                  : isCheckingCompliance
-                                    ? 'bg-stone-50 border-stone-200 text-stone-400'
-                                    : 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100 font-bold'
-                              }`}
-                              title="בדיקת תאימות AI לשם המזון על פי תקן 1145"
-                            >
-                              {isCheckingCompliance ? (
-                                <Loader2 className="w-4 h-4 animate-spin" />
-                              ) : (
-                                <>
-                                  <ShieldAlert className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                                  <span className="truncate">{isComplianceApplied ? 'שם נבדק' : 'בדיקת תקינות'}</span>
-                                  {isComplianceApplied && <CheckCircle2 className="w-3 h-3 text-white shrink-0" />}
-                                </>
-                              )}
-                            </button>
-
-                            {/* מידע על הכללים button */}
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.preventDefault();
-                                setShowNameRules(!showNameRules);
-                              }}
-                              className={`flex items-center justify-center gap-1.5 px-2 rounded-xl text-xs font-black border transition-all shadow-sm cursor-pointer h-full flex-1 min-w-0 select-none ${
-                                showNameRules 
-                                  ? 'bg-blue-600 border-blue-500 text-white font-bold' 
-                                  : 'bg-stone-50 border-stone-200 text-stone-600 hover:bg-stone-100 font-bold'
-                              }`}
-                              title="הצגת כללי בינת המכונה עבור חלק זה"
-                            >
-                              <Eye className="w-3.5 h-3.5 shrink-0" />
-                              <span className="truncate">מידע על הכללים</span>
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Info & Rule Alerts Symmetrically Stacked One Above the Other */}
-                      <div className="flex flex-col gap-4">
-                        <AnimatePresence>
-                          {showNameRules && (
-                            <motion.div
-                              initial={{ opacity: 0, height: 0 }}
-                              animate={{ opacity: 1, height: 'auto' }}
-                              exit={{ opacity: 0, height: 0 }}
-                              className="overflow-hidden"
-                            >
-                              <div className="bg-emerald-50/40 border border-emerald-100/60 p-5 rounded-2xl text-right shadow-sm">
-                                <h6 className="text-xs font-black text-emerald-800 mb-3 flex items-center gap-1.5">
-                                  <Eye className="w-4 h-4 text-emerald-600" />
-                                  שלבי הניתוח המפורטים של ה-AI לבדיקת תקינות השם (תקן 1145):
-                                </h6>
-                                <ul className="text-[11px] text-emerald-700/90 leading-relaxed font-semibold list-decimal list-inside space-y-2">
-                                  <li>
-                                    <strong className="text-emerald-950">הצלבה סמנטית ואימות חומרי גלם (QUID):</strong> סורק את הנוכחות הממשית של כל פרי או רכיב המוצהר בשם המוצר ישירות מתוך רשימת חומרי הגלם.
-                                  </li>
-                                  <li>
-                                    <strong className="text-emerald-950">חישוב אחוזים:</strong> מזהה ומחשב את אחוז המשקל היחסי המדויק של הרכיבים המוצהרים בשם לקראת רישומם ברשימת הרכיבים.
-                                  </li>
-                                  <li>
-                                    <strong className="text-emerald-950">רישום רכיבי מזון בשם המזון (כלל 3):</strong> אם שם המזון כולל רכיבי מזון בשמו, יש לפרט את תכולת הרכיב באחוזים QUID ברשימת הרכיבים בלבד ולא בשם המתכון המסחרי.
-                                  </li>
-                                  <li>
-                                    <strong className="text-emerald-950">פטור מדרישת QUID במקרה שהמוצר בנוי מרכיב אחד בלבד:</strong> במקרה שהמוצר מורכב מרכיב אחד בלבד, השם תקין גם ללא ציון אחוזים.
-                                  </li>
-                                  <li>
-                                    <strong className="text-emerald-950">איתור צורך בתוספת המילה "בטעם":</strong> מזהה הימצאות חומרי טעם וריח במקום פרי מלא, ומחייב הצגת המילים "בטעם [הנבחר]".
-                                  </li>
-                                </ul>
+                          
+                          <div className="flex flex-col gap-6">
+                            {/* Row 1: Project Name (span 9) next to SKU (span 3) */}
+                            <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-end">
+                              {/* שם פרויקט */}
+                              <div className="md:col-span-9 flex flex-col gap-2">
+                                <div className="flex items-center gap-2 px-1">
+                                  <Folder className="w-3.5 h-3.5 text-stone-400" />
+                                  <label className="block text-xs sm:text-[13px] font-semibold text-slate-600 uppercase tracking-wide">שם פרויקט (עד 40 תווים)</label>
+                                </div>
+                                <input 
+                                  type="text" 
+                                  value={projectName}
+                                  onChange={(e) => setProjectName(e.target.value.slice(0, 40))}
+                                  maxLength={40}
+                                  className="w-full bg-white border border-stone-200 rounded-xl px-4 py-3 text-base font-semibold text-stone-900 focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/10 outline-none transition-all placeholder:text-stone-400 text-right h-[48px] box-border"
+                                  placeholder="הזן שם פרויקט..."
+                                />
                               </div>
-                            </motion.div>
-                          )}
-                        </AnimatePresence>
 
-                        <AnimatePresence>
-                          {(complianceResult || complianceError) && (
-                            <motion.div
-                              initial={{ opacity: 0, height: 0 }}
-                              animate={{ opacity: 1, height: 'auto' }}
-                              exit={{ opacity: 0, height: 0 }}
-                              className="overflow-hidden"
-                            >
-                              {complianceError ? (
-                                <div className="p-4 bg-red-50 border border-red-100 rounded-2xl flex items-start gap-3 shadow-sm">
-                                  <AlertCircle className="w-5 h-5 text-red-500 shrink-0 mt-0.5" />
-                                  <p className="text-sm font-bold text-red-700">{complianceError}</p>
-                                  <button onClick={() => setComplianceError(null)} className="mr-auto text-red-400 hover:text-red-600 cursor-pointer">
-                                    <X className="w-4 h-4" />
+                              {/* מק״ט */}
+                              <div className="md:col-span-3 flex flex-col gap-2">
+                                <div className="flex items-center gap-2 px-1">
+                                  <Hash className="w-3.5 h-3.5 text-stone-400" />
+                                  <label className="block text-xs sm:text-[13px] font-semibold text-slate-600 uppercase tracking-wide">מק"ט</label>
+                                </div>
+                                <div className="relative group">
+                                  <input 
+                                   type="text" 
+                                   value={sku}
+                                   onChange={(e) => {
+                                     const filtered = e.target.value.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 20);
+                                     setSku(filtered);
+                                   }}
+                                   className={`w-full bg-stone-50 border rounded-xl px-4 py-3 text-sm font-semibold text-stone-850 focus:bg-white focus:ring-4 outline-none transition-all placeholder:text-stone-300 pl-12 text-right h-[48px] box-border ${
+                                     sku && sku.length < 4 
+                                       ? 'border-red-300 focus:border-red-500 focus:ring-red-500/10' 
+                                       : 'border-stone-200 focus:border-emerald-500 focus:ring-emerald-500/10'
+                                   }`}
+                                   placeholder="מק״ט..."
+                                  />
+                                  <button
+                                   type="button"
+                                   onClick={(e) => {
+                                     e.preventDefault();
+                                     const date = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+                                     const random = Math.floor(Math.random() * 1000).toString().padStart(3, '0');
+                                     setSku(`SKU_${date}_${random}`.slice(0, 20));
+                                   }}
+                                   className="absolute left-3 top-1/2 -translate-y-1/2 p-2 text-stone-400 hover:text-emerald-600 transition-colors cursor-pointer animate-none"
+                                   title="חולל מק״ט תקני"
+                                  >
+                                   <Sparkles className="w-4 h-4" />
                                   </button>
                                 </div>
-                              ) : complianceResult && (
-                                <div className={`p-6 rounded-2xl border shadow-sm ${complianceResult.isValid ? 'bg-emerald-50 border-emerald-100' : 'bg-amber-50 border-amber-100 shadow-lg shadow-amber-500/5'}`}>
-                                <div className="flex items-start gap-3">
-                                  {complianceResult.isValid ? (
-                                    <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" id="compliance-valid-icon" />
-                                  ) : (
-                                    <AlertTriangle className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" id="compliance-warn-icon" />
-                                  )}
-                                  <div className="flex-1">
-                                    <h5 className={`text-xs font-black mb-1 ${complianceResult.isValid ? 'text-emerald-800' : 'text-amber-800'}`}>
-                                      {complianceResult.isValid ? 'שם המזון תקין ועומד בדרישות התקן' : 'התגלו בעיות או המלצות לעדכון שם המזון'}
-                                    </h5>
-                                    <p className={`text-[11px] font-semibold leading-relaxed ${complianceResult.isValid ? 'text-emerald-700' : 'text-amber-700'}`}>
-                                      {complianceResult.reason}
-                                    </p>
-                                    
-                                    {!isComplianceApplied && complianceResult.correctedName && (
-                                      <div className="mt-3 bg-emerald-500/10 border border-emerald-500/20 rounded-2xl p-4">
-                                        <div className="flex items-center justify-between gap-4 mb-2">
-                                          <div className="flex items-center gap-2">
-                                            <Sparkles className="w-4 h-4 text-emerald-600" />
-                                            <span className="text-xs font-black text-emerald-800 shrink-0">הצעה לשם מתוקן</span>
-                                          </div>
-                                          <button
-                                            onClick={() => {
-                                              if (complianceResult.correctedName) {
-                                                setNameBeforeCompliance(name);
-                                                const corrected = complianceResult.correctedName;
-                                                setName(corrected);
-                                                setSelectedIngredients(prev => autoMarkQidForFeaturedIngredients(prev, corrected));
-                                                setIsComplianceApplied(true);
-                                                setComplianceResult(prev => prev ? { ...prev, isValid: true } : null);
-                                              }
-                                            }}
-                                            className="px-4 py-2 bg-emerald-600 text-white text-[10px] font-black rounded-lg hover:bg-emerald-700 transition-all shadow-sm active:scale-95 cursor-pointer"
-                                            id="btn-adopt-corrected-name-inner"
-                                          >
-                                            אמץ שם זה
-                                          </button>
-                                        </div>
-                                        <p className="text-xl font-black text-emerald-950 mb-3">{complianceResult.correctedName}</p>
-                                        {complianceResult.explanation && (
-                                          <div className="p-3 bg-emerald-500/5 rounded-xl text-[11px] font-bold text-emerald-800 leading-relaxed italic">
-                                            {complianceResult.explanation}
-                                          </div>
-                                        )}
-                                      </div>
-                                    )}
-                                  </div>
+                                {sku && sku.length < 4 && (
+                                  <span className="text-[10px] text-red-500 font-bold block px-1">הערה: מק״ט חייב להיות לפחות 4 תווים</span>
+                                )}
+                              </div>
+                            </div>
+
+                            {/* Row 2: Commercial Name (span 9) next to Action Buttons (span 3) */}
+                            <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-end">
+                              {/* שם המתכון המסחרי */}
+                              <div className="md:col-span-9 flex flex-col gap-2">
+                                <div className="flex items-center gap-2 px-1">
+                                  <Sparkles className="w-3.5 h-3.5 text-emerald-500" />
+                                  <label className="block text-xs sm:text-[13px] font-semibold text-slate-600 uppercase tracking-wide">שם המתכון המסחרי</label>
+                                </div>
+                                <div className="relative group">
+                                  <div className="absolute -inset-1 bg-gradient-to-r from-emerald-500/10 to-blue-500/10 blur-xl group-focus-within:opacity-100 opacity-0 transition-opacity rounded-2xl pointer-events-none" />
+                                  <input 
+                                    type="text" 
+                                    value={name}
+                                    onChange={(e) => {
+                                      setName(e.target.value);
+                                      setIsComplianceApplied(false);
+                                    }}
+                                    onBlur={() => {
+                                        const syncedName = autoSyncRecipeName(name, selectedIngredients, netWeight, totalWeight);
+                                        setName(syncedName);
+                                        setSelectedIngredients(prev => autoMarkQidForFeaturedIngredients(prev, syncedName));
+                                    }}
+                                    className="w-full bg-white border border-stone-200 rounded-xl px-4 py-3 text-base font-semibold text-stone-900 focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/10 outline-none transition-all placeholder:text-stone-400 relative z-10 text-right h-[48px] box-border"
+                                    placeholder="הזן שם מסחרי למתכון..."
+                                  />
                                 </div>
                               </div>
-                            )}
-                          </motion.div>
-                        )}
-                      </AnimatePresence>
-                    </div>
-                  </div>
-                </div>
 
+                              {/* Action Buttons underneath the SKU column */}
+                              <div className="md:col-span-3 flex flex-row gap-2 items-stretch h-[48px]">
+                                {/* בדיקת תקינות השם button */}
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.preventDefault();
+                                    checkNameCompliance();
+                                  }}
+                                  disabled={isCheckingCompliance}
+                                  className={`flex items-center justify-center gap-1.5 px-2 rounded-xl text-xs font-black border transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer shadow-sm h-full flex-1 min-w-0 select-none ${
+                                    isComplianceApplied 
+                                      ? 'bg-emerald-600 border-emerald-500 text-white shadow-emerald-500/10 font-bold animate-pulse' 
+                                      : isCheckingCompliance
+                                        ? 'bg-stone-50 border-stone-200 text-stone-400'
+                                        : 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100 font-bold'
+                                  }`}
+                                  title="בדיקת תאימות AI לשם המזון על פי תקן 1145"
+                                >
+                                  {isCheckingCompliance ? (
+                                    <Loader2 className="w-4 h-4 animate-spin" />
+                                  ) : (
+                                    <>
+                                      <ShieldAlert className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                                      <span className="truncate">{isComplianceApplied ? 'שם נבדק' : 'בדיקת תקינות'}</span>
+                                      {isComplianceApplied && <CheckCircle2 className="w-3 h-3 text-white shrink-0" />}
+                                    </>
+                                  )}
+                                </button>
 
-                      <div id="ingredients-section-container" className="rounded-3xl transition-all duration-500">
+                                {/* מידע על הכללים button */}
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.preventDefault();
+                                    setShowNameRules(!showNameRules);
+                                  }}
+                                  className={`flex items-center justify-center gap-1.5 px-2 rounded-xl text-xs font-black border transition-all shadow-sm cursor-pointer h-full flex-1 min-w-0 select-none ${
+                                    showNameRules 
+                                      ? 'bg-blue-600 border-blue-500 text-white font-bold' 
+                                      : 'bg-stone-50 border-stone-200 text-stone-600 hover:bg-stone-100 font-bold'
+                                  }`}
+                                  title="הצגת כללי בינת המכונה עבור חלק זה"
+                                >
+                                  <Eye className="w-3.5 h-3.5 shrink-0" />
+                                  <span className="truncate">מידע על הכללים</span>
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Info & Rule Alerts Symmetrically Stacked One Above the Other */}
+                          <div className="flex flex-col gap-4 mt-6">
+                            <AnimatePresence>
+                              {showNameRules && (
+                                <motion.div
+                                  initial={{ opacity: 0, height: 0 }}
+                                  animate={{ opacity: 1, height: 'auto' }}
+                                  exit={{ opacity: 0, height: 0 }}
+                                  className="overflow-hidden"
+                                >
+                                  <div className="bg-emerald-50/40 border border-emerald-100/60 p-5 rounded-2xl text-right shadow-sm">
+                                    <h6 className="text-xs font-black text-emerald-800 mb-3 flex items-center gap-1.5">
+                                      <Eye className="w-4 h-4 text-emerald-600" />
+                                      שלבי הניתוח המפורטים של ה-AI לבדיקת תקינות השם (תקן 1145):
+                                    </h6>
+                                    <ul className="text-[11px] text-emerald-700/90 leading-relaxed font-semibold list-decimal list-inside space-y-2">
+                                      <li>
+                                        <strong className="text-emerald-950">הצלבה סמנטית ואימות חומרי גלם (QUID):</strong> סורק את הנוכחות הממשית של כל פרי או רכיב המוצהר בשם המוצר ישירות מתוך רשימת חומרי הגלם.
+                                      </li>
+                                      <li>
+                                        <strong className="text-emerald-950">חישוב אחוזים:</strong> מזהה ומחשב את אחוז המשקל היחסי המדויק של הרכיבים המוצהרים בשם לקראת רישומם ברשימת הרכיבים.
+                                      </li>
+                                      <li>
+                                        <strong className="text-emerald-950">רישום רכיבי מזון בשם המזון (כלל 3):</strong> אם שם המזון כולל רכיבי מזון בשמו, יש לפרט את תכולת הרכיב באחוזים QUID ברשימת הרכיבים בלבד ולא בשם המתכון המסחרי.
+                                      </li>
+                                      <li>
+                                        <strong className="text-emerald-950">פטור מדרישת QUID במקרה שהמוצר בנוי מרכיב אחד בלבד:</strong> במקרה שהמוצר מורכב מרכיב אחד בלבד, השם תקין גם ללא ציון אחוזים.
+                                      </li>
+                                      <li>
+                                        <strong className="text-emerald-950">איתור צורך בתוספת המילה "בטעם":</strong> מזהה הימצאות חומרי טעם וריח במקום פרי מלא, ומחייב הצגת המילים "בטעם [הנבחר]".
+                                      </li>
+                                    </ul>
+                                  </div>
+                                </motion.div>
+                              )}
+                            </AnimatePresence>
+
+                            <AnimatePresence>
+                              {(complianceResult || complianceError) && (
+                                <motion.div
+                                  initial={{ opacity: 0, height: 0 }}
+                                  animate={{ opacity: 1, height: 'auto' }}
+                                  exit={{ opacity: 0, height: 0 }}
+                                  className="overflow-hidden"
+                                >
+                                  {complianceError ? (
+                                    <div className="p-4 bg-red-50 border border-red-100 rounded-2xl flex items-start gap-3 shadow-sm">
+                                      <AlertCircle className="w-5 h-5 text-red-500 shrink-0 mt-0.5" />
+                                      <p className="text-sm font-bold text-red-700">{complianceError}</p>
+                                      <button onClick={() => setComplianceError(null)} className="mr-auto text-red-400 hover:text-red-600 cursor-pointer">
+                                        <X className="w-4 h-4" />
+                                      </button>
+                                    </div>
+                                  ) : complianceResult && (
+                                    <div className={`p-6 rounded-2xl border shadow-sm ${complianceResult.isValid ? 'bg-emerald-50 border-emerald-100' : 'bg-amber-50 border-amber-100 shadow-lg shadow-amber-500/5'}`}>
+                                      <div className="flex items-start gap-3">
+                                        {complianceResult.isValid ? (
+                                          <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" id="compliance-valid-icon" />
+                                        ) : (
+                                          <AlertTriangle className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" id="compliance-warn-icon" />
+                                        )}
+                                        <div className="flex-1">
+                                          <h5 className={`text-xs font-black mb-1 ${complianceResult.isValid ? 'text-emerald-800' : 'text-amber-800'}`}>
+                                            {complianceResult.isValid ? 'שם המזון תקין ועומד בדרישות התקן' : 'התגלו בעיות או המלצות לעדכון שם המזון'}
+                                          </h5>
+                                          <p className={`text-[11px] font-semibold leading-relaxed ${complianceResult.isValid ? 'text-emerald-700' : 'text-amber-700'}`}>
+                                            {complianceResult.reason}
+                                          </p>
+                                          
+                                          {!isComplianceApplied && complianceResult.correctedName && (
+                                            <div className="mt-3 bg-emerald-500/10 border border-emerald-500/20 rounded-2xl p-4">
+                                              <div className="flex items-center justify-between gap-4 mb-2">
+                                                <div className="flex items-center gap-2">
+                                                  <Sparkles className="w-4 h-4 text-emerald-600" />
+                                                  <span className="text-xs font-black text-emerald-800 shrink-0">הצעה לשם מתוקן</span>
+                                                </div>
+                                                <button
+                                                  onClick={() => {
+                                                    if (complianceResult.correctedName) {
+                                                      setNameBeforeCompliance(name);
+                                                      const corrected = complianceResult.correctedName;
+                                                      setName(corrected);
+                                                      setSelectedIngredients(prev => autoMarkQidForFeaturedIngredients(prev, corrected));
+                                                      setIsComplianceApplied(true);
+                                                      setComplianceResult(prev => prev ? { ...prev, isValid: true } : null);
+                                                    }
+                                                  }}
+                                                  className="px-4 py-2 bg-emerald-600 text-white text-[10px] font-black rounded-lg hover:bg-emerald-700 transition-all shadow-sm active:scale-95 cursor-pointer"
+                                                  id="btn-adopt-corrected-name-inner"
+                                                >
+                                                  אמץ שם זה
+                                                </button>
+                                              </div>
+                                              <p className="text-xl font-black text-emerald-950 mb-3">{complianceResult.correctedName}</p>
+                                              {complianceResult.explanation && (
+                                                <div className="p-3 bg-emerald-500/5 rounded-xl text-[11px] font-bold text-emerald-800 leading-relaxed italic">
+                                                  {complianceResult.explanation}
+                                                </div>
+                                              )}
+                                            </div>
+                                          )}
+                                        </div>
+                                      </div>
+                                    </div>
+                                  )}
+                                </motion.div>
+                              )}
+                            </AnimatePresence>
+                          </div>
+                        </div>
+
                         <IngredientsSection
                           selectedIngredients={selectedIngredients}
                           searchTerm={searchTerm}
@@ -6288,7 +6473,6 @@ Only output the raw valid JSON.`;
                         </button>
                       </div>
                     </div>
-                  </div>
 
                   <div className="pt-8 border-t border-stone-200/60 bg-[#faf9f6]/30 rounded-[2.5rem] p-6 md:p-8 mt-8 border border-stone-100 shadow-sm">
                     <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 mb-6">
@@ -7031,7 +7215,7 @@ Only output the raw valid JSON.`;
 
           {/* Nutrients Summary - Detailed Comparison */}
           {selectedIngredients.length > 0 ? (<>
-            <div className="bg-emerald-50 rounded-3xl p-6 border border-emerald-100 mt-6 mb-8">
+            <div id="nutrients-summary-section" className="bg-emerald-50 rounded-3xl p-6 border border-emerald-100 mt-6 mb-8 transition-all duration-500">
               <button 
                 onClick={() => setShowNutrientsSummary(!showNutrientsSummary)}
                 className="w-full flex justify-between items-center text-emerald-900 font-bold"
@@ -7416,34 +7600,36 @@ Only output the raw valid JSON.`;
                   </AnimatePresence>
                 </div>
 
-            <ServingAndLabelDilution
-              showServingOnLabel={showServingOnLabel}
-              setShowServingOnLabel={setShowServingOnLabel}
-              servingSizes={servingSizes}
-              setServingSizes={setServingSizes}
-              currentServingInput={currentServingInput}
-              setCurrentServingInput={setCurrentServingInput}
-              hasServingScenarioIngredients={hasServingScenarioIngredients}
-              isLiquid={isLiquid}
-              recipeDensity={recipeDensity}
-              dashboardNutrients={dashboardNutrients}
-              energyValues={energyValues}
-              postDilutionSummary={postDilutionSummary}
-              postDilutionNetWeight={postDilutionNetWeight}
-              manuallySelectedNutrients={manuallySelectedNutrients}
-              calorieCalculationMethod={calorieCalculationMethod}
-              setCalorieCalculationMethod={setCalorieCalculationMethod}
-              effectiveNutrients100g={effectiveNutrients100g}
-              setShowCalculationDetails={setShowCalculationDetails}
-              toggleLabelNutrient={toggleLabelNutrient}
-              getServingScenarioValuePer100g={getServingScenarioValuePer100g}
-              getServingScenarioStandardEnergy100g={getServingScenarioStandardEnergy100g}
-              getServingScenarioFormulatedEnergy100g={getServingScenarioFormulatedEnergy100g}
-              getMarkingReasonText={getMarkingReasonText}
-              isNutrientMandatory={isNutrientMandatory}
-              formatNutrientValue={formatNutrientValue}
-              calculateSummaryCustomCaloriesPost={calculateSummaryCustomCaloriesPost}
-            />
+            <div id="output-section" className="transition-all duration-500 rounded-3xl">
+              <ServingAndLabelDilution
+                showServingOnLabel={showServingOnLabel}
+                setShowServingOnLabel={setShowServingOnLabel}
+                servingSizes={servingSizes}
+                setServingSizes={setServingSizes}
+                currentServingInput={currentServingInput}
+                setCurrentServingInput={setCurrentServingInput}
+                hasServingScenarioIngredients={hasServingScenarioIngredients}
+                isLiquid={isLiquid}
+                recipeDensity={recipeDensity}
+                dashboardNutrients={dashboardNutrients}
+                energyValues={energyValues}
+                postDilutionSummary={postDilutionSummary}
+                postDilutionNetWeight={postDilutionNetWeight}
+                manuallySelectedNutrients={manuallySelectedNutrients}
+                calorieCalculationMethod={calorieCalculationMethod}
+                setCalorieCalculationMethod={setCalorieCalculationMethod}
+                effectiveNutrients100g={effectiveNutrients100g}
+                setShowCalculationDetails={setShowCalculationDetails}
+                toggleLabelNutrient={toggleLabelNutrient}
+                getServingScenarioValuePer100g={getServingScenarioValuePer100g}
+                getServingScenarioStandardEnergy100g={getServingScenarioStandardEnergy100g}
+                getServingScenarioFormulatedEnergy100g={getServingScenarioFormulatedEnergy100g}
+                getMarkingReasonText={getMarkingReasonText}
+                isNutrientMandatory={isNutrientMandatory}
+                formatNutrientValue={formatNutrientValue}
+                calculateSummaryCustomCaloriesPost={calculateSummaryCustomCaloriesPost}
+              />
+            </div>
           </>) : null}
 
             {/* Nutritional Value Management (Formerly Allergens) Section */}
@@ -8667,7 +8853,7 @@ Only output the raw valid JSON.`;
           </div>
 
           {/* Section 2: Expiry & Shelf Life */}
-          <div className="bg-white rounded-[2.5rem] border border-stone-100 shadow-sm p-8">
+          <div id="shelf-life-section" className="bg-white rounded-[2.5rem] border border-stone-100 shadow-sm p-8 transition-all duration-500">
             <div className="flex items-center justify-between mb-8">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 bg-amber-50 text-amber-600 rounded-2xl flex items-center justify-center border border-amber-100">
@@ -9292,7 +9478,7 @@ Only output the raw valid JSON.`;
           </div>
 
           {/* Nutrition Label Block - Integrated */}
-          <div className="bg-white rounded-[2.5rem] border border-stone-100 shadow-sm overflow-hidden group transition-all hover:shadow-xl hover:border-emerald-100">
+          <div id="preview-section" className="bg-white rounded-[2.5rem] border border-stone-100 shadow-sm overflow-hidden group transition-all hover:shadow-xl hover:border-emerald-100 transition-all duration-500">
             <div className="p-8 border-b border-stone-50">
               <div className="flex items-center justify-between mb-4">
                 <div>
@@ -9384,6 +9570,9 @@ Only output the raw valid JSON.`;
                 </div>
               )}
             </div>
+
+          </div>
+        </div>
 
           </div>
         </div>

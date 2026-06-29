@@ -9852,9 +9852,9 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
           </motion.div>
         </div>
 
-        {/* Side-by-Side: Audit Report and Label Explanation Panel (מדריך חוקי סימון תזונתי) */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 w-full max-w-7xl mx-auto mt-12 no-print">
-          {/* Column 1: Audit Report */}
+        {/* Vertical Stack: Audit Report followed by Label Explanation Panel (מדריך חוקי סימון תזונתי) */}
+        <div id="audit-report-section" className="flex flex-col gap-8 w-full max-w-7xl mx-auto mt-12 no-print transition-all duration-500 rounded-3xl">
+          {/* Audit Report */}
           {ingredients && ingredients.length > 0 && (
             <div className="w-full">
               <AuditReport 
@@ -9873,8 +9873,8 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
             </div>
           )}
 
-          {/* Column 2: Label Explanation Panel */}
-          <div className="w-full">
+          {/* Label Explanation Panel */}
+          <div className="w-full max-w-2xl mx-auto">
             <motion.div
               layoutId="regulation-guide-container"
               className="w-full bg-white rounded-[2rem] border border-stone-200 text-right shadow-sm overflow-hidden h-fit cursor-pointer group hover:border-emerald-200 transition-all"
