@@ -6224,6 +6224,17 @@ function App() {
 
           {activeTab === 'recipes' && (
             <div className="space-y-6">
+              {/* Recipes Tab Title & Explanation */}
+              <div className="border-b border-stone-200 pb-4">
+                <div className="flex items-center gap-2.5">
+                  <BookOpen className="w-6 h-6 text-emerald-600 shrink-0" />
+                  <h2 className="text-xl font-bold text-stone-900 font-sans">מנהל מתכונים</h2>
+                </div>
+                <p className="text-xs text-stone-500 mt-1.5 font-medium leading-relaxed">
+                  צור, ערוך ונהל את מתכוני הייצור והמוצרים שלך במערכת. חשב את הערכים התזונתיים המדויקים, הגדר תתי-מתכונים וייצא דוחות ייצור מתקדמים.
+                </p>
+              </div>
+
               {/* Recipes Tab Header */}
               <div className="flex flex-col gap-4 bg-white p-4 sm:p-5 rounded-3xl border border-stone-200 shadow-sm">
                 
