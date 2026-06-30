@@ -226,6 +226,26 @@
       },
       "required": ["recipeId", "title", "servingSizes", "selectedNutrients", "userId"]
     },
+    "Ticket": {
+      "title": "Ticket",
+      "description": "A support ticket submitted by a user about a specific recipe.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "recipeId": { "type": "string", "description": "The attached recipe ID" },
+        "recipeName": { "type": "string", "description": "Name of the attached recipe" },
+        "question": { "type": "string", "description": "The user's question" },
+        "status": { "type": "string", "enum": ["open", "closed"], "description": "Status of the ticket" },
+        "userId": { "type": "string", "description": "Creator user UID" },
+        "userEmail": { "type": "string", "description": "Creator user email" },
+        "userName": { "type": "string", "description": "Creator user name" },
+        "adminReply": { "type": "string", "description": "Reply from the manager/admin" },
+        "adminRepliedAt": { "type": "string", "format": "date-time", "description": "Timestamp of admin reply" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["recipeId", "recipeName", "question", "status", "userId", "userEmail", "userName", "createdAt"]
+    },
     "Declaration": {
       "title": "Declaration",
       "description": "Regulatory declarations, health claims, and warnings.",
@@ -310,6 +330,10 @@
     "/system_assets/{assetId}": {
       "schema": "SystemAsset",
       "description": "Collection of warning stickers and visual assets."
+    },
+    "/tickets/{ticketId}": {
+      "schema": "Ticket",
+      "description": "Collection of support tickets."
     }
   }
 }

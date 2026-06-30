@@ -211,7 +211,7 @@ export interface FoodCategory {
   evaporation_factor?: number; // Added for Water Loss calculation (0-1)
 }
 
-export type AppTab = 'dashboard' | 'recipes' | 'builder' | 'foods' | 'maintenance' | 'users' | 'settings' | 'help';
+export type AppTab = 'dashboard' | 'recipes' | 'builder' | 'foods' | 'maintenance' | 'users' | 'settings' | 'help' | 'tickets';
 
 export type PermissionType = 'none' | 'read' | 'write';
 

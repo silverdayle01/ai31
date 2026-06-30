@@ -124,6 +124,7 @@ import {
   ListOrdered,
   Folder,
   Hash,
+  MessageSquare,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { UsdaImportService } from './services/usda/usda-import-service';
@@ -156,6 +157,7 @@ import { FoodAdditivesManager } from './components/FoodAdditivesManager';
 import { FoodCategoriesManager } from './components/FoodCategoriesManager';
 import { AllergenManager } from './components/AllergenManager';
 import { DeclarationManager } from './components/DeclarationManager';
+import TicketsManager from './components/TicketsManager';
 import { FontMaintenance } from './components/FontMaintenance';
 import { MinimalMarkingMaintenance } from './components/MinimalMarkingMaintenance';
 import { SaaSSettings } from './components/SaaSSettings';
@@ -913,7 +915,7 @@ function App() {
   const [currentUserPermissions, setCurrentUserPermissions] = useState<UserPermissions>({
     dashboard: 'read',
     recipes: 'read',
-    foods: 'read',
+    foods: 'write',
     maintenance: 'read',
     users: 'none',
     settings: 'none',
@@ -1319,6 +1321,7 @@ function App() {
     { id: 'foods', label: 'מאגר רכיבים', icon: Database },
     { id: 'maintenance', label: 'תחזוקה', icon: Wrench },
     { id: 'users', label: 'ניהול משתמשים', icon: Users },
+    { id: 'tickets', label: 'פניות ותמיכה', icon: MessageSquare },
     { id: 'settings', label: 'הגדרות', icon: Settings },
     { id: 'help', label: 'עזרה', icon: Info },
   ] as { id: AppTab; label: string; icon: any }[];
@@ -1555,7 +1558,7 @@ function App() {
             } : {
               dashboard: 'read',
               recipes: 'read',
-              foods: 'read',
+              foods: 'write',
               maintenance: 'read',
               users: 'none',
               settings: 'read',
@@ -1595,7 +1598,7 @@ function App() {
               } : {
                 dashboard: 'read',
                 recipes: 'read',
-                foods: 'read',
+                foods: 'write',
                 maintenance: 'read',
                 users: 'none',
                 settings: 'read'
@@ -1692,7 +1695,7 @@ function App() {
         permissions: {
           dashboard: 'read',
           recipes: 'read',
-          foods: 'read',
+          foods: 'write',
           maintenance: 'read',
           users: 'none',
           settings: 'read'
@@ -6904,6 +6907,13 @@ function App() {
             isAdmin={isAdmin} 
             currentUserProfile={currentUserProfile}
             userRecipesCount={recipes.filter(r => r.userId === user?.uid).length}
+          />
+        )}
+
+        {activeTab === 'tickets' && (
+          <TicketsManager 
+            isAdmin={isAdmin} 
+            recipes={recipes}
           />
         )}
 

@@ -97,5 +97,8 @@ service cloud.firestore {
       allow read: if isEmailVerified();
       allow write: if isEmailVerified() && isGlobalAdmin();
     }
+    match /tickets/{id} {
+      allow read, write: if isEmailVerified();
+    }
   }
 }
