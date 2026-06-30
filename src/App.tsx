@@ -125,6 +125,8 @@ import {
   Folder,
   Hash,
   MessageSquare,
+  Clock,
+  Award,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { UsdaImportService } from './services/usda/usda-import-service';
@@ -161,6 +163,7 @@ import TicketsManager from './components/TicketsManager';
 import { FontMaintenance } from './components/FontMaintenance';
 import { MinimalMarkingMaintenance } from './components/MinimalMarkingMaintenance';
 import { SaaSSettings } from './components/SaaSSettings';
+import { PdfSpecUploader } from './components/PdfSpecUploader';
 import { ANNEX_II_ALLERGENS, INITIAL_ALLERGEN_KEYWORDS } from './constants/allergens';
 import { resolveLabelAllergenIds } from './components/NutritionLabel';
 import cookingFactorsJson from './constants/cooking_factors.json';
@@ -909,6 +912,85 @@ export default function AppWithErrorBoundary() {
   );
 }
 
+function StringListInput({
+  label,
+  placeholder,
+  values = [],
+  onChange,
+  icon: Icon
+}: {
+  label: string;
+  placeholder: string;
+  values: string[];
+  onChange: (newValues: string[]) => void;
+  icon?: any;
+}) {
+  const [input, setInput] = useState('');
+
+  const handleAdd = () => {
+    if (input.trim() && !values.includes(input.trim())) {
+      onChange([...values, input.trim()]);
+      setInput('');
+    }
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      handleAdd();
+    }
+  };
+
+  const handleRemove = (index: number) => {
+    onChange(values.filter((_, i) => i !== index));
+  };
+
+  return (
+    <div className="space-y-2">
+      <label className="block text-xs font-black text-stone-500 uppercase tracking-widest px-1 flex items-center gap-1">
+        {Icon && <Icon className="w-3.5 h-3.5 text-stone-400" />}
+        {label}
+      </label>
+      <div className="flex gap-2">
+        <input
+          type="text"
+          value={input}
+          onChange={e => setInput(e.target.value)}
+          onKeyDown={handleKeyDown}
+          placeholder={placeholder}
+          className="flex-1 px-4 py-2.5 bg-stone-50 border border-stone-200 rounded-xl focus:bg-white focus:border-emerald-500/30 focus:ring-4 focus:ring-emerald-500/5 outline-none transition-all text-sm font-semibold text-stone-800 placeholder:text-stone-300"
+        />
+        <button
+          type="button"
+          onClick={handleAdd}
+          className="p-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-xl transition-all cursor-pointer border border-emerald-100 flex items-center justify-center shrink-0"
+        >
+          <Plus className="w-5 h-5" />
+        </button>
+      </div>
+      {values && values.length > 0 && (
+        <div className="flex flex-wrap gap-1.5 pt-1.5">
+          {values.map((val, idx) => (
+            <span
+              key={idx}
+              className="inline-flex items-center gap-1 px-2.5 py-1 bg-stone-100 border border-stone-200 hover:border-stone-300 text-stone-700 text-xs font-black rounded-lg transition-all"
+            >
+              {val}
+              <button
+                type="button"
+                onClick={() => handleRemove(idx)}
+                className="hover:bg-stone-200 p-0.5 rounded text-stone-400 hover:text-stone-700 transition-colors shrink-0"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function App() {
   const [user, setUser] = useState<User | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
@@ -919,12 +1001,15 @@ function App() {
     maintenance: 'read',
     users: 'none',
     settings: 'none',
-    help: 'read'
+    help: 'read',
+    tickets: 'write'
   });
   const [currentUserProfile, setCurrentUserProfile] = useState<SystemUser | null>(null);
 
   const hasPermission = (module: keyof UserPermissions, type: 'read' | 'write' = 'read') => {
     if (isAdmin) return true;
+    if (module === 'foods') return true; // הוספת רכיב מוצגת ושמושית לכל המשתמשים
+    if (!currentUserPermissions) return false;
     const perm = currentUserPermissions[module];
     if (perm === 'none') return false;
     if (type === 'write') return perm === 'write';
@@ -1498,7 +1583,14 @@ function App() {
     containsAllergens: [] as string[],
     mayContainAllergens: [] as string[],
     isPublic: false,
-    sharedWith: [] as string[]
+    sharedWith: [] as string[],
+    countryOfOrigin: '',
+    physicalChemicalProps: [] as string[],
+    microbiologicalLimits: [] as string[],
+    shelfLifeDuration: '' as string | number,
+    shelfLifeUnit: 'days' as 'days' | 'months',
+    foodCertifications: [] as string[],
+    foodDeclarations: [] as string[]
   });
 
   const calculatedSubNutrients = useMemo(() => {
@@ -1554,7 +1646,8 @@ function App() {
               maintenance: 'write',
               users: 'write',
               settings: 'write',
-              help: 'write'
+              help: 'write',
+              tickets: 'write'
             } : {
               dashboard: 'read',
               recipes: 'read',
@@ -1562,7 +1655,8 @@ function App() {
               maintenance: 'read',
               users: 'none',
               settings: 'read',
-              help: 'read'
+              help: 'read',
+              tickets: 'write'
             };
 
             await setDoc(userDocRef, {
@@ -1594,14 +1688,18 @@ function App() {
                 foods: 'write',
                 maintenance: 'write',
                 users: 'write',
-                settings: 'write'
+                settings: 'write',
+                help: 'write',
+                tickets: 'write'
               } : {
                 dashboard: 'read',
                 recipes: 'read',
                 foods: 'write',
                 maintenance: 'read',
                 users: 'none',
-                settings: 'read'
+                settings: 'read',
+                help: 'read',
+                tickets: 'write'
               };
               setCurrentUserPermissions(updates.permissions);
             } else {
@@ -1698,7 +1796,9 @@ function App() {
           foods: 'write',
           maintenance: 'read',
           users: 'none',
-          settings: 'read'
+          settings: 'read',
+          help: 'read',
+          tickets: 'write'
         },
         createdAt: serverTimestamp(),
         lastLogin: null
@@ -3246,7 +3346,21 @@ function App() {
           nutrients_summary: nutrientsSummary,
           servings,
           contains_allergens: formData.containsAllergens || [],
-          may_contain_allergens: formData.mayContainAllergens || []
+          may_contain_allergens: formData.mayContainAllergens || [],
+          countryOfOrigin: formData.countryOfOrigin || '',
+          country_of_origin: formData.countryOfOrigin || '',
+          physicalChemicalProps: formData.physicalChemicalProps || [],
+          physical_chemical_props: formData.physicalChemicalProps || [],
+          microbiologicalLimits: formData.microbiologicalLimits || [],
+          microbiological_limits: formData.microbiologicalLimits || [],
+          shelfLifeDuration: formData.shelfLifeDuration !== '' ? Number(formData.shelfLifeDuration) : null,
+          shelf_life_duration: formData.shelfLifeDuration !== '' ? Number(formData.shelfLifeDuration) : null,
+          shelfLifeUnit: formData.shelfLifeUnit || 'days',
+          shelf_life_unit: formData.shelfLifeUnit || 'days',
+          foodCertifications: formData.foodCertifications || [],
+          food_certifications: formData.foodCertifications || [],
+          foodDeclarations: formData.foodDeclarations || [],
+          food_declarations: formData.foodDeclarations || []
         };
 
         // 4. Upsert food
@@ -3300,7 +3414,14 @@ function App() {
             mayContainAllergens: foodData.may_contain_allergens,
             isPublic: foodData.isPublic || false,
             sharedWith: foodData.sharedWith || [],
-            userId: foodData.userId || null
+            userId: foodData.userId || null,
+            countryOfOrigin: foodData.countryOfOrigin,
+            physicalChemicalProps: foodData.physicalChemicalProps,
+            microbiologicalLimits: foodData.microbiologicalLimits,
+            shelfLifeDuration: foodData.shelfLifeDuration !== null ? foodData.shelfLifeDuration : undefined,
+            shelfLifeUnit: foodData.shelfLifeUnit,
+            foodCertifications: foodData.foodCertifications,
+            foodDeclarations: foodData.foodDeclarations
           };
           setNewlyCreatedFoodForRecipe(newFood);
         }
@@ -3386,6 +3507,13 @@ function App() {
     if ((currentData.barcode || '') !== (initialData.barcode || '')) return true;
     if (!!currentData.calculateNutrientsFromSubIngredients !== !!initialData.calculateNutrientsFromSubIngredients) return true;
     if (!!currentData.isPublic !== !!initialData.isPublic) return true;
+    if ((currentData.countryOfOrigin || '') !== (initialData.countryOfOrigin || '')) return true;
+    if ((currentData.shelfLifeDuration || '') !== (initialData.shelfLifeDuration || '')) return true;
+    if ((currentData.shelfLifeUnit || 'days') !== (initialData.shelfLifeUnit || 'days')) return true;
+    if (JSON.stringify(currentData.physicalChemicalProps || []) !== JSON.stringify(initialData.physicalChemicalProps || [])) return true;
+    if (JSON.stringify(currentData.microbiologicalLimits || []) !== JSON.stringify(initialData.microbiologicalLimits || [])) return true;
+    if (JSON.stringify(currentData.foodCertifications || []) !== JSON.stringify(initialData.foodCertifications || [])) return true;
+    if (JSON.stringify(currentData.foodDeclarations || []) !== JSON.stringify(initialData.foodDeclarations || [])) return true;
     
     // Compare nutrients
     const currentNutrients = currentData.nutrients || {};
@@ -3470,7 +3598,14 @@ function App() {
         containsAllergens: food.containsAllergens || [],
         mayContainAllergens: food.mayContainAllergens || [],
         isPublic: food.isPublic || false,
-        sharedWith: food.sharedWith || []
+        sharedWith: food.sharedWith || [],
+        countryOfOrigin: food.countryOfOrigin || '',
+        physicalChemicalProps: food.physicalChemicalProps || [],
+        microbiologicalLimits: food.microbiologicalLimits || [],
+        shelfLifeDuration: food.shelfLifeDuration !== undefined ? food.shelfLifeDuration : '',
+        shelfLifeUnit: food.shelfLifeUnit || 'days',
+        foodCertifications: food.foodCertifications || [],
+        foodDeclarations: food.foodDeclarations || []
       };
     } else {
       setCustomNutrientMetadata({});
@@ -3503,7 +3638,14 @@ function App() {
         containsAllergens: [] as string[],
         mayContainAllergens: [] as string[],
         isPublic: false,
-        sharedWith: [] as string[]
+        sharedWith: [] as string[],
+        countryOfOrigin: '',
+        physicalChemicalProps: [] as string[],
+        microbiologicalLimits: [] as string[],
+        shelfLifeDuration: '',
+        shelfLifeUnit: 'days',
+        foodCertifications: [] as string[],
+        foodDeclarations: [] as string[]
       };
     }
     setShowAddNutrientForm(false);
@@ -5892,7 +6034,7 @@ function App() {
                                 <Share2 className="w-3.5 h-3.5" />
                               </button>
                             )}
-                            {hasPermission('foods', 'write') && (
+                            {hasPermission('foods', 'write') && (isAdmin || food.userId === user?.uid) && (
                               <button 
                                 onClick={(e) => {
                                   e.stopPropagation();
@@ -6178,7 +6320,7 @@ function App() {
                                       <Share2 className="w-4 h-4" />
                                     </button>
                                   )}
-                                  {hasPermission('foods', 'write') && (
+                                  {hasPermission('foods', 'write') && (isAdmin || food.userId === user?.uid) && (
                                     <button
                                       onClick={(e) => {
                                         e.stopPropagation();
@@ -7029,6 +7171,7 @@ function App() {
                     { id: 'foods', label: 'מאגר רכיבים', icon: Database },
                     { id: 'maintenance', label: 'תחזוקה', icon: Wrench },
                     { id: 'users', label: 'ניהול משתמשים', icon: Users },
+                    { id: 'tickets', label: 'פניות ותמיכה', icon: MessageSquare },
                     { id: 'settings', label: 'הגדרות', icon: Settings },
                     { id: 'help', label: 'עזרה', icon: Info },
                   ].map((module) => {
@@ -7066,6 +7209,7 @@ function App() {
                                   newPerms.users = newPerms.users || 'none';
                                   newPerms.settings = newPerms.settings || 'none';
                                   newPerms.help = newPerms.help || 'read';
+                                  newPerms.tickets = newPerms.tickets || 'write';
                                 }
                                 newPerms[module.id as keyof UserPermissions] = p;
                                 setUserToEditPermissions({ ...userToEditPermissions, permissions: newPerms });
@@ -7863,6 +8007,48 @@ function App() {
               {isEditMode ? (
                 <form onSubmit={handleSubmit} className="flex flex-col overflow-hidden h-full">
                   <div className="p-8 space-y-10 overflow-y-auto flex-1">
+                    {!editingFood && (
+                      <div className="space-y-4 mb-6">
+                        <div className="flex items-center gap-2">
+                          <div className="w-1.5 h-6 bg-blue-500 rounded-full" />
+                          <h3 className="text-lg font-black text-stone-900">ייבוא מהיר ממפרט רכיב</h3>
+                        </div>
+                        <PdfSpecUploader 
+                          onParsed={(parsedData) => {
+                            setFormData(prev => {
+                              const updatedNutrients = { ...prev.nutrients };
+                              if (parsedData.nutrients) {
+                                Object.entries(parsedData.nutrients).forEach(([key, value]) => {
+                                  if (value !== undefined && value !== null) {
+                                    updatedNutrients[key] = String(value);
+                                  }
+                                });
+                              }
+                              return {
+                                ...prev,
+                                nameHe: parsedData.nameHe || prev.nameHe,
+                                nameEn: parsedData.nameEn || prev.nameEn,
+                                brand: parsedData.brand || prev.brand,
+                                barcode: parsedData.barcode || prev.barcode,
+                                descriptionHe: parsedData.descriptionHe || prev.descriptionHe,
+                                description: parsedData.descriptionHe || prev.descriptionHe,
+                                ingredientsText: parsedData.ingredientsText || prev.ingredientsText,
+                                countryOfOrigin: parsedData.countryOfOrigin || prev.countryOfOrigin,
+                                shelfLifeDuration: parsedData.shelfLifeDuration || prev.shelfLifeDuration,
+                                shelfLifeUnit: parsedData.shelfLifeUnit || prev.shelfLifeUnit || 'days',
+                                containsAllergens: parsedData.containsAllergens || prev.containsAllergens,
+                                mayContainAllergens: parsedData.mayContainAllergens || prev.mayContainAllergens,
+                                physicalChemicalProps: parsedData.physicalChemicalProps || prev.physicalChemicalProps,
+                                microbiologicalLimits: parsedData.microbiologicalLimits || prev.microbiologicalLimits,
+                                foodCertifications: parsedData.foodCertifications || prev.foodCertifications,
+                                foodDeclarations: parsedData.foodDeclarations || prev.foodDeclarations,
+                                nutrients: updatedNutrients
+                              };
+                            });
+                          }}
+                        />
+                      </div>
+                    )}
                     {/* Basic Info Section */}
                     <div className="space-y-6">
                       <div className="flex items-center gap-2 mb-4">
@@ -8003,6 +8189,21 @@ function App() {
                           />
                         </div>
 
+                        {/* Country of Origin */}
+                        <div className="group font-bold">
+                          <label className="block text-xs font-black text-stone-400 uppercase tracking-widest mb-2 px-1 flex items-center gap-1.5">
+                            <Globe className="w-3.5 h-3.5 text-stone-400" />
+                            ארץ ייצור
+                          </label>
+                          <input
+                            type="text"
+                            value={formData.countryOfOrigin || ''}
+                            onChange={e => setFormData({ ...formData, countryOfOrigin: e.target.value })}
+                            className="w-full px-5 py-4 bg-stone-50 border-2 border-transparent rounded-[1.25rem] focus:bg-white focus:border-emerald-500/20 focus:ring-4 focus:ring-emerald-500/5 outline-none transition-all font-bold text-stone-800 placeholder:text-stone-300"
+                            placeholder="לדוגמה: ישראל, גרמניה (אופציונלי)"
+                          />
+                        </div>
+
                         <div className="group font-bold">
                           <label className="block text-xs font-black text-stone-400 uppercase tracking-widest mb-2 px-1">שם חומר גלם אצל היצרן</label>
                           <input
@@ -8022,6 +8223,88 @@ function App() {
                             onChange={e => setFormData({ ...formData, manufacturerSku: e.target.value })}
                             className="w-full px-5 py-4 bg-stone-50 border-2 border-transparent rounded-[1.25rem] focus:bg-white focus:border-emerald-500/20 focus:ring-4 focus:ring-emerald-500/5 outline-none transition-all font-bold text-stone-800 placeholder:text-stone-300 font-mono"
                             placeholder="מקט אצל היצרן (אופציונלי)"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Extended Info Section */}
+                    <div className="space-y-6">
+                      <div className="flex items-center gap-2 mb-4">
+                        <div className="w-1.5 h-6 bg-blue-500 rounded-full" />
+                        <h3 className="text-lg font-black text-stone-900">מדדים, מאפיינים ותעודות</h3>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-6 bg-stone-50 p-6 rounded-[2.5rem] border border-stone-100">
+                        {/* Shelf Life */}
+                        <div className="group font-bold">
+                          <label className="block text-xs font-black text-stone-500 uppercase tracking-widest mb-2 px-1 flex items-center gap-1">
+                            <Clock className="w-3.5 h-3.5 text-stone-400" />
+                            חיי מדף
+                          </label>
+                          <div className="flex gap-2">
+                            <input
+                              type="number"
+                              min="0"
+                              value={formData.shelfLifeDuration || ''}
+                              onChange={e => setFormData({ ...formData, shelfLifeDuration: e.target.value })}
+                              className="flex-1 px-5 py-4 bg-white border border-stone-200 rounded-[1.25rem] focus:border-emerald-500/30 focus:ring-4 focus:ring-emerald-500/5 outline-none transition-all font-bold text-stone-850 placeholder:text-stone-300"
+                              placeholder="כמות (אופציונלי)"
+                            />
+                            <select
+                              value={formData.shelfLifeUnit || 'days'}
+                              onChange={e => setFormData({ ...formData, shelfLifeUnit: e.target.value as any })}
+                              className="px-4 py-4 bg-white border border-stone-200 rounded-[1.25rem] focus:border-emerald-500/30 focus:ring-4 focus:ring-emerald-500/5 outline-none transition-all font-bold text-stone-850 cursor-pointer"
+                            >
+                              <option value="days">ימים</option>
+                              <option value="months">חודשים</option>
+                            </select>
+                          </div>
+                        </div>
+
+                        <div className="md:col-span-2 border-t border-stone-200/50 my-2" />
+
+                        {/* Physical Chemical Props */}
+                        <div className="md:col-span-2">
+                          <StringListInput
+                            label="מדדים פיזיקליים וכימיים"
+                            placeholder="הזן מדד (לדוגמה: pH 4.5, לחות עד 15%) ולחץ +"
+                            values={formData.physicalChemicalProps || []}
+                            onChange={newVals => setFormData({ ...formData, physicalChemicalProps: newVals })}
+                            icon={Activity}
+                          />
+                        </div>
+
+                        {/* Microbiological Limits */}
+                        <div className="md:col-span-2">
+                          <StringListInput
+                            label="מגבלות מיקרוביולוגיות"
+                            placeholder="הזן מגבלה (לדוגמה: סלמונלה - שלילי) ולחץ +"
+                            values={formData.microbiologicalLimits || []}
+                            onChange={newVals => setFormData({ ...formData, microbiologicalLimits: newVals })}
+                            icon={ShieldAlert}
+                          />
+                        </div>
+
+                        {/* Certifications */}
+                        <div className="md:col-span-2">
+                          <StringListInput
+                            label="הסמכות (Certifications)"
+                            placeholder="הזן הסמכה (לדוגמה: ISO 22000, HACCP, GMP) ולחץ +"
+                            values={formData.foodCertifications || []}
+                            onChange={newVals => setFormData({ ...formData, foodCertifications: newVals })}
+                            icon={Award}
+                          />
+                        </div>
+
+                        {/* Declarations */}
+                        <div className="md:col-span-2">
+                          <StringListInput
+                            label="הצהרות (Declarations)"
+                            placeholder="הזן הצהרה (לדוגמה: ללא גלוטן, טבעוני, Non-GMO) ולחץ +"
+                            values={formData.foodDeclarations || []}
+                            onChange={newVals => setFormData({ ...formData, foodDeclarations: newVals })}
+                            icon={FileText}
                           />
                         </div>
                       </div>
@@ -8621,6 +8904,12 @@ function App() {
                               {editingFood.brand}
                             </span>
                           )}
+                          {editingFood?.countryOfOrigin && (
+                            <span className="px-4 py-2 bg-orange-50 text-orange-700 rounded-xl text-xs font-black uppercase tracking-widest border border-orange-100 flex items-center gap-1.5">
+                              <Globe className="w-3.5 h-3.5 text-orange-500" />
+                              ארץ ייצור: {editingFood.countryOfOrigin}
+                            </span>
+                          )}
                           {(editingFood?.sourceRecordId || editingFood?.id) && (
                             <span className={`px-4 py-2 ${
                               editingFood.dataType === 'recipe' || editingFood.dataType === 'Composite' || editingFood.source === 'recipe'
@@ -8689,6 +8978,97 @@ function App() {
                             <p className="text-xs text-stone-400 font-black">לא סומנו אלרגנים עבור רכיב זה</p>
                           )}
                         </div>
+
+                        {/* Extended characteristics and quality parameters display block */}
+                        {((editingFood?.shelfLifeDuration !== undefined && editingFood?.shelfLifeDuration !== null && String(editingFood.shelfLifeDuration) !== '') ||
+                          (editingFood?.physicalChemicalProps && editingFood.physicalChemicalProps.length > 0) ||
+                          (editingFood?.microbiologicalLimits && editingFood.microbiologicalLimits.length > 0) ||
+                          (editingFood?.foodCertifications && editingFood.foodCertifications.length > 0) ||
+                          (editingFood?.foodDeclarations && editingFood.foodDeclarations.length > 0)) && (
+                          <div className="space-y-4 bg-stone-50 border border-stone-100 p-5 rounded-[1.5rem] mt-4">
+                            <h4 className="text-xs font-black text-stone-500 uppercase tracking-widest flex items-center gap-1.5">
+                              <Award className="w-3.5 h-3.5 text-stone-400" />
+                              מדדים ותעודות איכות
+                            </h4>
+                            <div className="grid grid-cols-1 gap-3.5 text-xs font-sans">
+                              {editingFood?.shelfLifeDuration !== undefined && editingFood?.shelfLifeDuration !== null && String(editingFood.shelfLifeDuration) !== '' && (
+                                <div className="flex justify-between items-center py-1 border-b border-stone-200/40">
+                                  <span className="font-bold text-stone-400 flex items-center gap-1">
+                                    <Clock className="w-3.5 h-3.5" />
+                                    חיי מדף
+                                  </span>
+                                  <span className="font-black text-stone-800">
+                                    {editingFood.shelfLifeDuration} {editingFood.shelfLifeUnit === 'months' ? 'חודשים' : 'ימים'}
+                                  </span>
+                                </div>
+                              )}
+
+                              {editingFood?.physicalChemicalProps && editingFood.physicalChemicalProps.length > 0 && (
+                                <div className="py-1 border-b border-stone-200/40 space-y-1.5">
+                                  <span className="font-bold text-stone-400 flex items-center gap-1">
+                                    <Activity className="w-3.5 h-3.5" />
+                                    מדדים פיזיקליים וכימיים
+                                  </span>
+                                  <div className="flex flex-wrap gap-1">
+                                    {editingFood.physicalChemicalProps.map((val, idx) => (
+                                      <span key={idx} className="px-2 py-1 bg-white border border-stone-150 rounded-lg font-bold text-stone-700">
+                                        {val}
+                                      </span>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+
+                              {editingFood?.microbiologicalLimits && editingFood.microbiologicalLimits.length > 0 && (
+                                <div className="py-1 border-b border-stone-200/40 space-y-1.5">
+                                  <span className="font-bold text-stone-400 flex items-center gap-1">
+                                    <ShieldAlert className="w-3.5 h-3.5" />
+                                    מגבלות מיקרוביולוגיות
+                                  </span>
+                                  <div className="flex flex-wrap gap-1">
+                                    {editingFood.microbiologicalLimits.map((val, idx) => (
+                                      <span key={idx} className="px-2 py-1 bg-white border border-stone-150 rounded-lg font-bold text-stone-700">
+                                        {val}
+                                      </span>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+
+                              {editingFood?.foodCertifications && editingFood.foodCertifications.length > 0 && (
+                                <div className="py-1 border-b border-stone-200/40 space-y-1.5">
+                                  <span className="font-bold text-stone-400 flex items-center gap-1">
+                                    <Award className="w-3.5 h-3.5" />
+                                    הסמכות
+                                  </span>
+                                  <div className="flex flex-wrap gap-1">
+                                    {editingFood.foodCertifications.map((val, idx) => (
+                                      <span key={idx} className="px-2 py-1 bg-emerald-50 border border-emerald-150/50 rounded-lg font-black text-emerald-800">
+                                        {val}
+                                      </span>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+
+                              {editingFood?.foodDeclarations && editingFood.foodDeclarations.length > 0 && (
+                                <div className="py-1 space-y-1.5">
+                                  <span className="font-bold text-stone-400 flex items-center gap-1">
+                                    <FileText className="w-3.5 h-3.5" />
+                                    הצהרות
+                                  </span>
+                                  <div className="flex flex-wrap gap-1">
+                                    {editingFood.foodDeclarations.map((val, idx) => (
+                                      <span key={idx} className="px-2 py-1 bg-blue-50 border border-blue-150/50 rounded-lg font-black text-blue-800">
+                                        {val}
+                                      </span>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        )}
                       </div>
 
                       <div className="bg-gradient-to-br from-emerald-800 to-emerald-950 rounded-[2rem] p-8 text-white shadow-2xl relative overflow-hidden">
@@ -8786,7 +9166,7 @@ function App() {
                     >
                       סגור
                     </button>
-                    {hasPermission('foods', 'write') && (
+                    {hasPermission('foods', 'write') && (isAdmin || !editingFood || editingFood.userId === user?.uid) && (
                       <button
                         onClick={() => setIsEditMode(true)}
                         className="px-12 py-4 bg-stone-900 text-white font-black rounded-[1.25rem] hover:bg-stone-800 transition-all shadow-xl shadow-stone-200 flex items-center gap-3 text-sm uppercase tracking-widest cursor-pointer font-sans"
@@ -9028,6 +9408,48 @@ function App() {
               {isEditMode ? (
                 <form onSubmit={handleSubmit} className="flex flex-col overflow-hidden h-full">
                   <div className="p-8 space-y-10 overflow-y-auto flex-1 text-right" dir="rtl">
+                    {!editingFood && (
+                      <div className="space-y-4 mb-6">
+                        <div className="flex items-center gap-2">
+                          <div className="w-1.5 h-6 bg-blue-500 rounded-full" />
+                          <h3 className="text-lg font-black text-stone-900 text-right">ייבוא מהיר ממפרט רכיב</h3>
+                        </div>
+                        <PdfSpecUploader 
+                          onParsed={(parsedData) => {
+                            setFormData(prev => {
+                              const updatedNutrients = { ...prev.nutrients };
+                              if (parsedData.nutrients) {
+                                Object.entries(parsedData.nutrients).forEach(([key, value]) => {
+                                  if (value !== undefined && value !== null) {
+                                    updatedNutrients[key] = String(value);
+                                  }
+                                });
+                              }
+                              return {
+                                ...prev,
+                                nameHe: parsedData.nameHe || prev.nameHe,
+                                nameEn: parsedData.nameEn || prev.nameEn,
+                                brand: parsedData.brand || prev.brand,
+                                barcode: parsedData.barcode || prev.barcode,
+                                descriptionHe: parsedData.descriptionHe || prev.descriptionHe,
+                                description: parsedData.descriptionHe || prev.descriptionHe,
+                                ingredientsText: parsedData.ingredientsText || prev.ingredientsText,
+                                countryOfOrigin: parsedData.countryOfOrigin || prev.countryOfOrigin,
+                                shelfLifeDuration: parsedData.shelfLifeDuration || prev.shelfLifeDuration,
+                                shelfLifeUnit: parsedData.shelfLifeUnit || prev.shelfLifeUnit || 'days',
+                                containsAllergens: parsedData.containsAllergens || prev.containsAllergens,
+                                mayContainAllergens: parsedData.mayContainAllergens || prev.mayContainAllergens,
+                                physicalChemicalProps: parsedData.physicalChemicalProps || prev.physicalChemicalProps,
+                                microbiologicalLimits: parsedData.microbiologicalLimits || prev.microbiologicalLimits,
+                                foodCertifications: parsedData.foodCertifications || prev.foodCertifications,
+                                foodDeclarations: parsedData.foodDeclarations || prev.foodDeclarations,
+                                nutrients: updatedNutrients
+                              };
+                            });
+                          }}
+                        />
+                      </div>
+                    )}
                     {/* Basic Info Section */}
                     <div className="space-y-6">
                       <div className="flex items-center gap-2 mb-4">
@@ -9168,6 +9590,21 @@ function App() {
                           />
                         </div>
 
+                        {/* Country of Origin */}
+                        <div className="group font-bold">
+                          <label className="block text-xs font-black text-stone-400 uppercase tracking-widest mb-2 px-1 flex items-center gap-1.5 text-right">
+                            <Globe className="w-3.5 h-3.5 text-stone-400" />
+                            ארץ ייצור
+                          </label>
+                          <input
+                            type="text"
+                            value={formData.countryOfOrigin || ''}
+                            onChange={e => setFormData({ ...formData, countryOfOrigin: e.target.value })}
+                            className="w-full px-5 py-4 bg-stone-50 border-2 border-transparent rounded-[1.25rem] focus:bg-white focus:border-emerald-500/20 focus:ring-4 focus:ring-emerald-500/5 outline-none transition-all font-bold text-stone-800 placeholder:text-stone-300 text-right"
+                            placeholder="לדוגמה: ישראל, גרמניה (אופציונלי)"
+                          />
+                        </div>
+
                         <div className="group font-bold">
                           <label className="block text-xs font-black text-stone-400 uppercase tracking-widest mb-2 px-1">שם חומר גלם אצל היצרן</label>
                           <input
@@ -9187,6 +9624,88 @@ function App() {
                             onChange={e => setFormData({ ...formData, manufacturerSku: e.target.value })}
                             className="w-full px-5 py-4 bg-stone-50 border-2 border-transparent rounded-[1.25rem] focus:bg-white focus:border-emerald-500/20 focus:ring-4 focus:ring-emerald-500/5 outline-none transition-all font-bold text-stone-800 placeholder:text-stone-300 font-mono text-right"
                             placeholder="מקט אצל היצרן (אופציונלי)"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Extended Info Section */}
+                    <div className="space-y-6">
+                      <div className="flex items-center gap-2 mb-4">
+                        <div className="w-1.5 h-6 bg-blue-500 rounded-full" />
+                        <h3 className="text-lg font-black text-stone-900">מדדים, מאפיינים ותעודות</h3>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-6 bg-stone-50 p-6 rounded-[2.5rem] border border-stone-100">
+                        {/* Shelf Life */}
+                        <div className="group font-bold">
+                          <label className="block text-xs font-black text-stone-500 uppercase tracking-widest mb-2 px-1 flex items-center gap-1">
+                            <Clock className="w-3.5 h-3.5 text-stone-400" />
+                            חיי מדף
+                          </label>
+                          <div className="flex gap-2">
+                            <input
+                              type="number"
+                              min="0"
+                              value={formData.shelfLifeDuration || ''}
+                              onChange={e => setFormData({ ...formData, shelfLifeDuration: e.target.value })}
+                              className="flex-1 px-5 py-4 bg-white border border-stone-200 rounded-[1.25rem] focus:border-emerald-500/30 focus:ring-4 focus:ring-emerald-500/5 outline-none transition-all font-bold text-stone-850 placeholder:text-stone-300"
+                              placeholder="כמות (אופציונלי)"
+                            />
+                            <select
+                              value={formData.shelfLifeUnit || 'days'}
+                              onChange={e => setFormData({ ...formData, shelfLifeUnit: e.target.value as any })}
+                              className="px-4 py-4 bg-white border border-stone-200 rounded-[1.25rem] focus:border-emerald-500/30 focus:ring-4 focus:ring-emerald-500/5 outline-none transition-all font-bold text-stone-850 cursor-pointer"
+                            >
+                              <option value="days">ימים</option>
+                              <option value="months">חודשים</option>
+                            </select>
+                          </div>
+                        </div>
+
+                        <div className="md:col-span-2 border-t border-stone-200/50 my-2" />
+
+                        {/* Physical Chemical Props */}
+                        <div className="md:col-span-2">
+                          <StringListInput
+                            label="מדדים פיזיקליים וכימיים"
+                            placeholder="הזן מדד (לדוגמה: pH 4.5, לחות עד 15%) ולחץ +"
+                            values={formData.physicalChemicalProps || []}
+                            onChange={newVals => setFormData({ ...formData, physicalChemicalProps: newVals })}
+                            icon={Activity}
+                          />
+                        </div>
+
+                        {/* Microbiological Limits */}
+                        <div className="md:col-span-2">
+                          <StringListInput
+                            label="מגבלות מיקרוביולוגיות"
+                            placeholder="הזן מגבלה (לדוגמה: סלמונלה - שלילי) ולחץ +"
+                            values={formData.microbiologicalLimits || []}
+                            onChange={newVals => setFormData({ ...formData, microbiologicalLimits: newVals })}
+                            icon={ShieldAlert}
+                          />
+                        </div>
+
+                        {/* Certifications */}
+                        <div className="md:col-span-2">
+                          <StringListInput
+                            label="הסמכות (Certifications)"
+                            placeholder="הזן הסמכה (לדוגמה: ISO 22000, HACCP, GMP) ולחץ +"
+                            values={formData.foodCertifications || []}
+                            onChange={newVals => setFormData({ ...formData, foodCertifications: newVals })}
+                            icon={Award}
+                          />
+                        </div>
+
+                        {/* Declarations */}
+                        <div className="md:col-span-2">
+                          <StringListInput
+                            label="הצהרות (Declarations)"
+                            placeholder="הזן הצהרה (לדוגמה: ללא גלוטן, טבעוני, Non-GMO) ולחץ +"
+                            values={formData.foodDeclarations || []}
+                            onChange={newVals => setFormData({ ...formData, foodDeclarations: newVals })}
+                            icon={FileText}
                           />
                         </div>
                       </div>
@@ -9786,6 +10305,12 @@ function App() {
                               {editingFood.brand}
                             </span>
                           )}
+                          {editingFood?.countryOfOrigin && (
+                            <span className="px-4 py-2 bg-orange-50 text-orange-700 rounded-xl text-xs font-black uppercase tracking-widest border border-orange-100 flex items-center gap-1.5">
+                              <Globe className="w-3.5 h-3.5 text-orange-500" />
+                              ארץ ייצור: {editingFood.countryOfOrigin}
+                            </span>
+                          )}
                           {(editingFood?.sourceRecordId || editingFood?.id) && (
                             <span className={`px-4 py-2 ${
                               editingFood.dataType === 'recipe' || editingFood.dataType === 'Composite' || editingFood.source === 'recipe'
@@ -9854,6 +10379,97 @@ function App() {
                             <p className="text-xs text-stone-400 font-black">לא סומנו אלרגנים עבור רכיב זה</p>
                           )}
                         </div>
+
+                        {/* Extended characteristics and quality parameters display block */}
+                        {((editingFood?.shelfLifeDuration !== undefined && editingFood?.shelfLifeDuration !== null && String(editingFood.shelfLifeDuration) !== '') ||
+                          (editingFood?.physicalChemicalProps && editingFood.physicalChemicalProps.length > 0) ||
+                          (editingFood?.microbiologicalLimits && editingFood.microbiologicalLimits.length > 0) ||
+                          (editingFood?.foodCertifications && editingFood.foodCertifications.length > 0) ||
+                          (editingFood?.foodDeclarations && editingFood.foodDeclarations.length > 0)) && (
+                          <div className="space-y-4 bg-stone-50 border border-stone-100 p-5 rounded-[1.5rem] mt-4">
+                            <h4 className="text-xs font-black text-stone-500 uppercase tracking-widest flex items-center gap-1.5">
+                              <Award className="w-3.5 h-3.5 text-stone-400" />
+                              מדדים ותעודות איכות
+                            </h4>
+                            <div className="grid grid-cols-1 gap-3.5 text-xs font-sans">
+                              {editingFood?.shelfLifeDuration !== undefined && editingFood?.shelfLifeDuration !== null && String(editingFood.shelfLifeDuration) !== '' && (
+                                <div className="flex justify-between items-center py-1 border-b border-stone-200/40">
+                                  <span className="font-bold text-stone-400 flex items-center gap-1">
+                                    <Clock className="w-3.5 h-3.5" />
+                                    חיי מדף
+                                  </span>
+                                  <span className="font-black text-stone-800">
+                                    {editingFood.shelfLifeDuration} {editingFood.shelfLifeUnit === 'months' ? 'חודשים' : 'ימים'}
+                                  </span>
+                                </div>
+                              )}
+
+                              {editingFood?.physicalChemicalProps && editingFood.physicalChemicalProps.length > 0 && (
+                                <div className="py-1 border-b border-stone-200/40 space-y-1.5">
+                                  <span className="font-bold text-stone-400 flex items-center gap-1">
+                                    <Activity className="w-3.5 h-3.5" />
+                                    מדדים פיזיקליים וכימיים
+                                  </span>
+                                  <div className="flex flex-wrap gap-1">
+                                    {editingFood.physicalChemicalProps.map((val, idx) => (
+                                      <span key={idx} className="px-2 py-1 bg-white border border-stone-150 rounded-lg font-bold text-stone-700">
+                                        {val}
+                                      </span>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+
+                              {editingFood?.microbiologicalLimits && editingFood.microbiologicalLimits.length > 0 && (
+                                <div className="py-1 border-b border-stone-200/40 space-y-1.5">
+                                  <span className="font-bold text-stone-400 flex items-center gap-1">
+                                    <ShieldAlert className="w-3.5 h-3.5" />
+                                    מגבלות מיקרוביולוגיות
+                                  </span>
+                                  <div className="flex flex-wrap gap-1">
+                                    {editingFood.microbiologicalLimits.map((val, idx) => (
+                                      <span key={idx} className="px-2 py-1 bg-white border border-stone-150 rounded-lg font-bold text-stone-700">
+                                        {val}
+                                      </span>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+
+                              {editingFood?.foodCertifications && editingFood.foodCertifications.length > 0 && (
+                                <div className="py-1 border-b border-stone-200/40 space-y-1.5">
+                                  <span className="font-bold text-stone-400 flex items-center gap-1">
+                                    <Award className="w-3.5 h-3.5" />
+                                    הסמכות
+                                  </span>
+                                  <div className="flex flex-wrap gap-1">
+                                    {editingFood.foodCertifications.map((val, idx) => (
+                                      <span key={idx} className="px-2 py-1 bg-emerald-50 border border-emerald-150/50 rounded-lg font-black text-emerald-800">
+                                        {val}
+                                      </span>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+
+                              {editingFood?.foodDeclarations && editingFood.foodDeclarations.length > 0 && (
+                                <div className="py-1 space-y-1.5">
+                                  <span className="font-bold text-stone-400 flex items-center gap-1">
+                                    <FileText className="w-3.5 h-3.5" />
+                                    הצהרות
+                                  </span>
+                                  <div className="flex flex-wrap gap-1">
+                                    {editingFood.foodDeclarations.map((val, idx) => (
+                                      <span key={idx} className="px-2 py-1 bg-blue-50 border border-blue-150/50 rounded-lg font-black text-blue-800">
+                                        {val}
+                                      </span>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        )}
                       </div>
 
                       <div className="bg-gradient-to-br from-emerald-800 to-emerald-950 rounded-[2rem] p-8 text-white shadow-2xl relative overflow-hidden">
@@ -9951,7 +10567,7 @@ function App() {
                     >
                       סגור
                     </button>
-                    {hasPermission('foods', 'write') && (
+                    {hasPermission('foods', 'write') && (isAdmin || !editingFood || editingFood.userId === user?.uid) && (
                       <button
                         onClick={() => setIsEditMode(true)}
                         className="px-12 py-4 bg-stone-900 text-white font-black rounded-[1.25rem] hover:bg-stone-800 transition-all shadow-xl shadow-stone-200 flex items-center gap-3 text-sm uppercase tracking-widest"

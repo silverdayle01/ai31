@@ -451,10 +451,10 @@ export default function TicketsManager({ isAdmin, recipes }: TicketsManagerProps
                     {formatDate(ticket.createdAt)}
                   </span>
 
-                  {isAdmin && (
-                    <span className="flex items-center gap-1 bg-blue-50 text-blue-800 px-2.5 py-0.5 rounded-md text-[11px] font-black border border-blue-100">
-                      <User className="w-3 h-3" />
-                      {ticket.userName} ({ticket.userEmail})
+                  {isAdmin && ticket.status === 'open' && (
+                    <span className="flex items-center gap-1 bg-amber-50 text-amber-900 px-2.5 py-0.5 rounded-md text-[11px] font-black border border-amber-100">
+                      <User className="w-3 h-3 text-amber-600" />
+                      מאת: {ticket.userName} ({ticket.userEmail})
                     </span>
                   )}
                 </div>

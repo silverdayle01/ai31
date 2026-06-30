@@ -429,7 +429,7 @@ try {
 }
 
 // API Routes
-app.use(express.json());
+app.use(express.json({ limit: "20mb" }));
 
 app.get("/api/font-standards", (req, res) => {
       try {
@@ -1198,6 +1198,136 @@ app.get("/api/font-standards", (req, res) => {
       message: "Please use direct client-side high-fidelity PDF generation.",
       fallback: true
     });
+  });
+
+  app.post("/api/ai/parse-pdf-spec", async (req, res) => {
+    const { pdfBase64, fileName } = req.body;
+    if (!pdfBase64) {
+      return res.status(400).json({ error: "נא לספק נתוני קובץ PDF" });
+    }
+
+    const customKey = req.headers["x-gemini-api-key"] || req.headers["X-Gemini-Api-Key"] || req.headers["x-custom-api-key"] || req.headers["X-Custom-Api-Key"];
+    const hasKey = (typeof customKey === "string" && customKey.trim().length > 0) || !!process.env.GEMINI_API_KEY;
+
+    if (!hasKey) {
+      return res.status(400).json({ error: "מפתח API של Gemini חסר במערכת. אנא הגדר אותו בהגדרות." });
+    }
+
+    try {
+      console.log(`[Gemini] Starting PDF parsing for file: ${fileName || "unnamed.pdf"}`);
+      const activeAi = getAiClient(req);
+
+      const prompt = `
+      עליך לנתח את קובץ ה-PDF המצורף המהווה מפרט טכני של חומר גלם או רכיב מזון (TDS / Technical Data Sheet / Product Specification).
+      חלץ וסווג בצורה מדויקת והגיונית את כל המידע הרלוונטי על פי הסכמה הנדרשת.
+      
+      הנחיות חשובות לתרגום ומיפוי:
+      1. שם הרכיב: חלץ את שם המוצר בעברית ובאנגלית. אם אין בעברית, תרגם בצורה מקצועית לעברית.
+      2. מותג/יצרן: זהה את שם החברה המייצרת או המשווקת עבור שדה היצרן/ספק.
+      3. תיאור: חלץ או תרגם תיאור קצר של חומר הגלם.
+      4. רשימת רכיבים: חלץ את רשימת הרכיבים המלאה בעברית (אם קיימת רק באנגלית, תרגם אותה בצורה מדויקת ומקצועית לעברית).
+      5. ארץ ייצור: זהה את ארץ המוצא של המוצר.
+      6. חיי מדף: זהה את אורך חיי המדף בימים או בחודשים וקבע את היחידה המתאימה (days או months) והערך המספרי (במידה וכתוב למשל "שנתיים" או "24 חודשים" החזר 24 בערך ו-months ביחידה).
+      7. ערכים תזונתיים ל-100 גרם: מפה את הערכים התזונתיים המוצהרים בדיוק רב. שים לב להחזיר כמספרים/מחרוזות פשוטות ללא יחידות (למשל "12.5" או "350").
+      8. אלרגנים (חשוב ביותר!):
+         זהה אילו אלרגנים המוצר מכיל (contains) או עלול להכיל (may contain) ומפה אותם למזהי האלרגנים הבאים בלבד:
+         - '1': דגנים המכילים גלוטן (חיטה, שעורה, שיפון, שיבולת שועל, כוסמין וכו')
+         - '2': סרטנים
+         - '3': ביצים
+         - '4': דגים
+         - '5': בוטנים
+         - '6': סויה
+         - '7': חלב (כולל לקטוז, מי גבינה, קזאין וכו')
+         - '8': אגוזים (שקדים, לוז, מלך, קשיו, פקאן, ברזיל, פיסטוק, מקדמיה)
+         - '9': סלרי
+         - '10': חרדל
+         - '11': שומשום (כולל טחינה)
+         - '12': גופרית דו-חמצנית וסולפיטים (סולפיט, גופרית דו-חמצנית)
+         - '13': תורמוס
+         - '14': רכיכות
+      9. מדדים פיזיקליים וכימיים: חלץ מדדים כמו pH, לחות (Moisture), בריקס (Brix), צפיפות (Density), מסיסות וכו'.
+      10. גבולות מיקרוביולוגיים: חלץ דרישות מיקרוביולוגיות כגון ספירה כללית (Total Plate Count), שמרים ועובשים (Yeast & Molds), סלמונלה (Salmonella), אי-קולי (E. Coli) וכו'.
+      11. תעודות ואישורים (כשרות ואיכות): חלץ אישורי כשרות (למשל כשר פרווה, כשר לפסח, חוג חתם סופר) ותעודות איכות (BRC, ISO, HACCP).
+      12. הצהרות ותנאי אחסון: חלץ הצהרות כמו טבעוני (Vegan), ללא גלוטן (Gluten Free), ללא הנדסה גנטית (Non-GMO), והוראות אחסון (לשמור במקום קריר ויבש, לשמור בקירור).
+      `;
+
+      const pdfPart = {
+        inlineData: {
+          mimeType: "application/pdf",
+          data: pdfBase64,
+        },
+      };
+
+      const result = await retryWithBackoff(() => activeAi.models.generateContent({
+        model: "gemini-3.5-flash",
+        contents: [pdfPart, { text: prompt }],
+        config: {
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              nameHe: { type: Type.STRING },
+              nameEn: { type: Type.STRING },
+              brand: { type: Type.STRING },
+              barcode: { type: Type.STRING },
+              descriptionHe: { type: Type.STRING },
+              ingredientsText: { type: Type.STRING },
+              countryOfOrigin: { type: Type.STRING },
+              shelfLifeDuration: { type: Type.STRING },
+              shelfLifeUnit: { type: Type.STRING },
+              containsAllergens: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING }
+              },
+              mayContainAllergens: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING }
+              },
+              nutrients: {
+                type: Type.OBJECT,
+                properties: {
+                  energy_kcal: { type: Type.STRING },
+                  protein_g: { type: Type.STRING },
+                  carbs_g: { type: Type.STRING },
+                  sugars_g: { type: Type.STRING },
+                  fat_g: { type: Type.STRING },
+                  saturated_fat_g: { type: Type.STRING },
+                  sodium_mg: { type: Type.STRING },
+                  fiber_g: { type: Type.STRING },
+                  cholesterol_mg: { type: Type.STRING },
+                  trans_fat_g: { type: Type.STRING },
+                  sugar_alcohols_g: { type: Type.STRING },
+                  starches_g: { type: Type.STRING },
+                  water_g: { type: Type.STRING }
+                }
+              },
+              physicalChemicalProps: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING }
+              },
+              microbiologicalLimits: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING }
+              },
+              foodCertifications: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING }
+              },
+              foodDeclarations: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING }
+              }
+            },
+            required: ["nameHe"]
+          }
+        }
+      }));
+
+      res.json(JSON.parse(result.text));
+    } catch (error: any) {
+      console.error("[Gemini PDF Spec Support] Error parsing PDF:", error);
+      res.status(500).json({ error: error.message || "נכשל ניתוח קובץ ה-PDF באמצעות בינה מלאכותית" });
+    }
   });
 
 async function startServer() {

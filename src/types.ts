@@ -73,6 +73,13 @@ export interface Food {
   sharedWith?: string[];
   creatorName?: string;
   creatorEmail?: string;
+  countryOfOrigin?: string;
+  physicalChemicalProps?: string[];
+  microbiologicalLimits?: string[];
+  shelfLifeDuration?: number;
+  shelfLifeUnit?: 'days' | 'months';
+  foodCertifications?: string[];
+  foodDeclarations?: string[];
 }
 
 export interface RecipeIngredient {
@@ -223,6 +230,7 @@ export interface UserPermissions {
   users: PermissionType;
   settings: PermissionType;
   help: PermissionType;
+  tickets: PermissionType;
 }
 
 export interface SystemUser {
