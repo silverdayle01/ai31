@@ -1013,8 +1013,8 @@ export const renderSvgLabelFromProps = (props: SvgLabelGeneratorProps) => {
       selectedDeclarations.forEach(id => {
         const decl = declarations?.find(d => d.id === id);
         let text = decl?.text || id;
-        if (text === 'אזהרה: סכנת חנק לילדים מתחת לגיל 5') {
-          text = `${text} / تحذير: خطر الاختناق للأطفال دون سن 5 سنوات`;
+        if (text === 'אזהרה: סכנת חנק לילדים מתחת לגיל 5' || (text.includes("סכנת חנק") && !text.includes("خطر الاختناق"))) {
+          text = `אזהרה: סכנת חנק לילדים מתחת לגיל 5 / تحذير: خطر الاختناق للأطفال دون سن 5 سنوات`;
         }
         
         if (warningKeywords.some(kw => text.includes(kw))) {

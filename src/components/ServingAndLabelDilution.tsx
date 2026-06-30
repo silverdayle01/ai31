@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
-  Calculator, Plus, X, LayoutGrid, Lock, Eye, Info, CheckCircle2 
+  Calculator, Plus, X, LayoutGrid, Lock, Eye, Info, CheckCircle2, Scale 
 } from 'lucide-react';
 import { CustomServing } from '../types';
 
@@ -117,7 +117,7 @@ export const ServingAndLabelDilution: React.FC<ServingAndLabelDilutionProps> = (
     <div className="mt-8 bg-white p-6 rounded-3xl border border-stone-200 space-y-6">
       <div className="flex items-center gap-4">
         <div className="w-12 h-12 bg-emerald-600 rounded-2xl flex items-center justify-center text-white shadow-lg">
-          <Calculator className="w-6 h-6" />
+          <Scale className="w-6 h-6" />
         </div>
         <div>
           <h4 className="text-lg font-black text-stone-900 tracking-tight text-right">חישוב לפי מנה ודילול תווית</h4>

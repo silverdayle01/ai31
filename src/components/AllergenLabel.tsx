@@ -325,11 +325,14 @@ export const AllergenLabel: React.FC<AllergenLabelProps> = ({
                     className="flex flex-col items-center gap-1 px-4 py-2 bg-white border border-stone-200 rounded-xl shadow-sm text-center"
                   >
                     <span className="text-sm font-black text-stone-900">{doc.text}</span>
-                    {showArabic && doc.text_ar && (
-                      <span className="text-[10px] font-bold text-stone-400 font-sans" dir="rtl">{doc.text_ar}</span>
-                    )}
-                    {showArabic && isChoking && !doc.text_ar && (
-                      <span className="text-[10px] font-bold text-stone-400 font-sans" dir="rtl">تحذير من الاختנהק</span>
+                    {isChoking ? (
+                      <span className="text-[10px] font-bold text-stone-400 font-sans" dir="rtl">
+                        تحذير: خطر الاختناق للأطفال دون سن 5 سنوات
+                      </span>
+                    ) : (
+                      showArabic && doc.text_ar && (
+                        <span className="text-[10px] font-bold text-stone-400 font-sans" dir="rtl">{doc.text_ar}</span>
+                      )
                     )}
                   </div>
                 );

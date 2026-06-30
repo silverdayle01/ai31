@@ -5448,14 +5448,13 @@ function App() {
             </AnimatePresence>
 
             {/* Foods Header & Stats */}
-            <div className="flex flex-col lg:flex-row justify-between items-start lg:items-end gap-8 border-b border-stone-200 pb-12">
-              <div className="space-y-4 max-w-2xl">
-                <div className="inline-flex items-center gap-2 px-3 py-1 bg-emerald-50 text-emerald-700 rounded-full text-xs font-bold uppercase tracking-wider">
-                  <Database className="w-3.5 h-3.5" />
-                  מאגר רכיבים
+            <div className="flex flex-col lg:flex-row justify-between items-start lg:items-end gap-8 border-b border-stone-200 pb-4">
+              <div className="space-y-1.5 max-w-2xl">
+                <div className="flex items-center gap-2.5">
+                  <Database className="w-6 h-6 text-emerald-600 shrink-0" />
+                  <h2 className="text-xl font-bold text-stone-900 font-sans">מאגר רכיבים</h2>
                 </div>
-                <h2 className="text-[22px] font-semibold text-stone-900 leading-tight font-['Assistant']">ניהול רכיבי מזון</h2>
-                <p className="text-xl text-stone-500 font-medium leading-relaxed">
+                <p className="text-xs text-stone-500 mt-1.5 font-medium leading-relaxed">
                   חפש, ערוך ונהל את מאגר הרכיבים שלך. תוכל לייבא נתונים מ-USDA או להוסיף רכיבים מותאמים אישית.<br />
                   כולל מאגר ישראלי
                 </p>

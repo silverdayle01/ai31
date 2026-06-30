@@ -20,7 +20,8 @@ import {
   ShieldCheck,
   AlertOctagon,
   Maximize2,
-  Minimize2
+  Minimize2,
+  Activity
 } from 'lucide-react';
 import html2canvas from 'html2canvas';
 import jsPDF from 'jspdf';
@@ -919,8 +920,8 @@ export const AuditReport: React.FC<AuditReportProps> = ({
         onClick={() => setIsOpen(!isOpen)}
         className="w-full flex justify-between items-center text-slate-900 font-bold"
       >
-        <div className="flex items-center gap-2">
-          <FileText className="w-6 h-6 text-slate-800 animate-pulse" />
+        <div className="flex items-center gap-2 text-right">
+          <Activity className="w-6 h-6 text-slate-800 animate-pulse" />
           <div className="text-right">
             <span>דוח אנליזה ובקרת תאימות רגולטורית (תקן 1145)</span>
           </div>
@@ -1004,7 +1005,7 @@ export const AuditReport: React.FC<AuditReportProps> = ({
               <div className="sticky top-0 z-20 bg-white border-b border-stone-200 p-4 sm:p-6 flex flex-col sm:flex-row justify-between items-center gap-4 shadow-sm shrink-0">
                 <div className="flex items-center gap-3">
                   <div className="w-10 h-10 bg-blue-600 text-white rounded-xl flex items-center justify-center shadow-md">
-                     <FileText className="w-5 h-5" />
+                     <Activity className="w-5 h-5" />
                   </div>
                   <div className="text-right">
                     <h2 className="text-sm font-black text-slate-900 font-rubik">דוח אנליזה רגולטורית ובקרת תאימות (דף מלא)</h2>

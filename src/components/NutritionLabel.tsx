@@ -6,6 +6,7 @@ import { motion, AnimatePresence } from "motion/react";
 import {
   X,
   Info,
+  ChevronLeft,
   ChevronDown,
   ChevronUp,
   FileText,
@@ -169,6 +170,7 @@ interface NutritionLabelProps {
   aiError?: string | null;
   setAiError?: (error: string | null) => void;
   onFocusSection?: (sectionKey: string) => void;
+  activeStep?: string;
 }
 
 // Helper to convert parsed OKLCH values to standard rgb/rgba
@@ -640,6 +642,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
   aiError,
   setAiError,
   onFocusSection,
+  activeStep,
 }) => {
   const [isInternalExpanded, setIsInternalExpanded] = useState(false);
 
@@ -2359,10 +2362,8 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
       const decl = declarations.find((d) => d.id === id);
       let text = decl?.text || id;
 
-      if (text === CHOKING_HAZARD_HE) {
-        if (isArabicEnabled) {
-          text = `${text} / ${CHOKING_HAZARD_AR}`;
-        }
+      if (text === CHOKING_HAZARD_HE || (text.includes("סכנת חנק") && !text.includes("خطر الاختناق"))) {
+        text = `${CHOKING_HAZARD_HE} / ${CHOKING_HAZARD_AR}`;
       }
 
       if (warningKeywords.some((kw) => text.includes(kw))) {
@@ -3559,10 +3560,8 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
         const CHOKING_HAZARD_HE = "אזהרה: סכנת חנק לילדים מתחת לגיל 5";
         const CHOKING_HAZARD_AR = "تحذير: خطر الاختناق للأطفال دون سن 5 سنوات";
 
-        if (text === CHOKING_HAZARD_HE) {
-          if (isArabicEnabled || isArabicEnabledProp) {
-            text = `${text} / ${CHOKING_HAZARD_AR}`;
-          }
+        if (text === CHOKING_HAZARD_HE || (text.includes("סכנת חנק") && !text.includes("خطر الاختناق"))) {
+          text = `${CHOKING_HAZARD_HE} / ${CHOKING_HAZARD_AR}`;
         }
 
         if (warningKeywords.some((kw) => text.includes(kw))) {
@@ -4204,10 +4203,8 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
       selectedDeclarations.forEach((id) => {
         const decl = declarations.find((d) => d.id === id);
         let text = decl?.text || id;
-        if (text === "אזהרה: סכנת חנק לילדים מתחת לגיל 5") {
-          if (isArabicEnabled) {
-            text = `${text} / تحذير: خطر الاختناق للأطفال دون سن 5 سنوات`;
-          }
+        if (text === "אזהרה: סכנת חנק לילדים מתחת לגיל 5" || (text.includes("סכנת חנק") && !text.includes("خطر الاختناق"))) {
+          text = `אזהרה: סכנת חנק לילדים מתחת לגיל 5 / تحذير: خطر الاختناق للأطفال دون سن 5 سنوات`;
         }
 
         if (warningKeywords.some((kw) => text.includes(kw))) {
@@ -5712,10 +5709,8 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
           const CHOKING_HAZARD_AR =
             "تحذير: خطر الاختناق للأطفال دون سن 5 سنوات";
 
-          if (text === CHOKING_HAZARD_HE) {
-            if (isArabicEnabled) {
-              text = `${text} / ${CHOKING_HAZARD_AR}`;
-            }
+          if (text === CHOKING_HAZARD_HE || (text.includes("סכנת חנק") && !text.includes("خطر الاختناق"))) {
+            text = `${CHOKING_HAZARD_HE} / ${CHOKING_HAZARD_AR}`;
           }
 
           if (warningKeywords.some((kw) => text.includes(kw))) {
@@ -6245,10 +6240,8 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
     const filteredDeclarations = selectedDeclarations.map((id) => {
       const decl = declarations?.find((d) => d.id === id);
       let text = decl?.text || id;
-      if (text === "אזהרה: סכנת חנק לילדים מתחת לגיל 5") {
-        if (isArabicEnabled) {
-          text = `${text} / تحذير: خطر الاختناق للأطفال دون سن 5 سنوات`;
-        }
+      if (text === "אזהרה: סכנת חנק לילדים מתחת לגיל 5" || (text.includes("סכנת חנק") && !text.includes("خطر الاختناق"))) {
+        text = `אזהרה: סכנת חנק לילדים מתחת לגיל 5 / تحذير: خطر الاختناق للأطفال دون سن 5 سنوات`;
       }
       return text;
     });
@@ -7230,7 +7223,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
         <div className="px-4 py-8 sm:px-12 sm:py-12 border-b border-blue-950 flex flex-col lg:flex-row items-center justify-between gap-6 sm:gap-8 bg-gradient-to-br from-[#002f5c] to-blue-950">
           <div className="flex flex-col items-center text-center lg:flex-row lg:text-right gap-4 sm:gap-8">
             <div className="w-16 h-16 sm:w-24 sm:h-24 bg-white/10 border border-white/20 rounded-2xl sm:rounded-3xl flex items-center justify-center text-white shadow-2xl shrink-0 transform -rotate-3">
-              <FileText className="w-8 h-8 sm:w-12 sm:h-12 text-blue-200" />
+              <Eye className="w-8 h-8 sm:w-12 sm:h-12 text-blue-200" />
             </div>
             <div className="space-y-1 sm:space-y-2">
               <h4 className="text-xl sm:text-3xl font-black text-white tracking-tighter leading-tight">
@@ -9853,28 +9846,60 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
         </div>
 
         {/* Vertical Stack: Audit Report followed by Label Explanation Panel (מדריך חוקי סימון תזונתי) */}
-        <div id="audit-report-section" className="flex flex-col gap-8 w-full max-w-7xl mx-auto mt-12 no-print transition-all duration-500 rounded-3xl">
-          {/* Audit Report */}
-          {ingredients && ingredients.length > 0 && (
-            <div className="w-full">
-              <AuditReport 
-                recipeName={recipeName}
-                netWeight={netWeight}
-                totalWeight={totalWeight}
-                selectedIngredients={ingredients}
-                containsAllergens={containsAllergens}
-                mayContainAllergens={mayContainAllergens}
-                allergens={allergens}
-                allergenUsage={allergenUsage}
-                isLiquid={isLiquid}
-                nutrientsSummary={nutrientsSummary}
-                getLabelValue={getLabelValue}
-              />
+        <div 
+          id="audit-report-section" 
+          className={`rounded-[2.5rem] border-2 transition-all duration-500 overflow-hidden bg-white mt-12 mb-10 no-print max-w-7xl mx-auto w-full ${
+            activeStep === 'audit_report' 
+              ? 'border-emerald-500 shadow-[0_10px_30px_rgba(16,185,129,0.08)] ring-4 ring-emerald-500/10' 
+              : 'border-stone-200/80 shadow-md'
+          }`}
+        >
+          {/* Step Header */}
+          <div className={`p-6 border-b text-right flex items-center justify-between transition-all duration-500 ${
+            activeStep === 'audit_report' ? 'bg-gradient-to-r from-emerald-50/50 via-emerald-50/30 to-emerald-50/10 border-emerald-100' : 'bg-stone-50/80 border-stone-100'
+          }`}>
+            <div className="flex items-center gap-3">
+              <div className={`w-10 h-10 rounded-2xl flex items-center justify-center border font-bold transition-all duration-500 ${
+                activeStep === 'audit_report' ? 'bg-emerald-600 border-emerald-500 text-white shadow-md shadow-emerald-100' : 'bg-white border-stone-200 text-stone-600'
+              }`}>
+                10
+              </div>
+              <div>
+                <span className="text-[10px] font-black uppercase tracking-widest text-stone-400 block text-right">שלב 10 מתוך 10</span>
+                <h3 className="text-base font-black text-stone-800 text-right">דוח אנליזה ובקרת תאימות רגולטורית</h3>
+              </div>
             </div>
-          )}
+            <div className="flex items-center gap-2">
+              <span className={`text-[10px] font-black px-3 py-1 rounded-full ${
+                activeStep === 'audit_report' ? 'bg-emerald-100 text-emerald-700 animate-pulse' : 'bg-stone-100 text-stone-500'
+              }`}>
+                {activeStep === 'audit_report' ? 'שלב פעיל' : 'מעבר לשלב'}
+              </span>
+            </div>
+          </div>
 
-          {/* Label Explanation Panel */}
-          <div className="w-full max-w-2xl mx-auto">
+          <div className="p-6 md:p-8 space-y-8 text-right flex flex-col gap-8 w-full" dir="rtl">
+            {/* Audit Report */}
+            {ingredients && ingredients.length > 0 && (
+              <div className="w-full text-right" dir="rtl">
+                <AuditReport 
+                  recipeName={recipeName}
+                  netWeight={netWeight}
+                  totalWeight={totalWeight}
+                  selectedIngredients={ingredients}
+                  containsAllergens={containsAllergens}
+                  mayContainAllergens={mayContainAllergens}
+                  allergens={allergens}
+                  allergenUsage={allergenUsage}
+                  isLiquid={isLiquid}
+                  nutrientsSummary={nutrientsSummary}
+                  getLabelValue={getLabelValue}
+                />
+              </div>
+            )}
+
+            {/* Label Explanation Panel */}
+            <div className="w-full max-w-2xl mx-auto">
             <motion.div
               layoutId="regulation-guide-container"
               className="w-full bg-white rounded-[2rem] border border-stone-200 text-right shadow-sm overflow-hidden h-fit cursor-pointer group hover:border-emerald-200 transition-all"
@@ -9978,6 +10003,19 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
         </motion.div>
           </div>
         </div>
+
+        {/* Step Footer */}
+        <div className={`p-6 border-t flex flex-col sm:flex-row items-center justify-between gap-4 transition-all duration-500 ${
+          activeStep === 'audit_report' ? 'bg-emerald-50/10 border-emerald-100' : 'bg-stone-50/40 border-stone-100'
+        }`}>
+          <span className="text-xs font-bold text-stone-500">סוף שלב 10: דוח אנליזה ובקרת תאימות רגולטורית</span>
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-black text-emerald-600 bg-emerald-50 px-4 py-2 rounded-xl border border-emerald-100 shadow-sm animate-pulse">
+              כל השלבים הושלמו בהצלחה! המתכון מוכן לשימוש
+            </span>
+          </div>
+        </div>
+      </div>
 
         {selectedIngredient &&
           createPortal(

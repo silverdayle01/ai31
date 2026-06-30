@@ -1332,7 +1332,7 @@ ${factorsText}
         required: ["isValid", "issues", "recommendations", "correctedName", "explanation"]
       };
 
-      const result = await callAiAnalyze(prompt, { responseSchema });
+      const result = await callAiAnalyze(prompt, { responseSchema, recipeName: name });
       const data = extractJsonData(result.text);
       setComplianceResult(data);
     } catch (err) {
@@ -6110,14 +6110,46 @@ Only output the raw valid JSON.`;
               {/* Main Editor Section */}
               <div className="space-y-10">
 
-                      <div id="ingredients-section-container" className="rounded-3xl transition-all duration-500 space-y-6">
-                        {/* שם מתכון - מסגרת דקה עם פינות מעוגלות */}
-                        <div className="bg-white rounded-[1.5rem] p-6 border border-stone-200/80 shadow-[0_4px_20px_rgba(0,0,0,0.01)] relative overflow-hidden text-right group">
-                          {/* Title block */}
-                          <div className="flex items-center gap-2 pb-3 mb-5 border-b border-stone-100 select-none">
-                            <Sparkles className="w-4 h-4 text-emerald-600 shrink-0" />
-                            <h3 className="text-sm font-black text-stone-800">שם מתכון</h3>
+                      <div 
+                        id="ingredients-section-container" 
+                        className={`rounded-[2.5rem] border-2 transition-all duration-500 overflow-hidden bg-white mb-10 ${
+                          activeStep === 'ingredients' 
+                            ? 'border-emerald-500 shadow-[0_10px_30px_rgba(16,185,129,0.08)] ring-4 ring-emerald-500/10' 
+                            : 'border-stone-200/80 shadow-md'
+                        }`}
+                      >
+                        {/* Step Header */}
+                        <div className={`p-6 border-b text-right flex items-center justify-between transition-all duration-500 ${
+                          activeStep === 'ingredients' ? 'bg-gradient-to-r from-emerald-50/50 via-emerald-50/30 to-emerald-50/10 border-emerald-100' : 'bg-stone-50/80 border-stone-100'
+                        }`}>
+                          <div className="flex items-center gap-3">
+                            <div className={`w-10 h-10 rounded-2xl flex items-center justify-center border font-bold transition-all duration-500 ${
+                              activeStep === 'ingredients' ? 'bg-emerald-600 border-emerald-500 text-white shadow-md shadow-emerald-100' : 'bg-white border-stone-200 text-stone-600'
+                            }`}>
+                              1
+                            </div>
+                            <div>
+                              <span className="text-[10px] font-black uppercase tracking-widest text-stone-400 block text-right">שלב 1 מתוך 10</span>
+                              <h3 className="text-base font-black text-stone-800 text-right">שם ורכיבי המתכון</h3>
+                            </div>
                           </div>
+                          <div className="flex items-center gap-2">
+                            <span className={`text-[10px] font-black px-3 py-1 rounded-full ${
+                              activeStep === 'ingredients' ? 'bg-emerald-100 text-emerald-700 animate-pulse' : 'bg-stone-100 text-stone-500'
+                            }`}>
+                              {activeStep === 'ingredients' ? 'שלב פעיל' : 'מעבר לשלב'}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="p-6 md:p-8 space-y-8 text-right" dir="rtl">
+                          {/* שם מתכון - מסגרת דקה עם פינות מעוגלות */}
+                          <div className="bg-white rounded-[1.5rem] p-6 border border-stone-200/80 shadow-[0_4px_20px_rgba(0,0,0,0.01)] relative overflow-hidden text-right group">
+                            {/* Title block */}
+                            <div className="flex items-center gap-2 pb-3 mb-5 border-b border-stone-100 select-none">
+                              <Layers className="w-4 h-4 text-emerald-600 shrink-0" />
+                              <h3 className="text-sm font-black text-stone-800">שם מתכון</h3>
+                            </div>
                           
                           <div className="flex flex-col gap-6">
                             {/* Row 1: Project Name (span 9) next to SKU (span 3) */}
@@ -7210,22 +7242,71 @@ Only output the raw valid JSON.`;
                         </div>
                       </div>
                     )}
-                  </div>
+
+                        </div> {/* end of our p-6 md:p-8 space-y-8 */}
+
+                        {/* Step Footer */}
+                        <div className={`p-6 border-t flex flex-col sm:flex-row items-center justify-between gap-4 transition-all duration-500 ${
+                          activeStep === 'ingredients' ? 'bg-emerald-50/10 border-emerald-100' : 'bg-stone-50/40 border-stone-100'
+                        }`}>
+                          <span className="text-xs font-bold text-stone-500">סוף שלב 1: שם ורכיבי המתכון</span>
+                          <button
+                            type="button"
+                            onClick={() => scrollToSection('nutrients_summary')}
+                            className="flex items-center gap-1.5 px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black transition-all shadow-md shadow-emerald-100 hover:-translate-y-0.5 cursor-pointer"
+                          >
+                            <span>המשך לשלב הבא: סיכום ערכים תזונתיים</span>
+                            <ChevronLeft className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
 
 
           {/* Nutrients Summary - Detailed Comparison */}
           {selectedIngredients.length > 0 ? (<>
-            <div id="nutrients-summary-section" className="bg-emerald-50 rounded-3xl p-6 border border-emerald-100 mt-6 mb-8 transition-all duration-500">
-              <button 
-                onClick={() => setShowNutrientsSummary(!showNutrientsSummary)}
-                className="w-full flex justify-between items-center text-emerald-900 font-bold"
-              >
-                <div className="flex items-center gap-2">
-                  <Calculator className="w-6 h-6" />
-                  <span>סיכום ערכים תזונתיים למתכון (לפני ואחרי איבוד מים / בישול/אפיה)</span>
+            <div 
+              id="nutrients-summary-section" 
+              className={`rounded-[2.5rem] border-2 transition-all duration-500 overflow-hidden bg-white mb-10 mt-6 ${
+                activeStep === 'nutrients_summary' 
+                  ? 'border-emerald-500 shadow-[0_10px_30px_rgba(16,185,129,0.08)] ring-4 ring-emerald-500/10' 
+                  : 'border-stone-200/80 shadow-md'
+              }`}
+            >
+              {/* Step Header */}
+              <div className={`p-6 border-b text-right flex items-center justify-between transition-all duration-500 ${
+                activeStep === 'nutrients_summary' ? 'bg-gradient-to-r from-emerald-50/50 via-emerald-50/30 to-emerald-50/10 border-emerald-100' : 'bg-stone-50/80 border-stone-100'
+              }`}>
+                <div className="flex items-center gap-3">
+                  <div className={`w-10 h-10 rounded-2xl flex items-center justify-center border font-bold transition-all duration-500 ${
+                    activeStep === 'nutrients_summary' ? 'bg-emerald-600 border-emerald-500 text-white shadow-md shadow-emerald-100' : 'bg-white border-stone-200 text-stone-600'
+                  }`}>
+                    2
+                  </div>
+                  <div>
+                    <span className="text-[10px] font-black uppercase tracking-widest text-stone-400 block text-right">שלב 2 מתוך 10</span>
+                    <h3 className="text-base font-black text-stone-800 text-right">סיכום ערכים תזונתיים</h3>
+                  </div>
                 </div>
-                {showNutrientsSummary ? <ChevronUp /> : <ChevronDown />}
-              </button>
+                <div className="flex items-center gap-2">
+                  <span className={`text-[10px] font-black px-3 py-1 rounded-full ${
+                    activeStep === 'nutrients_summary' ? 'bg-emerald-100 text-emerald-700 animate-pulse' : 'bg-stone-100 text-stone-500'
+                  }`}>
+                    {activeStep === 'nutrients_summary' ? 'שלב פעיל' : 'מעבר לשלב'}
+                  </span>
+                </div>
+              </div>
+
+              <div className="p-6 md:p-8 space-y-6 text-right" dir="rtl">
+                <button 
+                  onClick={() => setShowNutrientsSummary(!showNutrientsSummary)}
+                  className="w-full flex justify-between items-center text-emerald-900 font-bold bg-emerald-50/50 hover:bg-emerald-50 p-4 rounded-2xl border border-emerald-100 transition-colors"
+                >
+                  <div className="flex items-center gap-2">
+                    <Calculator className="w-5 h-5 text-emerald-600" />
+                    <span>סיכום ערכים תזונתיים למתכון (לפני ואחרי איבוד מים / בישול/אפיה)</span>
+                  </div>
+                  {showNutrientsSummary ? <ChevronUp /> : <ChevronDown />}
+                </button>
 
               <AnimatePresence>
                 {showNutrientsSummary && (
@@ -7600,8 +7681,56 @@ Only output the raw valid JSON.`;
                   </AnimatePresence>
                 </div>
 
-            <div id="output-section" className="transition-all duration-500 rounded-3xl">
-              <ServingAndLabelDilution
+                {/* Step Footer */}
+                <div className={`p-6 border-t flex flex-col sm:flex-row items-center justify-between gap-4 transition-all duration-500 ${
+                  activeStep === 'nutrients_summary' ? 'bg-emerald-50/10 border-emerald-100' : 'bg-stone-50/40 border-stone-100'
+                }`}>
+                  <span className="text-xs font-bold text-stone-500">סוף שלב 2: סיכום ערכים תזונתיים</span>
+                  <button
+                    type="button"
+                    onClick={() => scrollToSection('serving_dilution')}
+                    className="flex items-center gap-1.5 px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black transition-all shadow-md shadow-emerald-100 hover:-translate-y-0.5 cursor-pointer"
+                  >
+                    <span>המשך לשלב הבא: חישוב מנות ודילול</span>
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+            <div 
+              id="output-section" 
+              className={`rounded-[2.5rem] border-2 transition-all duration-500 overflow-hidden bg-white mb-10 ${
+                activeStep === 'serving_dilution' 
+                  ? 'border-emerald-500 shadow-[0_10px_30px_rgba(16,185,129,0.08)] ring-4 ring-emerald-500/10' 
+                  : 'border-stone-200/80 shadow-md'
+              }`}
+            >
+              {/* Step Header */}
+              <div className={`p-6 border-b text-right flex items-center justify-between transition-all duration-500 ${
+                activeStep === 'serving_dilution' ? 'bg-gradient-to-r from-emerald-50/50 via-emerald-50/30 to-emerald-50/10 border-emerald-100' : 'bg-stone-50/80 border-stone-100'
+              }`}>
+                <div className="flex items-center gap-3">
+                  <div className={`w-10 h-10 rounded-2xl flex items-center justify-center border font-bold transition-all duration-500 ${
+                    activeStep === 'serving_dilution' ? 'bg-emerald-600 border-emerald-500 text-white shadow-md shadow-emerald-100' : 'bg-white border-stone-200 text-stone-600'
+                  }`}>
+                    3
+                  </div>
+                  <div>
+                    <span className="text-[10px] font-black uppercase tracking-widest text-stone-400 block text-right">שלב 3 מתוך 10</span>
+                    <h3 className="text-base font-black text-stone-800 text-right">חישוב מנות ודילול תווית</h3>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className={`text-[10px] font-black px-3 py-1 rounded-full ${
+                    activeStep === 'serving_dilution' ? 'bg-emerald-100 text-emerald-700 animate-pulse' : 'bg-stone-100 text-stone-500'
+                  }`}>
+                    {activeStep === 'serving_dilution' ? 'שלב פעיל' : 'מעבר לשלב'}
+                  </span>
+                </div>
+              </div>
+
+              <div className="p-6 md:p-8 space-y-6 text-right" dir="rtl">
+                <ServingAndLabelDilution
                 showServingOnLabel={showServingOnLabel}
                 setShowServingOnLabel={setShowServingOnLabel}
                 servingSizes={servingSizes}
@@ -7629,28 +7758,78 @@ Only output the raw valid JSON.`;
                 formatNutrientValue={formatNutrientValue}
                 calculateSummaryCustomCaloriesPost={calculateSummaryCustomCaloriesPost}
               />
+              </div>
+
+              {/* Step Footer */}
+              <div className={`p-6 border-t flex flex-col sm:flex-row items-center justify-between gap-4 transition-all duration-500 ${
+                activeStep === 'serving_dilution' ? 'bg-emerald-50/10 border-emerald-100' : 'bg-stone-50/40 border-stone-100'
+              }`}>
+                <span className="text-xs font-bold text-stone-500">סוף שלב 3: חישוב מנות ודילול תווית</span>
+                <button
+                  type="button"
+                  onClick={() => scrollToSection('allergens')}
+                  className="flex items-center gap-1.5 px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black transition-all shadow-md shadow-emerald-100 hover:-translate-y-0.5 cursor-pointer"
+                >
+                  <span>המשך לשלב הבא: קביעת אלרגנים למתכון</span>
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+              </div>
             </div>
           </>) : null}
 
             {/* Nutritional Value Management (Formerly Allergens) Section */}
-            <div id="allergens-section" className="bg-stone-50 rounded-3xl p-6 border border-stone-200 mb-8 overflow-hidden transition-all duration-500">
-            <button 
-              onClick={() => setShowAllergensSection(!showAllergensSection)}
-              className="w-full flex items-center justify-between mb-2 group"
+            <div 
+              id="allergens-section" 
+              className={`rounded-[2.5rem] border-2 transition-all duration-500 overflow-hidden bg-white mb-10 ${
+                activeStep === 'allergens' 
+                  ? 'border-emerald-500 shadow-[0_10px_30px_rgba(16,185,129,0.08)] ring-4 ring-emerald-500/10' 
+                  : 'border-stone-200/80 shadow-md'
+              }`}
             >
-              <div className="flex items-center gap-3">
-                <div className="w-1.5 h-6 bg-red-500 rounded-full" />
-                <h3 className="text-lg font-black text-stone-900">קביעת רשימת אלרגניים למתכון</h3>
-                <span className="text-[10px] font-black bg-red-100 text-red-700 px-3 py-1 rounded-full whitespace-nowrap leading-tight">רגולציה - סימון מזון</span>
+              {/* Step Header */}
+              <div className={`p-6 border-b text-right flex items-center justify-between transition-all duration-500 ${
+                activeStep === 'allergens' ? 'bg-gradient-to-r from-emerald-50/50 via-emerald-50/30 to-emerald-50/10 border-emerald-100' : 'bg-stone-50/80 border-stone-100'
+              }`}>
+                <div className="flex items-center gap-3">
+                  <div className={`w-10 h-10 rounded-2xl flex items-center justify-center border font-bold transition-all duration-500 ${
+                    activeStep === 'allergens' ? 'bg-emerald-600 border-emerald-500 text-white shadow-md shadow-emerald-100' : 'bg-white border-stone-200 text-stone-600'
+                  }`}>
+                    4
+                  </div>
+                  <div>
+                    <span className="text-[10px] font-black uppercase tracking-widest text-stone-400 block text-right">שלב 4 מתוך 10</span>
+                    <h3 className="text-base font-black text-stone-800 text-right">קביעת רשימת אלרגניים למתכון</h3>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className={`text-[10px] font-black px-3 py-1 rounded-full ${
+                    activeStep === 'allergens' ? 'bg-emerald-100 text-emerald-700 animate-pulse' : 'bg-stone-100 text-stone-500'
+                  }`}>
+                    {activeStep === 'allergens' ? 'שלב פעיל' : 'מעבר לשלב'}
+                  </span>
+                </div>
               </div>
-              <div className="flex items-center gap-2 bg-stone-100 px-3 py-1.5 rounded-xl text-stone-500 group-hover:text-stone-900 transition-colors">
-                <span className="text-xs font-bold">{showAllergensSection ? 'סגור' : 'פתח ניהול ערכים'}</span>
-                {showAllergensSection ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-              </div>
-            </button>
 
-            <AnimatePresence>
-              {showAllergensSection && (
+              <div className="p-6 md:p-8 space-y-6 text-right" dir="rtl">
+                <button 
+                  onClick={() => setShowAllergensSection(!showAllergensSection)}
+                  className="w-full flex items-center justify-between mb-2 p-4 bg-stone-50/50 hover:bg-stone-50 rounded-2xl border border-stone-100 transition-colors group"
+                >
+                  <div className="flex items-center gap-3 text-right">
+                    <div className="w-10 h-10 bg-red-50 text-red-600 rounded-2xl flex items-center justify-center border border-red-100 shrink-0">
+                      <AlertTriangle className="w-5 h-5" />
+                    </div>
+                    <h3 className="text-lg font-black text-stone-900">קביעת רשימת אלרגניים למתכון</h3>
+                    <span className="text-[10px] font-black bg-red-100 text-red-700 px-3 py-1 rounded-full whitespace-nowrap leading-tight">רגולציה - סימון מזון</span>
+                  </div>
+                  <div className="flex items-center gap-2 bg-white px-3 py-1.5 rounded-xl text-stone-500 group-hover:text-stone-900 border border-stone-200/50 transition-colors">
+                    <span className="text-xs font-bold">{showAllergensSection ? 'סגור' : 'פתח ניהול ערכים'}</span>
+                    {showAllergensSection ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                  </div>
+                </button>
+
+                <AnimatePresence>
+                  {showAllergensSection && (
                 <motion.div
                   initial={{ height: 0, opacity: 0 }}
                   animate={{ height: 'auto', opacity: 1 }}
@@ -8620,27 +8799,77 @@ Only output the raw valid JSON.`;
                 </motion.div>
               )}
             </AnimatePresence>
+            </div>
+
+            {/* Step Footer */}
+            <div className={`p-6 border-t flex flex-col sm:flex-row items-center justify-between gap-4 transition-all duration-500 ${
+              activeStep === 'allergens' ? 'bg-emerald-50/10 border-emerald-100' : 'bg-stone-50/40 border-stone-100'
+            }`}>
+              <span className="text-xs font-bold text-stone-500">סוף שלב 4: קביעת רשימת אלרגניים</span>
+              <button
+                type="button"
+                onClick={() => scrollToSection('declarations')}
+                className="flex items-center gap-1.5 px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black transition-all shadow-md shadow-emerald-100 hover:-translate-y-0.5 cursor-pointer"
+              >
+                <span>המשך לשלב הבא: קביעת הצהרות למתכון</span>
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+            </div>
           </div>
 
           {/* Declarations Management Section */}
-          <div id="declarations-section" className="bg-stone-50 rounded-3xl p-6 border border-stone-200 mb-8 overflow-hidden transition-all duration-500">
-            <button 
-              onClick={() => setShowDeclarationsSection(!showDeclarationsSection)}
-              className="w-full flex items-center justify-between mb-2 group"
-            >
+          <div 
+            id="declarations-section" 
+            className={`rounded-[2.5rem] border-2 transition-all duration-500 overflow-hidden bg-white mb-10 ${
+              activeStep === 'declarations' 
+                ? 'border-emerald-500 shadow-[0_10px_30px_rgba(16,185,129,0.08)] ring-4 ring-emerald-500/10' 
+                : 'border-stone-200/80 shadow-md'
+            }`}
+          >
+            {/* Step Header */}
+            <div className={`p-6 border-b text-right flex items-center justify-between transition-all duration-500 ${
+              activeStep === 'declarations' ? 'bg-gradient-to-r from-emerald-50/50 via-emerald-50/30 to-emerald-50/10 border-emerald-100' : 'bg-stone-50/80 border-stone-100'
+            }`}>
               <div className="flex items-center gap-3">
-                <div className="w-1.5 h-6 bg-blue-500 rounded-full" />
-                <h3 className="text-lg font-black text-stone-900">קביעת הצהרות למתכון</h3>
-                <span className="text-[10px] font-black bg-blue-100 text-blue-700 px-3 py-1 rounded-full whitespace-nowrap leading-tight">רגולציה - הצהרות וסימונים</span>
+                <div className={`w-10 h-10 rounded-2xl flex items-center justify-center border font-bold transition-all duration-500 ${
+                  activeStep === 'declarations' ? 'bg-emerald-600 border-emerald-500 text-white shadow-md shadow-emerald-100' : 'bg-white border-stone-200 text-stone-600'
+                }`}>
+                  5
+                </div>
+                <div>
+                  <span className="text-[10px] font-black uppercase tracking-widest text-stone-400 block text-right">שלב 5 מתוך 10</span>
+                  <h3 className="text-base font-black text-stone-800 text-right">קביעת הצהרות למתכון</h3>
+                </div>
               </div>
-              <div className="flex items-center gap-2 bg-stone-100 px-3 py-1.5 rounded-xl text-stone-500 group-hover:text-stone-900 transition-colors">
-                <span className="text-xs font-bold">{showDeclarationsSection ? 'סגור' : 'פתח ניהול הצהרות'}</span>
-                {showDeclarationsSection ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+              <div className="flex items-center gap-2">
+                <span className={`text-[10px] font-black px-3 py-1 rounded-full ${
+                  activeStep === 'declarations' ? 'bg-emerald-100 text-emerald-700 animate-pulse' : 'bg-stone-100 text-stone-500'
+                }`}>
+                  {activeStep === 'declarations' ? 'שלב פעיל' : 'מעבר לשלב'}
+                </span>
               </div>
-            </button>
+            </div>
 
-            <AnimatePresence>
-              {showDeclarationsSection && (
+            <div className="p-6 md:p-8 space-y-6 text-right" dir="rtl">
+              <button 
+                onClick={() => setShowDeclarationsSection(!showDeclarationsSection)}
+                className="w-full flex items-center justify-between mb-2 p-4 bg-stone-50/50 hover:bg-stone-50 rounded-2xl border border-stone-100 transition-colors group"
+              >
+                <div className="flex items-center gap-3 text-right">
+                  <div className="w-10 h-10 bg-blue-50 text-blue-600 rounded-2xl flex items-center justify-center border border-blue-100 shrink-0">
+                    <FileText className="w-5 h-5" />
+                  </div>
+                  <h3 className="text-lg font-black text-stone-900">קביעת הצהרות למתכון</h3>
+                  <span className="text-[10px] font-black bg-blue-100 text-blue-700 px-3 py-1 rounded-full whitespace-nowrap leading-tight">רגולציה - הצהרות וסימונים</span>
+                </div>
+                <div className="flex items-center gap-2 bg-white px-3 py-1.5 rounded-xl text-stone-500 group-hover:text-stone-900 border border-stone-200/50 transition-colors">
+                  <span className="text-xs font-bold">{showDeclarationsSection ? 'סגור' : 'פתח ניהול הצהרות'}</span>
+                  {showDeclarationsSection ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                </div>
+              </button>
+
+              <AnimatePresence>
+                {showDeclarationsSection && (
                 <motion.div
                   initial={{ height: 0, opacity: 0 }}
                   animate={{ height: 'auto', opacity: 1 }}
@@ -8850,20 +9079,68 @@ Only output the raw valid JSON.`;
                 </motion.div>
               )}
             </AnimatePresence>
+            </div>
+
+            {/* Step Footer */}
+            <div className={`p-6 border-t flex flex-col sm:flex-row items-center justify-between gap-4 transition-all duration-500 ${
+              activeStep === 'declarations' ? 'bg-emerald-50/10 border-emerald-100' : 'bg-stone-50/40 border-stone-100'
+            }`}>
+              <span className="text-xs font-bold text-stone-500">סוף שלב 5: קביעת הצהרות למתכון</span>
+              <button
+                type="button"
+                onClick={() => scrollToSection('shelf_life')}
+                className="flex items-center gap-1.5 px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black transition-all shadow-md shadow-emerald-100 hover:-translate-y-0.5 cursor-pointer"
+              >
+                <span>המשך לשלב הבא: קביעת תאריכים וחיי מדף</span>
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+            </div>
           </div>
 
           {/* Section 2: Expiry & Shelf Life */}
-          <div id="shelf-life-section" className="bg-white rounded-[2.5rem] border border-stone-100 shadow-sm p-8 transition-all duration-500">
-            <div className="flex items-center justify-between mb-8">
+          <div 
+            id="shelf-life-section" 
+            className={`rounded-[2.5rem] border-2 transition-all duration-500 overflow-hidden bg-white mb-10 ${
+              activeStep === 'shelf_life' 
+                ? 'border-emerald-500 shadow-[0_10px_30px_rgba(16,185,129,0.08)] ring-4 ring-emerald-500/10' 
+                : 'border-stone-200/80 shadow-md'
+            }`}
+          >
+            {/* Step Header */}
+            <div className={`p-6 border-b text-right flex items-center justify-between transition-all duration-500 ${
+              activeStep === 'shelf_life' ? 'bg-gradient-to-r from-emerald-50/50 via-emerald-50/30 to-emerald-50/10 border-emerald-100' : 'bg-stone-50/80 border-stone-100'
+            }`}>
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 bg-amber-50 text-amber-600 rounded-2xl flex items-center justify-center border border-amber-100">
-                  <Calendar className="w-5 h-5" />
+                <div className={`w-10 h-10 rounded-2xl flex items-center justify-center border font-bold transition-all duration-500 ${
+                  activeStep === 'shelf_life' ? 'bg-emerald-600 border-emerald-500 text-white shadow-md shadow-emerald-100' : 'bg-white border-stone-200 text-stone-600'
+                }`}>
+                  6
                 </div>
                 <div>
-                    <h5 className="font-black text-stone-700 uppercase tracking-widest text-sm">מידע ותאריכי תפוגה</h5>
-                    <p className="text-[9px] text-stone-400 font-bold uppercase tracking-tighter">ניהול תאריכי ייצור ותפוגה על פי רגישות המוצר</p>
+                  <span className="text-[10px] font-black uppercase tracking-widest text-stone-400 block text-right">שלב 6 מתוך 10</span>
+                  <h3 className="text-base font-black text-stone-800 text-right">מידע ותאריכי תפוגה</h3>
                 </div>
               </div>
+              <div className="flex items-center gap-2">
+                <span className={`text-[10px] font-black px-3 py-1 rounded-full ${
+                  activeStep === 'shelf_life' ? 'bg-emerald-100 text-emerald-700 animate-pulse' : 'bg-stone-100 text-stone-500'
+                }`}>
+                  {activeStep === 'shelf_life' ? 'שלב פעיל' : 'מעבר לשלב'}
+                </span>
+              </div>
+            </div>
+
+            <div className="p-6 md:p-8 space-y-6 text-right" dir="rtl">
+              <div className="flex items-center justify-between mb-8">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 bg-amber-50 text-amber-600 rounded-2xl flex items-center justify-center border border-amber-100">
+                    <Calendar className="w-5 h-5" />
+                  </div>
+                  <div>
+                      <h5 className="font-black text-stone-700 uppercase tracking-widest text-sm">מידע ותאריכי תפוגה</h5>
+                      <p className="text-[9px] text-stone-400 font-bold uppercase tracking-tighter">ניהול תאריכי ייצור ותפוגה על פי רגישות המוצר</p>
+                  </div>
+                </div>
               <div className="flex items-center gap-2">
                 <button
                   onClick={handleShelfLifeAiRecommend}
@@ -9271,8 +9548,56 @@ Only output the raw valid JSON.`;
             </div>
           </div>
 
-          {/* Section 4: Producer / Marketer / Importer Details */}
-          <div id="entities-section" className="bg-white rounded-[2.5rem] border border-stone-100 shadow-sm p-8 space-y-6 transition-all duration-500">
+          {/* Step Footer */}
+          <div className={`p-6 border-t flex flex-col sm:flex-row items-center justify-between gap-4 transition-all duration-500 ${
+            activeStep === 'shelf_life' ? 'bg-emerald-50/10 border-emerald-100' : 'bg-stone-50/40 border-stone-100'
+          }`}>
+            <span className="text-xs font-bold text-stone-500">סוף שלב 6: מידע ותאריכי תפוגה</span>
+            <button
+              type="button"
+              onClick={() => scrollToSection('producer')}
+              className="flex items-center gap-1.5 px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black transition-all shadow-md shadow-emerald-100 hover:-translate-y-0.5 cursor-pointer"
+            >
+              <span>המשך לשלב הבא: פרטי יצרן/משווק</span>
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Section 4: Producer / Marketer / Importer Details */}
+        <div 
+          id="entities-section" 
+          className={`rounded-[2.5rem] border-2 transition-all duration-500 overflow-hidden bg-white mb-10 ${
+            activeStep === 'producer' 
+              ? 'border-emerald-500 shadow-[0_10px_30px_rgba(16,185,129,0.08)] ring-4 ring-emerald-500/10' 
+              : 'border-stone-200/80 shadow-md'
+          }`}
+        >
+          {/* Step Header */}
+          <div className={`p-6 border-b text-right flex items-center justify-between transition-all duration-500 ${
+            activeStep === 'producer' ? 'bg-gradient-to-r from-emerald-50/50 via-emerald-50/30 to-emerald-50/10 border-emerald-100' : 'bg-stone-50/80 border-stone-100'
+          }`}>
+            <div className="flex items-center gap-3">
+              <div className={`w-10 h-10 rounded-2xl flex items-center justify-center border font-bold transition-all duration-500 ${
+                activeStep === 'producer' ? 'bg-emerald-600 border-emerald-500 text-white shadow-md shadow-emerald-100' : 'bg-white border-stone-200 text-stone-600'
+              }`}>
+                7
+              </div>
+              <div>
+                <span className="text-[10px] font-black uppercase tracking-widest text-stone-400 block text-right">שלב 7 מתוך 10</span>
+                <h3 className="text-base font-black text-stone-800 text-right">פרטי יצרן / משווק / יבואן</h3>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className={`text-[10px] font-black px-3 py-1 rounded-full ${
+                activeStep === 'producer' ? 'bg-emerald-100 text-emerald-700 animate-pulse' : 'bg-stone-100 text-stone-500'
+              }`}>
+                {activeStep === 'producer' ? 'שלב פעיל' : 'מעבר לשלב'}
+              </span>
+            </div>
+          </div>
+
+          <div className="p-6 md:p-8 space-y-6 text-right" dir="rtl">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 bg-emerald-50 text-emerald-600 rounded-2xl flex items-center justify-center border border-emerald-100">
                   <Building2 className="w-5 h-5" />
@@ -9365,8 +9690,56 @@ Only output the raw valid JSON.`;
             </div>
           </div>
 
-          {/* Section 3: Kosher */}
-          <div id="kosher-section" className="bg-white rounded-[2.5rem] border border-stone-100 shadow-sm p-8 space-y-6 transition-all duration-500">
+          {/* Step Footer */}
+          <div className={`p-6 border-t flex flex-col sm:flex-row items-center justify-between gap-4 transition-all duration-500 ${
+            activeStep === 'producer' ? 'bg-emerald-50/10 border-emerald-100' : 'bg-stone-50/40 border-stone-100'
+          }`}>
+            <span className="text-xs font-bold text-stone-500">סוף שלב 7: פרטי יצרן / משווק / יבואן</span>
+            <button
+              type="button"
+              onClick={() => scrollToSection('kosher')}
+              className="flex items-center gap-1.5 px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black transition-all shadow-md shadow-emerald-100 hover:-translate-y-0.5 cursor-pointer"
+            >
+              <span>המשך לשלב הבא: הגדרות כשרות</span>
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Section 3: Kosher */}
+        <div 
+          id="kosher-section" 
+          className={`rounded-[2.5rem] border-2 transition-all duration-500 overflow-hidden bg-white mb-10 ${
+            activeStep === 'kosher' 
+              ? 'border-emerald-500 shadow-[0_10px_30px_rgba(16,185,129,0.08)] ring-4 ring-emerald-500/10' 
+              : 'border-stone-200/80 shadow-md'
+          }`}
+        >
+          {/* Step Header */}
+          <div className={`p-6 border-b text-right flex items-center justify-between transition-all duration-500 ${
+            activeStep === 'kosher' ? 'bg-gradient-to-r from-emerald-50/50 via-emerald-50/30 to-emerald-50/10 border-emerald-100' : 'bg-stone-50/80 border-stone-100'
+          }`}>
+            <div className="flex items-center gap-3">
+              <div className={`w-10 h-10 rounded-2xl flex items-center justify-center border font-bold transition-all duration-500 ${
+                activeStep === 'kosher' ? 'bg-emerald-600 border-emerald-500 text-white shadow-md shadow-emerald-100' : 'bg-white border-stone-200 text-stone-600'
+              }`}>
+                8
+              </div>
+              <div>
+                <span className="text-[10px] font-black uppercase tracking-widest text-stone-400 block text-right">שלב 8 מתוך 10</span>
+                <h3 className="text-base font-black text-stone-800 text-right">הגדרות כשרות</h3>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className={`text-[10px] font-black px-3 py-1 rounded-full ${
+                activeStep === 'kosher' ? 'bg-emerald-100 text-emerald-700 animate-pulse' : 'bg-stone-100 text-stone-500'
+              }`}>
+                {activeStep === 'kosher' ? 'שלב פעיל' : 'מעבר לשלב'}
+              </span>
+            </div>
+          </div>
+
+          <div className="p-6 md:p-8 space-y-6 text-right" dir="rtl">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 bg-emerald-50 text-emerald-600 rounded-2xl flex items-center justify-center border border-emerald-100">
                   <CheckCircle2 className="w-5 h-5" />
@@ -9477,8 +9850,56 @@ Only output the raw valid JSON.`;
             </div>
           </div>
 
-          {/* Nutrition Label Block - Integrated */}
-          <div id="preview-section" className="bg-white rounded-[2.5rem] border border-stone-100 shadow-sm overflow-hidden group transition-all hover:shadow-xl hover:border-emerald-100 transition-all duration-500">
+          {/* Step Footer */}
+          <div className={`p-6 border-t flex flex-col sm:flex-row items-center justify-between gap-4 transition-all duration-500 ${
+            activeStep === 'kosher' ? 'bg-emerald-50/10 border-emerald-100' : 'bg-stone-50/40 border-stone-100'
+          }`}>
+            <span className="text-xs font-bold text-stone-500">סוף שלב 8: הגדרות כשרות</span>
+            <button
+              type="button"
+              onClick={() => scrollToSection('label_design')}
+              className="flex items-center gap-1.5 px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black transition-all shadow-md shadow-emerald-100 hover:-translate-y-0.5 cursor-pointer"
+            >
+              <span>המשך לשלב הבא: עיצוב ותצוגת תווית</span>
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Nutrition Label Block - Integrated */}
+        <div 
+          id="preview-section" 
+          className={`rounded-[2.5rem] border-2 transition-all duration-500 overflow-hidden bg-white mb-10 ${
+            activeStep === 'label_design' 
+              ? 'border-emerald-500 shadow-[0_10px_30px_rgba(16,185,129,0.08)] ring-4 ring-emerald-500/10' 
+              : 'border-stone-200/80 shadow-md'
+          }`}
+        >
+          {/* Step Header */}
+          <div className={`p-6 border-b text-right flex items-center justify-between transition-all duration-500 ${
+            activeStep === 'label_design' ? 'bg-gradient-to-r from-emerald-50/50 via-emerald-50/30 to-emerald-50/10 border-emerald-100' : 'bg-stone-50/80 border-stone-100'
+          }`}>
+            <div className="flex items-center gap-3">
+              <div className={`w-10 h-10 rounded-2xl flex items-center justify-center border font-bold transition-all duration-500 ${
+                activeStep === 'label_design' ? 'bg-emerald-600 border-emerald-500 text-white shadow-md shadow-emerald-100' : 'bg-white border-stone-200 text-stone-600'
+              }`}>
+                9
+              </div>
+              <div>
+                <span className="text-[10px] font-black uppercase tracking-widest text-stone-400 block text-right">שלב 9 מתוך 10</span>
+                <h3 className="text-base font-black text-stone-800 text-right">עיצוב ותצוגת תווית</h3>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className={`text-[10px] font-black px-3 py-1 rounded-full ${
+                activeStep === 'label_design' ? 'bg-emerald-100 text-emerald-700 animate-pulse' : 'bg-stone-100 text-stone-500'
+              }`}>
+                {activeStep === 'label_design' ? 'שלב פעיל' : 'מעבר לשלב'}
+              </span>
+            </div>
+          </div>
+
+          <div className="p-6 md:p-8 space-y-6 text-right" dir="rtl">
             <div className="p-8 border-b border-stone-50">
               <div className="flex items-center justify-between mb-4">
                 <div>
@@ -9496,6 +9917,7 @@ Only output the raw valid JSON.`;
                   selectedNutrients={selectedLabelNutrients}
                   getLabelValue={getLabelValue}
                   onFocusSection={handleFocusSection}
+                  activeStep={activeStep}
                   onSaveVersion={(currentRecipeId || initialRecipe?.id) ? handleSaveLabelVersion : undefined}
                   labelVersions={labelVersions}
                   onLoadVersion={handleLoadLabelVersion}
@@ -9572,11 +9994,27 @@ Only output the raw valid JSON.`;
             </div>
 
           </div>
+
+          {/* Step Footer */}
+          <div className={`p-6 border-t flex flex-col sm:flex-row items-center justify-between gap-4 transition-all duration-500 ${
+            activeStep === 'label_design' ? 'bg-emerald-50/10 border-emerald-100' : 'bg-stone-50/40 border-stone-100'
+          }`}>
+            <span className="text-xs font-bold text-stone-500">סוף שלב 9: עיצוב ותצוגת תווית</span>
+            <button
+              type="button"
+              onClick={() => scrollToSection('audit_report')}
+              className="flex items-center gap-1.5 px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black transition-all shadow-md shadow-emerald-100 hover:-translate-y-0.5 cursor-pointer"
+            >
+              <span>המשך לשלב הבא: דוח אנליזה ובקרת תאימות רגולטורית</span>
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
           </div>
         </div>
       </div>
+    </div>
 
       {/* Footer */}
       {readOnly && (

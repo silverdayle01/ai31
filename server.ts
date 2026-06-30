@@ -725,8 +725,13 @@ app.get("/api/font-standards", (req, res) => {
 
       // 2. Compliance Check Fallback
       if (config?.responseSchema?.properties?.isValid) {
-        const match = prompt.match(/בשם\s+["']([^"']+)["']/) || prompt.match(/שם\s+(?:המתכון|המזון):\s*["']([^"']+)["']/);
-        const name = match ? match[1] : "המוצר";
+        let name = config.recipeName || "";
+        if (!name) {
+          const match = prompt.match(/שם\s+המזון\s+\(השם\s+המסחרי\)\s+["']([^"']+)["']/) ||
+                        prompt.match(/בשם\s+["']([^"']+)["']/) || 
+                        prompt.match(/שם\s+(?:המתכון|המזון):\s*["']([^"']+)["']/);
+          name = match ? match[1] : "המוצר";
+        }
         const containsPercent = name.includes('%') || /\d+%/.test(name);
         
         if (containsPercent) {
@@ -736,7 +741,7 @@ app.get("/api/font-standards", (req, res) => {
               issues: ["שם המוצר מכיל אחוזי QUID או סוגריים של אחוזים (%) בניגוד להנחיות תקן 1145. יש לרשום אחוזי QUID ברשימת הרכיבים בלבד ולא בשם המוצר."],
               recommendations: ["הסר את אחוזי ה-QUID משם המוצר והעבר אותם לציון בסוגריים לצד הרכיב המתאים ברשימת הרכיבים."],
               correctedName: name.replace(/\s*\(\d+%\)/g, "").replace(/\s*\d+%/g, ""),
-              explanation: "נמצאו חריגות מקצועיות בשם המוצר עקב הכללת אחוזי QUID בשם עצמו."
+              explanation: `שם המוצר שונה מ-"${name}" כדי לעמוד בדרישות תקן 1145 לסימון רכיבים ללא ציון אחוזים בשם עצמו.`
             })
           };
         } else {
@@ -746,7 +751,7 @@ app.get("/api/font-standards", (req, res) => {
               issues: [],
               recommendations: [],
               correctedName: name,
-              explanation: "שם המוצר תקין לחלוטין ועומד בדרישות תקן 1145 לרבות סימון רכיבים מודגש ללא סוגיות QUID בשם."
+              explanation: `שם המוצר "${name}" תקין לחלוטין ועומד בדרישות תקן 1145 לרבות סימון רכיבים מודגש ללא סוגיות QUID בשם.`
             })
           };
         }
