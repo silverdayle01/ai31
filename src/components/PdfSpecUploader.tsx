@@ -173,16 +173,17 @@ export const PdfSpecUploader: React.FC<PdfSpecUploaderProps> = ({ onParsed }) =>
         )}
 
         {status === "error" && (
-          <>
+          <div className="flex flex-col items-center gap-3 w-full max-w-md px-4">
             <div className="w-12 h-12 bg-red-100 text-red-600 rounded-2xl flex items-center justify-center">
               <AlertCircle className="w-6 h-6" />
             </div>
-            <div>
+            <div className="text-center w-full">
               <p className="text-sm font-black text-red-600">שגיאה בפענוח הקובץ</p>
-              <p className="text-xs text-stone-600 font-bold mt-1">{errorMessage}</p>
-              <p className="text-[10px] text-stone-400 mt-1">לחץ כדי לנסות שוב או גרור קובץ אחר</p>
+              <p className="text-xs text-stone-600 font-bold mt-1 leading-relaxed">{errorMessage}</p>
+              
+              <p className="text-[10px] text-stone-400 mt-4">לחץ כאן כדי לנסות שוב או גרור קובץ אחר</p>
             </div>
-          </>
+          </div>
         )}
       </div>
     </div>

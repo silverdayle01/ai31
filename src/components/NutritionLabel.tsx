@@ -7466,7 +7466,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
       {/* Label Building Data Section */}
       <div
         id="label-building-data"
-        className="bg-white rounded-[2rem] border border-stone-200 shadow-xl shadow-stone-100/50 p-6 sm:p-10 mt-8"
+        className="bg-white rounded-[1.5rem] border border-stone-200 shadow-md p-4 sm:p-6 mt-4"
       >
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b-2 border-stone-100 mb-8">
           <div className="flex items-center gap-3">
@@ -7496,13 +7496,14 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
           {/* Ingredients List Preview */}
           <div className="space-y-4">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center gap-3">
               <div className="flex items-center gap-2">
                 <FileText className="w-4 h-4 text-stone-400" />
                 <h5 className="text-[11px] font-black text-stone-600 uppercase tracking-widest">
                   הדפסת רשימת רכיבים
                 </h5>
               </div>
+              <div className="w-px h-3.5 bg-stone-200" />
               <label className="flex items-center gap-2 cursor-pointer group">
                 <div className="relative">
                   <input
@@ -7530,13 +7531,14 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
           {/* Preparation Instructions Preview */}
           {recipeDescription && recipeDescription.trim() && (
             <div className="space-y-4">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center gap-3">
                 <div className="flex items-center gap-2">
                   <FileText className="w-4 h-4 text-stone-400" />
                   <h5 className="text-[11px] font-black text-stone-600 uppercase tracking-widest">
                     הדפסת הוראות שימוש
                   </h5>
                 </div>
+                <div className="w-px h-3.5 bg-stone-200" />
                 <label className="flex items-center gap-2 cursor-pointer group">
                   <div className="relative">
                     <input
@@ -7566,13 +7568,14 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
 
           {/* Allergens List Preview */}
           <div className="space-y-4">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center gap-3">
               <div className="flex items-center gap-2">
                 <ShieldAlert className="w-4 h-4 text-stone-400" />
                 <h5 className="text-[11px] font-black text-stone-600 uppercase tracking-widest">
                   הדפסת מידע אלרגנים
                 </h5>
               </div>
+              <div className="w-px h-3.5 bg-stone-200" />
               <label className="flex items-center gap-2 cursor-pointer group">
                 <div className="relative">
                   <input
@@ -7599,13 +7602,14 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
 
           {/* Declarations List Preview */}
           <div className="space-y-4">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center gap-3">
               <div className="flex items-center gap-2">
                 <Layers className="w-4 h-4 text-stone-400" />
                 <h5 className="text-[11px] font-black text-stone-600 uppercase tracking-widest">
                   הדפסת הצהרות
                 </h5>
               </div>
+              <div className="w-px h-3.5 bg-stone-200" />
               <label className="flex items-center gap-2 cursor-pointer group">
                 <div className="relative">
                   <input
@@ -7632,13 +7636,14 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
 
           {/* Nutrition Table Print Toggle */}
           <div className="space-y-4">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center gap-3">
               <div className="flex items-center gap-2">
                 <LayoutGrid className="w-4 h-4 text-stone-400" />
                 <h5 className="text-[11px] font-black text-stone-600 uppercase tracking-widest">
                   הדפסת טבלת ערכים
                 </h5>
               </div>
+              <div className="w-px h-3.5 bg-stone-200" />
               <label className="flex items-center gap-2 cursor-pointer group">
                 <div className="relative">
                   <input
@@ -7667,13 +7672,14 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
 
           {/* Kosher Print Toggle */}
           <div className="space-y-4">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center gap-3">
               <div className="flex items-center gap-2">
                 <CheckCircle2 className="w-4 h-4 text-stone-400" />
                 <h5 className="text-[11px] font-black text-stone-600 uppercase tracking-widest">
                   הדפסת כשרות
                 </h5>
               </div>
+              <div className="w-px h-3.5 bg-stone-200" />
               <label className="flex items-center gap-2 cursor-pointer group">
                 <div className="relative">
                   <input
@@ -7704,13 +7710,14 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
 
           {/* Business Info Print Toggle */}
           <div className="space-y-4">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center gap-3">
               <div className="flex items-center gap-2">
                 <Building2 className="w-4 h-4 text-stone-400" />
                 <h5 className="text-[11px] font-black text-stone-600 uppercase tracking-widest">
                   הדפסת פרטי עסק
                 </h5>
               </div>
+              <div className="w-px h-3.5 bg-stone-200" />
               <label className="flex items-center gap-2 cursor-pointer group">
                 <div className="relative">
                   <input
@@ -7741,13 +7748,14 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
 
           {/* FOP Stickers Print Toggle */}
           <div className="space-y-4">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center gap-3">
               <div className="flex items-center gap-2">
                 <Sparkles className="w-4 h-4 text-stone-400" />
                 <h5 className="text-[11px] font-black text-stone-600 uppercase tracking-widest">
                   הדפסת סמלים אדומים וירוקים
                 </h5>
               </div>
+              <div className="w-px h-3.5 bg-stone-200" />
               <label className="flex items-center gap-2 cursor-pointer group">
                 <div className="relative">
                   <input

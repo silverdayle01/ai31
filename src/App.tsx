@@ -5600,8 +5600,7 @@ function App() {
                   <h2 className="text-xl font-bold text-stone-900 font-sans">מאגר רכיבים</h2>
                 </div>
                 <p className="text-xl text-stone-500 mt-1.5 font-medium leading-relaxed">
-                  חפש, ערוך ונהל את מאגר הרכיבים שלך. תוכל לייבא נתונים מ-USDA או להוסיף רכיבים מותאמים אישית.<br />
-                  כולל מאגר ישראלי
+                  חפש, ערוך ונהל את מאגר הרכיבים שלך. המאגר כולל נתונים מ - USDA ומישראל
                 </p>
               </div>
               
