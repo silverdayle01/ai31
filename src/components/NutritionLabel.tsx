@@ -7218,43 +7218,6 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
       className="flex flex-col gap-6 sm:gap-8 w-full max-w-full transition-all duration-500 mx-auto px-2 sm:px-6"
       dir="rtl"
     >
-      {/* Label Management Center */}
-      <div className="bg-[#002f5c] text-white rounded-3xl sm:rounded-[3rem] border border-blue-900 shadow-xl shadow-blue-900/10 overflow-hidden">
-        <div className="px-4 py-8 sm:px-12 sm:py-12 border-b border-blue-950 flex flex-col lg:flex-row items-center justify-between gap-6 sm:gap-8 bg-gradient-to-br from-[#002f5c] to-blue-950">
-          <div className="flex flex-col items-center text-center lg:flex-row lg:text-right gap-4 sm:gap-8">
-            <div className="w-16 h-16 sm:w-24 sm:h-24 bg-white/10 border border-white/20 rounded-2xl sm:rounded-3xl flex items-center justify-center text-white shadow-2xl shrink-0 transform -rotate-3">
-              <Eye className="w-8 h-8 sm:w-12 sm:h-12 text-blue-200" />
-            </div>
-            <div className="space-y-1 sm:space-y-2">
-              <h4 className="text-xl sm:text-3xl font-black text-white tracking-tighter leading-tight">
-                ניהול בנית תווית
-              </h4>
-              <div className="flex flex-col sm:flex-row items-center lg:items-start gap-2 sm:gap-4">
-                <p className="text-[9px] sm:text-sm text-blue-200 font-bold uppercase tracking-wider sm:tracking-[0.2em]">
-                  התאמת תצוגה וייצוא תווית 1:1 (PDF)
-                </p>
-                <div className="flex items-center gap-4">
-                  <label className="flex items-center gap-2 bg-white/15 hover:bg-white/25 border border-white/10 px-3 py-1.5 rounded-full cursor-pointer transition-colors">
-                    <input
-                      type="checkbox"
-                      checked={isArabicEnabled}
-                      onChange={(e) => {
-                        setIsArabicEnabled(e.target.checked);
-                        onArabicEnabledChange?.(e.target.checked);
-                      }}
-                      className="w-4 h-4 accent-emerald-600 rounded cursor-pointer"
-                    />
-                    <span className="text-[10px] font-black text-white uppercase">
-                      תרגום לערבית
-                    </span>
-                  </label>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
       <AnimatePresence></AnimatePresence>
 
       {/* Hidden Print Content */}
@@ -7505,11 +7468,29 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
         id="label-building-data"
         className="bg-white rounded-[2rem] border border-stone-200 shadow-xl shadow-stone-100/50 p-6 sm:p-10 mt-8"
       >
-        <div className="flex items-center gap-3 pb-6 border-b-2 border-stone-100 mb-8">
-          <FileText className="w-7 h-7 text-emerald-600" />
-          <h3 className="text-xl font-bold font-rubik text-stone-900">
-            תצוגה מקדימה לתווית
-          </h3>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b-2 border-stone-100 mb-8">
+          <div className="flex items-center gap-3">
+            <FileText className="w-7 h-7 text-emerald-600" />
+            <h3 className="text-xl font-bold font-rubik text-stone-900">
+              תצוגה מקדימה לתווית
+            </h3>
+          </div>
+          <div className="flex items-center gap-4">
+            <label className="flex items-center gap-2.5 bg-stone-50 hover:bg-stone-100 border border-stone-200 px-4 py-2 rounded-full cursor-pointer transition-colors shadow-sm">
+              <input
+                type="checkbox"
+                checked={isArabicEnabled}
+                onChange={(e) => {
+                  setIsArabicEnabled(e.target.checked);
+                  onArabicEnabledChange?.(e.target.checked);
+                }}
+                className="w-4 h-4 accent-emerald-600 rounded cursor-pointer"
+              />
+              <span className="text-xs font-black text-stone-700">
+                תרגום לערבית
+              </span>
+            </label>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-8">

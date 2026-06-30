@@ -5599,7 +5599,7 @@ function App() {
                   <Database className="w-6 h-6 text-emerald-600 shrink-0" />
                   <h2 className="text-xl font-bold text-stone-900 font-sans">מאגר רכיבים</h2>
                 </div>
-                <p className="text-xs text-stone-500 mt-1.5 font-medium leading-relaxed">
+                <p className="text-xl text-stone-500 mt-1.5 font-medium leading-relaxed">
                   חפש, ערוך ונהל את מאגר הרכיבים שלך. תוכל לייבא נתונים מ-USDA או להוסיף רכיבים מותאמים אישית.<br />
                   כולל מאגר ישראלי
                 </p>
@@ -6374,7 +6374,7 @@ function App() {
                   <BookOpen className="w-6 h-6 text-emerald-600 shrink-0" />
                   <h2 className="text-xl font-bold text-stone-900 font-sans">מנהל מתכונים</h2>
                 </div>
-                <p className="text-xs text-stone-500 mt-1.5 font-medium leading-relaxed">
+                <p className="text-xl text-stone-500 mt-1.5 font-medium leading-relaxed">
                   צור, ערוך ונהל את מתכוני הייצור והמוצרים שלך במערכת. חשב את הערכים התזונתיים המדויקים, הגדר תתי-מתכונים וייצא דוחות ייצור מתקדמים.
                 </p>
               </div>
@@ -6850,7 +6850,7 @@ function App() {
                   <Wrench className="w-3.5 h-3.5" />
                   תחזוקת מערכת
                 </div>
-                <h2 className="text-5xl font-black text-stone-900 leading-tight">הגדרות ותחזוקה</h2>
+                <h2 className="text-xl font-bold text-stone-900 font-sans">הגדרות ותחזוקה</h2>
                 <p className="text-xl text-stone-500 font-medium leading-relaxed">
                   נהל מקדמי אידוי, תוספי מזון, קטגוריות ואלרגנים במקום אחד.
                 </p>

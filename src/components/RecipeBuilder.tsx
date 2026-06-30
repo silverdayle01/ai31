@@ -9860,7 +9860,7 @@ Only output the raw valid JSON.`;
               onClick={() => scrollToSection('label_design')}
               className="flex items-center gap-1.5 px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black transition-all shadow-md shadow-emerald-100 hover:-translate-y-0.5 cursor-pointer"
             >
-              <span>המשך לשלב הבא: עיצוב ותצוגת תווית</span>
+              <span>המשך לשלב הבא: ניהול בניית תווית</span>
               <ChevronLeft className="w-4 h-4" />
             </button>
           </div>
@@ -9887,7 +9887,7 @@ Only output the raw valid JSON.`;
               </div>
               <div>
                 <span className="text-[10px] font-black uppercase tracking-widest text-stone-400 block text-right">שלב 9 מתוך 10</span>
-                <h3 className="text-base font-black text-stone-800 text-right">עיצוב ותצוגת תווית</h3>
+                <h3 className="text-base font-black text-stone-800 text-right">ניהול בניית תווית</h3>
               </div>
             </div>
             <div className="flex items-center gap-2">
@@ -9999,7 +9999,7 @@ Only output the raw valid JSON.`;
           <div className={`p-6 border-t flex flex-col sm:flex-row items-center justify-between gap-4 transition-all duration-500 ${
             activeStep === 'label_design' ? 'bg-emerald-50/10 border-emerald-100' : 'bg-stone-50/40 border-stone-100'
           }`}>
-            <span className="text-xs font-bold text-stone-500">סוף שלב 9: עיצוב ותצוגת תווית</span>
+            <span className="text-xs font-bold text-stone-500">סוף שלב 9: ניהול בניית תווית</span>
             <button
               type="button"
               onClick={() => scrollToSection('audit_report')}
