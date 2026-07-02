@@ -45,6 +45,7 @@ export default function NotificationBell({ user, isAdmin, onSwitchTab }: Notific
   const [tickets, setTickets] = useState<any[]>([]);
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [readAnnouncements, setReadAnnouncements] = useState<string[]>([]);
+  const [readBroadcastTickets, setReadBroadcastTickets] = useState<string[]>([]);
   const [isPublishing, setIsPublishing] = useState(false);
   
   // Announcement form states
@@ -56,7 +57,7 @@ export default function NotificationBell({ user, isAdmin, onSwitchTab }: Notific
 
   const dropdownRef = useRef<HTMLDivElement>(null);
 
-  // Load read announcements from localStorage
+  // Load read status from localStorage
   useEffect(() => {
     const saved = localStorage.getItem('read_announcements');
     if (saved) {
@@ -66,40 +67,103 @@ export default function NotificationBell({ user, isAdmin, onSwitchTab }: Notific
         console.error('Failed to parse read announcements', e);
       }
     }
+
+    const savedTickets = localStorage.getItem('read_broadcast_tickets');
+    if (savedTickets) {
+      try {
+        setReadBroadcastTickets(JSON.parse(savedTickets));
+      } catch (e) {
+        console.error('Failed to parse read broadcast tickets', e);
+      }
+    }
+  }, []);
+
+  // Sync state when local broadcast tickets update event is fired
+  useEffect(() => {
+    const handleLocalUpdate = () => {
+      const savedTickets = localStorage.getItem('read_broadcast_tickets');
+      if (savedTickets) {
+        try {
+          setReadBroadcastTickets(JSON.parse(savedTickets));
+        } catch (e) {
+          console.error(e);
+        }
+      }
+    };
+
+    window.addEventListener('read_broadcast_tickets_updated', handleLocalUpdate);
+    return () => {
+      window.removeEventListener('read_broadcast_tickets_updated', handleLocalUpdate);
+    };
   }, []);
 
   // Subscribe to tickets for notifications
   useEffect(() => {
     if (!user) return;
 
-    let q;
     if (isAdmin) {
       // Admins get notified of open tickets with no reply yet
-      q = query(
+      const q = query(
         collection(db, 'tickets'),
         where('status', '==', 'open'),
         orderBy('createdAt', 'desc')
       );
+      const unsubscribe = onSnapshot(q, (snapshot) => {
+        const list: any[] = [];
+        snapshot.forEach((docSnap) => {
+          list.push({ id: docSnap.id, ...docSnap.data() });
+        });
+        setTickets(list);
+      }, (err) => {
+        console.error('Error fetching tickets for notifications:', err);
+      });
+      return () => unsubscribe();
     } else {
-      // Regular users get notified of their tickets that have a reply
-      q = query(
+      // Regular users get notified of their own tickets AND general broadcast tickets ('all')
+      const qUser = query(
         collection(db, 'tickets'),
         where('userId', '==', user.uid),
-        orderBy('updatedAt', 'desc')
+        orderBy('createdAt', 'desc')
       );
-    }
+      const qAll = query(
+        collection(db, 'tickets'),
+        where('userId', '==', 'all'),
+        orderBy('createdAt', 'desc')
+      );
 
-    const unsubscribe = onSnapshot(q, (snapshot) => {
-      const list: any[] = [];
-      snapshot.forEach((docSnap) => {
-        list.push({ id: docSnap.id, ...docSnap.data() });
+      let userTickets: any[] = [];
+      let allTickets: any[] = [];
+
+      const combineAndSet = () => {
+        const combined = [...userTickets, ...allTickets];
+        setTickets(combined);
+      };
+
+      const unsubUser = onSnapshot(qUser, (snapshot) => {
+        userTickets = [];
+        snapshot.forEach((docSnap) => {
+          userTickets.push({ id: docSnap.id, ...docSnap.data() });
+        });
+        combineAndSet();
+      }, (err) => {
+        console.error('Error fetching user tickets for notifications:', err);
       });
-      setTickets(list);
-    }, (err) => {
-      console.error('Error fetching tickets for notifications:', err);
-    });
 
-    return () => unsubscribe();
+      const unsubAll = onSnapshot(qAll, (snapshot) => {
+        allTickets = [];
+        snapshot.forEach((docSnap) => {
+          allTickets.push({ id: docSnap.id, ...docSnap.data() });
+        });
+        combineAndSet();
+      }, (err) => {
+        console.error('Error fetching broadcast tickets for notifications:', err);
+      });
+
+      return () => {
+        unsubUser();
+        unsubAll();
+      };
+    }
   }, [user, isAdmin]);
 
   // Subscribe to system announcements
@@ -154,16 +218,41 @@ export default function NotificationBell({ user, isAdmin, onSwitchTab }: Notific
         });
       }
     } else {
-      // Users see unread ticket replies
-      if (ticket.adminReply && ticket.userRead === false) {
-        notifications.push({
-          id: `ticket-reply-${ticket.id}`,
-          type: 'ticket_reply',
-          title: `תשובה חדשה לפנייה: ${ticket.recipeName}`,
-          content: ticket.adminReply,
-          date: ticket.adminRepliedAt || ticket.updatedAt,
-          rawItem: ticket
-        });
+      // Users see unread ticket replies or admin-initiated tickets
+      if (ticket.userId === 'all') {
+        const isRead = readBroadcastTickets.includes(ticket.id!);
+        if (!isRead) {
+          notifications.push({
+            id: `ticket-broadcast-${ticket.id}`,
+            type: 'ticket_reply',
+            title: `הודעה כללית מהמנהל: ${ticket.recipeName}`,
+            content: ticket.question,
+            date: ticket.createdAt,
+            rawItem: ticket
+          });
+        }
+      } else {
+        if (ticket.userRead === false) {
+          if (ticket.createdBy === 'admin') {
+            notifications.push({
+              id: `ticket-direct-${ticket.id}`,
+              type: 'ticket_reply',
+              title: `פנייה יזומה מהמנהל: ${ticket.recipeName}`,
+              content: ticket.question,
+              date: ticket.createdAt,
+              rawItem: ticket
+            });
+          } else if (ticket.adminReply) {
+            notifications.push({
+              id: `ticket-reply-${ticket.id}`,
+              type: 'ticket_reply',
+              title: `תשובה חדשה לפנייה: ${ticket.recipeName}`,
+              content: ticket.adminReply,
+              date: ticket.adminRepliedAt || ticket.updatedAt,
+              rawItem: ticket
+            });
+          }
+        }
       }
     }
   });
@@ -197,16 +286,26 @@ export default function NotificationBell({ user, isAdmin, onSwitchTab }: Notific
     localStorage.setItem('read_announcements', JSON.stringify(updated));
   };
 
-  const handleViewTicket = async (ticketId: string) => {
+  const handleViewTicket = async (ticket: any) => {
     setIsOpen(false);
     onSwitchTab('tickets');
     if (!isAdmin) {
-      try {
-        await updateDoc(doc(db, 'tickets', ticketId), {
-          userRead: true
-        });
-      } catch (e) {
-        console.error('Error marking ticket as read on view:', e);
+      if (ticket.userId === 'all') {
+        const updated = [...readBroadcastTickets];
+        if (!updated.includes(ticket.id)) {
+          updated.push(ticket.id);
+          setReadBroadcastTickets(updated);
+          localStorage.setItem('read_broadcast_tickets', JSON.stringify(updated));
+          window.dispatchEvent(new Event('read_broadcast_tickets_updated'));
+        }
+      } else {
+        try {
+          await updateDoc(doc(db, 'tickets', ticket.id), {
+            userRead: true
+          });
+        } catch (e) {
+          console.error('Error marking ticket as read on view:', e);
+        }
       }
     }
   };
@@ -259,12 +358,12 @@ export default function NotificationBell({ user, isAdmin, onSwitchTab }: Notific
       {/* Trigger Button */}
       <button
         onClick={() => setIsOpen(!isOpen)}
-        className="relative p-2 text-stone-500 hover:text-blue-600 hover:bg-stone-50 rounded-xl transition-all cursor-pointer border border-stone-100 bg-white shadow-xs"
+        className="relative p-2 text-stone-500 hover:text-blue-600 hover:bg-stone-50/50 rounded-xl transition-all cursor-pointer bg-transparent border-none shadow-none focus:outline-none"
         title="התראות והודעות"
       >
         <Bell className="w-5 h-5" />
         {unreadCount > 0 && (
-          <span className="absolute -top-1 -left-1 flex h-5 w-5 items-center justify-center rounded-full bg-red-500 text-[10px] font-black text-white ring-2 ring-white animate-bounce">
+          <span className="absolute -top-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full bg-red-500 text-[10px] font-black text-white ring-2 ring-white animate-bounce">
             {unreadCount}
           </span>
         )}
@@ -428,7 +527,7 @@ export default function NotificationBell({ user, isAdmin, onSwitchTab }: Notific
                             </button>
                           ) : (
                             <button
-                              onClick={() => handleViewTicket(item.rawItem.id)}
+                              onClick={() => handleViewTicket(item.rawItem)}
                               className="flex items-center gap-1 px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-blue-600 border border-blue-100 rounded-md text-[10px] font-black transition-all"
                             >
                               צפה בפנייה ➜

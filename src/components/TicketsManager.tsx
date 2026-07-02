@@ -106,6 +106,7 @@ export default function TicketsManager({ isAdmin, recipes, systemUsers = [] }: T
   const [tickets, setTickets] = useState<Ticket[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [readBroadcastTickets, setReadBroadcastTickets] = useState<string[]>([]);
 
   // Form states
   const [selectedRecipeId, setSelectedRecipeId] = useState('');
@@ -125,6 +126,18 @@ export default function TicketsManager({ isAdmin, recipes, systemUsers = [] }: T
 
   // Filters
   const [filterStatus, setFilterStatus] = useState<'all' | 'open' | 'closed'>('all');
+
+  // Load read broadcast tickets from localStorage
+  useEffect(() => {
+    const saved = localStorage.getItem('read_broadcast_tickets');
+    if (saved) {
+      try {
+        setReadBroadcastTickets(JSON.parse(saved));
+      } catch (e) {
+        console.error('Failed to parse read broadcast tickets', e);
+      }
+    }
+  }, []);
 
   useEffect(() => {
     const user = auth.currentUser;
@@ -184,17 +197,34 @@ export default function TicketsManager({ isAdmin, recipes, systemUsers = [] }: T
           setLoading(false);
           setError(null);
 
+          // Mark tickets as read locally (for broadcast) or in DB (for user tickets)
+          const localReadToSave = [...readBroadcastTickets];
+          let updatedLocal = false;
+
           combined.forEach(async (t) => {
-            if (t.id && t.userRead === false) {
-              try {
-                await updateDoc(doc(db, 'tickets', t.id), {
-                  userRead: true
-                });
-              } catch (e) {
-                console.error("Error marking ticket read:", e);
+            if (t.id) {
+              if (t.userId === 'all') {
+                if (!localReadToSave.includes(t.id)) {
+                  localReadToSave.push(t.id);
+                  updatedLocal = true;
+                }
+              } else if (t.userRead === false) {
+                try {
+                  await updateDoc(doc(db, 'tickets', t.id), {
+                    userRead: true
+                  });
+                } catch (e) {
+                  console.error("Error marking ticket read:", e);
+                }
               }
             }
           });
+
+          if (updatedLocal) {
+            setReadBroadcastTickets(localReadToSave);
+            localStorage.setItem('read_broadcast_tickets', JSON.stringify(localReadToSave));
+            window.dispatchEvent(new Event('read_broadcast_tickets_updated'));
+          }
         };
 
         const unsubUser = onSnapshot(qUser, (snapshot) => {
@@ -231,7 +261,7 @@ export default function TicketsManager({ isAdmin, recipes, systemUsers = [] }: T
       setError('שגיאה בהתחברות למסד הנתונים');
       setLoading(false);
     }
-  }, [isAdmin]);
+  }, [isAdmin, readBroadcastTickets]);
 
   const handleCreateTicket = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -717,6 +747,20 @@ export default function TicketsManager({ isAdmin, recipes, systemUsers = [] }: T
                         {ticket.userId === 'all' ? 'הודעה כללית לכולם' : 'פנייה יזומה מהמנהל'}
                       </span>
                     )}
+
+                    {(() => {
+                      const isUnread = isAdmin
+                        ? (ticket.status === 'open' && !ticket.adminReply)
+                        : (ticket.userId === 'all'
+                            ? !readBroadcastTickets.includes(ticket.id!)
+                            : ticket.userRead === false);
+                      return isUnread ? (
+                        <span className="px-2.5 py-1 text-xs font-black rounded-full bg-rose-500 text-white border border-rose-400 animate-pulse flex items-center gap-1">
+                          <span className="w-1.5 h-1.5 rounded-full bg-white animate-ping shrink-0" />
+                          חדש!
+                        </span>
+                      ) : null;
+                    })()}
 
                     <span className="text-xs font-black text-slate-400 font-sans">
                       #{ticket.id?.substring(0, 8).toUpperCase()}
