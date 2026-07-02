@@ -160,6 +160,7 @@ import { FoodCategoriesManager } from './components/FoodCategoriesManager';
 import { AllergenManager } from './components/AllergenManager';
 import { DeclarationManager } from './components/DeclarationManager';
 import TicketsManager from './components/TicketsManager';
+import NotificationBell from './components/NotificationBell';
 import { FontMaintenance } from './components/FontMaintenance';
 import { MinimalMarkingMaintenance } from './components/MinimalMarkingMaintenance';
 import { SaaSSettings } from './components/SaaSSettings';
@@ -1355,6 +1356,7 @@ function App() {
   const [newUserEmail, setNewUserEmail] = useState('');
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const [recipeViewMode, setRecipeViewMode] = useState<'grid' | 'table'>('grid');
   const [recipeSearchTerm, setRecipeSearchTerm] = useState('');
   const [recipeSortConfig, setRecipeSortConfig] = useState<{ key: string; direction: 'asc' | 'desc' }>({ key: 'updatedAt', direction: 'desc' });
@@ -5357,34 +5359,8 @@ function App() {
 
           </nav>
 
-          <div className="p-6 border-t border-stone-100">
-             <div className="flex items-center justify-between p-2 bg-stone-50 rounded-2xl">
-                <div className="flex items-center gap-3">
-                  {user.photoURL ? (
-                    <img 
-                      src={user.photoURL} 
-                      alt={user.displayName || ''} 
-                      className="w-10 h-10 rounded-xl border-2 border-white shadow-sm"
-                      referrerPolicy="no-referrer"
-                    />
-                  ) : (
-                    <div className="w-10 h-10 rounded-xl bg-stone-200 flex items-center justify-center text-stone-400">
-                      <UserIcon className="w-5 h-5" />
-                    </div>
-                  )}
-                  <div className="text-right">
-                    <p className="text-[11px] font-black leading-none text-stone-900">{user.displayName?.split(' ')[0]}</p>
-                    <p className="text-[9px] text-stone-400 font-bold mt-1 max-w-[100px] truncate">{user.email}</p>
-                  </div>
-                </div>
-                <button 
-                  onClick={handleLogout}
-                  className="p-2 text-stone-300 hover:text-red-500 hover:bg-red-50 rounded-xl transition-all"
-                  title="התנתק"
-                >
-                  <LogOut className="w-4 h-4" />
-                </button>
-             </div>
+          <div className="p-6 border-t border-stone-100 text-center text-[11px] font-bold text-stone-400">
+            <span>NutriCalc Pro © {new Date().getFullYear()}</span>
           </div>
         </div>
       </aside>
@@ -5477,13 +5453,93 @@ function App() {
           )}
         </AnimatePresence>
 
-        {/* Mobile menu trigger */}
-        <button 
-          onClick={() => setIsMobileMenuOpen(true)}
-          className="sm:hidden fixed top-4 right-4 z-50 p-2 bg-white/80 border border-stone-200 text-stone-600 rounded-xl shadow-sm backdrop-blur-xs cursor-pointer"
-        >
-          <List className="w-5 h-5" />
-        </button>
+        {/* Global Top Bar */}
+        <header className="sticky top-0 z-40 h-16 bg-white shadow-sm border-b border-stone-100/80 flex items-center justify-between px-6 shrink-0">
+          <div className="flex items-center gap-4">
+            <button 
+              onClick={() => setIsMobileMenuOpen(true)}
+              className="sm:hidden p-2 text-stone-500 hover:text-blue-600 hover:bg-stone-50 rounded-xl transition-all"
+            >
+              <List className="w-5 h-5" />
+            </button>
+            <h2 className="text-base font-black text-slate-800 hidden sm:block">
+              {navItems.find(item => item.id === activeTab)?.label || 'לוח בקרה'}
+            </h2>
+          </div>
+
+          <div className="flex items-center gap-4">
+            {/* User Profile */}
+            {user && (
+              <div className="relative">
+                <button
+                  onClick={() => setIsUserMenuOpen(!isUserMenuOpen)}
+                  className="flex items-center gap-2.5 p-1 px-2.5 hover:bg-stone-50 rounded-xl transition-all cursor-pointer border border-stone-100/50"
+                >
+                  {user.photoURL ? (
+                    <img 
+                      src={user.photoURL} 
+                      alt={user.displayName || ''} 
+                      className="w-8 h-8 rounded-lg border border-stone-150 shadow-xs"
+                      referrerPolicy="no-referrer"
+                    />
+                  ) : (
+                    <div className="w-8 h-8 rounded-lg bg-stone-100 flex items-center justify-center text-stone-500 border border-stone-200">
+                      <UserIcon className="w-4 h-4" />
+                    </div>
+                  )}
+                  <div className="text-right hidden sm:block">
+                    <p className="text-xs font-black text-slate-800 leading-none">{user.displayName || 'משתמש'}</p>
+                    <p className="text-[9px] text-stone-400 font-bold mt-1 max-w-[120px] truncate">{user.email}</p>
+                  </div>
+                  <ChevronDown className={`w-3.5 h-3.5 text-stone-400 transition-transform duration-200 ${isUserMenuOpen ? 'rotate-180' : ''}`} />
+                </button>
+
+                <AnimatePresence>
+                  {isUserMenuOpen && (
+                    <>
+                      <div 
+                        className="fixed inset-0 z-40" 
+                        onClick={() => setIsUserMenuOpen(false)} 
+                      />
+                      <motion.div
+                        initial={{ opacity: 0, y: 10, scale: 0.95 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        exit={{ opacity: 0, y: 10, scale: 0.95 }}
+                        transition={{ duration: 0.15 }}
+                        className="absolute left-0 mt-2 w-52 bg-white rounded-xl border border-stone-200 shadow-xl z-50 overflow-hidden py-1"
+                      >
+                        <div className="px-4 py-2 border-b border-stone-100">
+                          <p className="text-xs font-black text-slate-800">{user.displayName || 'משתמש'}</p>
+                          <p className="text-[10px] text-stone-400 font-medium truncate mt-0.5" dir="ltr">{user.email}</p>
+                        </div>
+                        
+                        <button
+                          onClick={() => {
+                            setIsUserMenuOpen(false);
+                            handleLogout();
+                          }}
+                          className="w-full flex items-center gap-2.5 px-4 py-2 text-right text-xs font-bold text-red-650 hover:bg-red-50/40 transition-all cursor-pointer"
+                        >
+                          <LogOut className="w-3.5 h-3.5 text-red-500" />
+                          <span>התנתק מהמערכת</span>
+                        </button>
+                      </motion.div>
+                    </>
+                  )}
+                </AnimatePresence>
+              </div>
+            )}
+
+            {/* Notification Bell */}
+            {user && (
+              <NotificationBell 
+                user={user} 
+                isAdmin={isAdmin} 
+                onSwitchTab={(tab) => setActiveTab(tab as any)} 
+              />
+            )}
+          </div>
+        </header>
 
         <div className="flex-1 overflow-y-auto p-4 sm:p-6 bg-[#F8FAFC]">
           {activeTab === 'dashboard' && renderDashboard()}
@@ -7016,6 +7072,7 @@ function App() {
           <TicketsManager 
             isAdmin={isAdmin} 
             recipes={recipes}
+            systemUsers={users}
           />
         )}
 
@@ -10698,10 +10755,10 @@ function App() {
         <AnimatePresence>
           {toast && (
             <motion.div
-              initial={{ opacity: 0, y: 50 }}
+              initial={{ opacity: 0, y: -20 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 50 }}
-              className={`fixed bottom-8 left-1/2 -translate-x-1/2 z-[100] px-6 py-3 rounded-2xl shadow-xl flex items-center gap-3 border ${
+              exit={{ opacity: 0, y: -20 }}
+              className={`fixed top-20 left-6 z-[100] px-5 py-3 rounded-2xl shadow-lg flex items-center gap-3 border ${
                 toast.type === 'success' ? 'bg-emerald-600 text-white border-emerald-500' : 'bg-red-600 text-white border-red-500'
               }`}
             >

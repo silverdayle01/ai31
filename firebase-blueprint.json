@@ -241,10 +241,24 @@
         "userName": { "type": "string", "description": "Creator user name" },
         "adminReply": { "type": "string", "description": "Reply from the manager/admin" },
         "adminRepliedAt": { "type": "string", "format": "date-time", "description": "Timestamp of admin reply" },
+        "userRead": { "type": "boolean", "description": "Has the user read the latest response?" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["recipeId", "recipeName", "question", "status", "userId", "userEmail", "userName", "createdAt"]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "General system-wide announcement sent by an administrator.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string", "description": "The announcement title" },
+        "content": { "type": "string", "description": "The announcement body text" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "description": "The email of the admin who created it" }
+      },
+      "required": ["title", "content", "createdAt"]
     },
     "Declaration": {
       "title": "Declaration",
@@ -334,6 +348,10 @@
     "/tickets/{ticketId}": {
       "schema": "Ticket",
       "description": "Collection of support tickets."
+    },
+    "/announcements/{announcementId}": {
+      "schema": "Announcement",
+      "description": "Collection of general system-wide announcements."
     }
   }
 }

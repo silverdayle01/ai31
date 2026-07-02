@@ -304,3 +304,12 @@ export interface EntityDetail {
   address?: string;
   details?: string;
 }
+
+export interface Announcement {
+  id?: string;
+  title: string;
+  content: string;
+  createdAt: any;
+  createdBy?: string;
+}
+
