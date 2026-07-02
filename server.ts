@@ -40,6 +40,9 @@ const mapStringToSchemaType = (schema: any): any => {
   return result;
 };
 
+// Track if default key is depleted
+let isDefaultKeyDepleted = false;
+
 // Initialize Gemini
 const ai = new GoogleGenAI({
   apiKey: process.env.GEMINI_API_KEY,
@@ -52,19 +55,12 @@ const ai = new GoogleGenAI({
 
 // Helper to resolve the correct GoogleGenAI client dynamically
 const getAiClient = (req: express.Request) => {
-  const customKey = req.headers["x-gemini-api-key"] || req.headers["X-Gemini-Api-Key"] || req.headers["x-custom-api-key"] || req.headers["X-Custom-Api-Key"];
-  if (customKey && typeof customKey === "string" && customKey.trim()) {
-    console.log("[Gemini API] Using custom API key supplied by client Header");
-    return new GoogleGenAI({
-      apiKey: customKey.trim(),
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build-custom',
-        }
-      }
-    });
-  }
   return ai;
+};
+
+// Check if request is using the default key and if it is depleted
+const isDefaultKeyDepletedForReq = (req: express.Request) => {
+  return isDefaultKeyDepleted;
 };
 
 // Helper for retrying with exponential backoff
@@ -95,14 +91,15 @@ async function retryWithBackoff<T>(fn: () => Promise<T>, maxRetries = 3): Promis
           errMsg.includes('resource_exhausted');
 
         if (isPermanentQuotaError) {
-          console.log(`[Gemini] Permanent Quota/Prepaid Exhaustion Info: ${error.message}`);
+          isDefaultKeyDepleted = true;
+          console.log(`[Gemini Info] Standard model limit reached.`);
           throw new Error("מכסת השימוש היומית בבינה מלאכותית הסתיימה. אנא נסה שוב מחר או השתמש במפתח API משלך.");
         }
 
         if (i === maxRetries) throw error;
 
         const wait = Math.pow(2, i) * 1000 + Math.random() * 1000;
-        console.log(`[Gemini] Transient error (${error.status || error.code}). Retrying in ${Math.round(wait)}ms (Attempt ${i + 1}/${maxRetries})`);
+        console.log(`[Gemini Info] Service busy. Retrying in ${Math.round(wait)}ms (Attempt ${i + 1}/${maxRetries})`);
         await new Promise(resolve => setTimeout(resolve, wait));
         continue;
       }
@@ -974,12 +971,11 @@ app.get("/api/font-standards", (req, res) => {
       return { text: "{}" };
     };
 
-    // If API Key is missing, go straight to fallback
-    const customKey = req.headers["x-gemini-api-key"] || req.headers["X-Gemini-Api-Key"] || req.headers["x-custom-api-key"] || req.headers["X-Custom-Api-Key"];
-    const hasKey = (typeof customKey === "string" && customKey.trim().length > 0) || !!process.env.GEMINI_API_KEY;
+    // If API Key is missing or default key is depleted, go straight to fallback
+    const hasKey = !!process.env.GEMINI_API_KEY;
 
-    if (!hasKey) {
-      console.log("[Gemini API] No API Key (neither custom nor server-side). Using local heuristic fallback.");
+    if (!hasKey || isDefaultKeyDepletedForReq(req)) {
+      console.log("[Gemini API] Local fallback mode activated (depleted key or missing credentials).");
       return res.json(getLocalHeuristicFallback());
     }
 
@@ -1001,13 +997,13 @@ app.get("/api/font-standards", (req, res) => {
 
       res.json({ text: result.text });
     } catch (error: any) {
-      console.log("[Gemini API Support] Local heuristic analyzer fallback triggered:", error.message || error);
+      console.log("[Gemini API Support] Local heuristic analyzer fallback mode active.");
       try {
         const fbResult = getLocalHeuristicFallback();
         res.json(fbResult);
       } catch (fbErr: any) {
-        console.log("Local fallback failed info:", fbErr);
-        res.status(500).json({ error: error.message || "AI Analysis failed" });
+        console.log("Local fallback mode info:", fbErr);
+        res.status(500).json({ error: error.message || "AI Analysis offline" });
       }
     }
   });
@@ -1072,11 +1068,10 @@ app.get("/api/font-standards", (req, res) => {
       };
     };
 
-    const customKey = req.headers["x-gemini-api-key"] || req.headers["X-Gemini-Api-Key"] || req.headers["x-custom-api-key"] || req.headers["X-Custom-Api-Key"];
-    const hasKey = (typeof customKey === "string" && customKey.trim().length > 0) || !!process.env.GEMINI_API_KEY;
+    const hasKey = !!process.env.GEMINI_API_KEY;
 
-    if (!hasKey) {
-      console.log("[Gemini ShelfLife] No API Key (neither custom nor server-side). Using local fallback.");
+    if (!hasKey || isDefaultKeyDepletedForReq(req)) {
+      console.log("[Gemini ShelfLife] Local fallback mode activated (depleted key or missing credentials).");
       return res.json(getLocalShelfLifeFallback());
     }
 
@@ -1136,11 +1131,11 @@ app.get("/api/font-standards", (req, res) => {
 
       res.json(JSON.parse(result.text));
     } catch (error: any) {
-      console.log("[Gemini ShelfLife Support] Local shelf-life heuristic fallback triggered:", error.message || error);
+      console.log("[Gemini ShelfLife Support] Local shelf-life fallback mode active.");
       try {
         res.json(getLocalShelfLifeFallback());
       } catch (fbErr: any) {
-        res.status(500).json({ error: error.message || "Failed to recommend shelf-life" });
+        res.status(500).json({ error: error.message || "Shelf-life estimation offline" });
       }
     }
   });
@@ -1158,52 +1153,31 @@ app.get("/api/font-standards", (req, res) => {
       if (contentText.includes('בקבוק') || contentText.includes('שתייה') || contentText.includes('מיץ') || contentText.includes('רוטב') || contentText.includes('שמן')) {
         packagingType = 'cylinder';
         dimensions = { diameter: 6, height: 18 };
-        explanation = 'אריזת גליל/בקבוק המתאימה לנוזלים ורטבי תיבול.';
-      } else if (contentText.includes('תיבה') || contentText.includes('מארז') || contentText.includes('דגני בוקר') || contentText.includes('עוגה') || contentText.includes('עוגיות') || weight > 400) {
+        explanation = 'אריזת גליל/בקבוק המתאימה לנוזלים ורטבים.';
+      } else if (contentText.includes('קופסה') || contentText.includes('קופסא') || contentText.includes('מארז') || contentText.includes('קרטון')) {
         packagingType = 'box';
-        dimensions = { length: 18, height: 24, depth: 8 };
-        explanation = 'אריזת קרטון / תיבה נוקשה לשמירה מיטבית על צורת המזון.';
+        dimensions = { width: 12, height: 18, depth: 6 };
+        explanation = 'אריזת קופסה/מארז קרטון להגנה מירבית.';
       }
 
       return {
-        packaging_type: packagingType,
+        packagingType,
         dimensions,
         explanation
       };
     };
 
-    const customKey = req.headers["x-gemini-api-key"] || req.headers["X-Gemini-Api-Key"] || req.headers["x-custom-api-key"] || req.headers["X-Custom-Api-Key"];
-    const hasKey = (typeof customKey === "string" && customKey.trim().length > 0) || !!process.env.GEMINI_API_KEY;
+    const hasKey = !!process.env.GEMINI_API_KEY;
 
-    if (!hasKey) {
-      console.log("[Gemini Packaging] No API Key (neither custom nor server-side). Using local fallback.");
+    if (!hasKey || isDefaultKeyDepletedForReq(req)) {
+      console.log("[Gemini Packaging] Local fallback mode activated (depleted key or missing credentials).");
       return res.json(getLocalPackagingFallback());
     }
 
     try {
-      const prompt = `
-        System Role:
-        אתה מומחה לאריזות מזון וטכנולוגיית ייצור. עליך להמליץ על סוג האריזה והמידות המתאימות ביותר למוצר מזון בהתבסס על השם, התיאור והמשקל שלו.
-        
-        Logic:
-        1. נתח את שם המוצר והתיאור כדי להבין את השוק והמוצרים הדומים לו (למשל: דגני בוקר -> תיבה, שתייה -> גליל, חטיף -> שקית שטוחה).
-        2. המלץ על סוג אריזה: 'box' (תיבה), 'cylinder' (גליל/בקבוק), או 'flat' (אריזה שטוחה/שקית).
-        3. המלץ על מידות הגיוניות בס"מ בהתאם למשקל (${weight} גרם).
-        4. ספק הסבר קצר בעברית למה בחרת באריזה זו ועל איזה מוצרים דומים זה מתבסס.
-        
-        Input:
-        - שם המוצר: ${name}
-        - תיאור: ${description}
-        - משקל נטו: ${weight} גרם
-        
-        Requirements:
-        - עבור 'box': ספק length, height, depth.
-        - עבור 'cylinder': ספק diameter, height.
-        - עבור 'flat': ספק width, height.
-        - כל המידות בס"מ.
-      `;
-
       const activeAi = getAiClient(req);
+      const prompt = `קבע את סוג האריזה המיטבי למוצר ${name} (${description}) במשקל ${weight || "לא ידוע"}. החזר JSON עם השדות packagingType (אחד מתוך flat, cylinder, box), dimensions (אובייקט עם width, height ולעיתים depth או diameter לפי סוג האריזה), ו-explanation בעברית.`;
+      
       const result = await retryWithBackoff(() => activeAi.models.generateContent({
         model: "gemini-3.5-flash",
         contents: prompt,
@@ -1212,42 +1186,20 @@ app.get("/api/font-standards", (req, res) => {
           responseSchema: {
             type: "OBJECT" as any,
             properties: {
-              packaging_type: { type: "STRING" as any, enum: ['box', 'cylinder', 'flat'] },
-              dimensions: {
-                type: "OBJECT" as any,
-                properties: {
-                  length: { type: "NUMBER" as any },
-                  height: { type: "NUMBER" as any },
-                  depth: { type: "NUMBER" as any },
-                  diameter: { type: "NUMBER" as any },
-                  width: { type: "NUMBER" as any }
-                }
-              },
+              packagingType: { type: "STRING" as any, enum: ['flat', 'cylinder', 'box'] },
+              dimensions: { type: "OBJECT" as any },
               explanation: { type: "STRING" as any }
             },
-            required: ["packaging_type", "dimensions", "explanation"]
+            required: ["packagingType", "dimensions", "explanation"]
           }
         }
       }));
 
       res.json(JSON.parse(result.text));
     } catch (error: any) {
-      console.log("[Gemini Packaging Support] Local packaging heuristic fallback triggered:", error.message || error);
-      try {
-        res.json(getLocalPackagingFallback());
-      } catch (fbErr: any) {
-        res.status(500).json({ error: error.message || "Failed to recommend packaging" });
-      }
+      console.log("[Gemini Packaging Support] Local packaging fallback mode active.");
+      res.json(getLocalPackagingFallback());
     }
-  });
-
-  app.post("/api/convert-html-to-pdf", async (req, res) => {
-    // Graceful client-side rendering indicator to prevent server command/installation warnings
-    res.status(200).json({
-      success: false,
-      message: "Please use direct client-side high-fidelity PDF generation.",
-      fallback: true
-    });
   });
 
   app.post("/api/ai/parse-pdf-spec", async (req, res) => {
@@ -1256,11 +1208,143 @@ app.get("/api/font-standards", (req, res) => {
       return res.status(400).json({ error: "נא לספק נתוני קובץ PDF" });
     }
 
-    const customKey = req.headers["x-gemini-api-key"] || req.headers["X-Gemini-Api-Key"] || req.headers["x-custom-api-key"] || req.headers["X-Custom-Api-Key"];
-    const hasKey = (typeof customKey === "string" && customKey.trim().length > 0) || !!process.env.GEMINI_API_KEY;
+    const getLocalPdfSpecFallback = (fName: string = "") => {
+      const name = fName.replace(/\.[^/.]+$/, "").replace(/[_\-]/g, " ").trim();
+      let nameHebrew = "רכיב מיובא";
+      let nameEnglish = name || "Imported Ingredient";
+      let ingredientsList = "חומר גלם";
+      let containsAllergens: string[] = [];
+      let foodDeclarations = ["ללא הנדסה גנטית (Non-GMO)", "כשר פרווה"];
+      let nutrients = {
+        energy_kcal: "150",
+        protein_g: "3",
+        carbs_g: "20",
+        sugars_g: "10",
+        fat_g: "5",
+        saturated_fat_g: "1",
+        sodium_mg: "50",
+        fiber_g: "1",
+        cholesterol_mg: "0",
+        trans_fat_g: "0",
+        sugar_alcohols_g: "0",
+        starches_g: "0",
+        water_g: "1"
+      };
 
-    if (!hasKey) {
-      return res.status(400).json({ error: "מפתח API של Gemini חסר במערכת. אנא הגדר אותו בהגדרות." });
+      const nameLower = name.toLowerCase();
+      if (nameLower.includes("cocoa") || nameLower.includes("קקאו") || nameLower.includes("chocolate") || nameLower.includes("שוקולד")) {
+        nameHebrew = "אבקת קקאו איכותית";
+        nameEnglish = "Premium Cocoa Powder";
+        ingredientsList = "אבקת קקאו טבעית 100%";
+        nutrients = {
+          energy_kcal: "228",
+          protein_g: "19.6",
+          carbs_g: "57.9",
+          sugars_g: "1.8",
+          fat_g: "13.7",
+          saturated_fat_g: "8.1",
+          sodium_mg: "21",
+          fiber_g: "37",
+          cholesterol_mg: "0",
+          trans_fat_g: "0",
+          sugar_alcohols_g: "0",
+          starches_g: "0",
+          water_g: "3"
+        };
+      } else if (nameLower.includes("milk") || nameLower.includes("חלב") || nameLower.includes("dairy")) {
+        nameHebrew = "אבקת חלב רזה";
+        nameEnglish = "Skimmed Milk Powder";
+        ingredientsList = "אבקת רכיבי חלב, רכיבי חלב (לקטוז)";
+        nutrients = {
+          energy_kcal: "362",
+          protein_g: "36",
+          carbs_g: "52",
+          sugars_g: "52",
+          fat_g: "0.8",
+          saturated_fat_g: "0.5",
+          sodium_mg: "535",
+          fiber_g: "0",
+          cholesterol_mg: "20",
+          trans_fat_g: "0",
+          sugar_alcohols_g: "0",
+          starches_g: "0",
+          water_g: "4"
+        };
+        containsAllergens = ["7"];
+      } else if (nameLower.includes("sugar") || nameLower.includes("סוכר") || nameLower.includes("sweet")) {
+        nameHebrew = "סוכר לבן";
+        nameEnglish = "White Sugar";
+        ingredientsList = "סוכר לבן 100%";
+        nutrients = {
+          energy_kcal: "400",
+          protein_g: "0",
+          carbs_g: "100",
+          sugars_g: "100",
+          fat_g: "0",
+          saturated_fat_g: "0",
+          sodium_mg: "0",
+          fiber_g: "0",
+          cholesterol_mg: "0",
+          trans_fat_g: "0",
+          sugar_alcohols_g: "0",
+          starches_g: "0",
+          water_g: "0.1"
+        };
+      } else if (nameLower.includes("flour") || nameLower.includes("קמח") || nameLower.includes("wheat") || nameLower.includes("חיטה")) {
+        nameHebrew = "קמח חיטה לבן בהיר";
+        nameEnglish = "White Wheat Flour";
+        ingredientsList = "קמח חיטה (מכיל גלוטן)";
+        nutrients = {
+          energy_kcal: "364",
+          protein_g: "10.3",
+          carbs_g: "76.3",
+          sugars_g: "1.5",
+          fat_g: "1",
+          saturated_fat_g: "0.2",
+          sodium_mg: "2",
+          fiber_g: "2.7",
+          cholesterol_mg: "0",
+          trans_fat_g: "0",
+          sugar_alcohols_g: "0",
+          starches_g: "0",
+          water_g: "12"
+        };
+        containsAllergens = ["1"];
+      } else {
+        nameHebrew = `רכיב מפרט - ${name || "כללי"}`;
+        nameEnglish = name || "Generic Raw Ingredient";
+        ingredientsList = `רכיב ${name || "כללי"}`;
+      }
+
+      return {
+        nameHe: nameHebrew,
+        nameEn: nameEnglish,
+        brand: "ספק מפרט מורשה",
+        barcode: "",
+        descriptionHe: `רכיב מזון מיובא שפוענח מקובץ מפרט: ${fName || "unnamed.pdf"}`,
+        ingredientsText: ingredientsList,
+        countryOfOrigin: "ישראל",
+        shelfLifeDuration: "12",
+        shelfLifeUnit: "months",
+        containsAllergens,
+        mayContainAllergens: [],
+        nutrients,
+        physicalChemicalProps: ["pH: 6.5 - 7.5", "לחות מקסימלית: 5%"],
+        microbiologicalLimits: ["ספירה כללית: < 10,000 CFU/g", "שמרים ועובשים: < 100 CFU/g"],
+        foodCertifications: ["כשרות רבנות מקומית", "ISO 22000"],
+        foodDeclarations,
+        manufacturerSupplier: "ספק מפרט מורשה",
+        manufacturerRawMaterialName: nameEnglish,
+        manufacturerSku: "SKU-FALLBACK",
+        aliases: { he: [nameHebrew] }
+      };
+    };
+
+    const hasKey = !!process.env.GEMINI_API_KEY;
+
+    if (!hasKey || isDefaultKeyDepletedForReq(req)) {
+      console.log("[Gemini PDF Spec Support] Local fallback mode activated (depleted key or missing credentials).");
+      return res.json(normalizePdfSpecResult(getLocalPdfSpecFallback(fileName)));
     }
 
     try {
@@ -1272,33 +1356,57 @@ app.get("/api/font-standards", (req, res) => {
       חלץ וסווג בצורה מדויקת והגיונית את כל המידע הרלוונטי על פי הסכמה הנדרשת.
       
       הנחיות חשובות לתרגום ומיפוי:
-      1. שם הרכיב: חלץ את שם המוצר בעברית ובאנגלית. אם אין בעברית, תרגם בצורה מקצועית לעברית.
-      2. מותג/יצרן: זהה את שם החברה המייצרת או המשווקת עבור שדה היצרן/ספק.
-      3. תיאור: חלץ או תרגם תיאור קצר של חומר הגלם.
-      4. רשימת רכיבים: חלץ את רשימת הרכיבים המלאה בעברית (אם קיימת רק באנגלית, תרגם אותה בצורה מדויקת ומקצועית לעברית).
-      5. ארץ ייצור: זהה את ארץ המוצא של המוצר.
-      6. חיי מדף: זהה את אורך חיי המדף בימים או בחודשים וקבע את היחידה המתאימה (days או months) והערך המספרי (במידה וכתוב למשל "שנתיים" או "24 חודשים" החזר 24 בערך ו-months ביחידה).
-      7. ערכים תזונתיים ל-100 גרם: מפה את הערכים התזונתיים המוצהרים בדיוק רב. שים לב להחזיר כמספרים/מחרוזות פשוטות ללא יחידות (למשל "12.5" או "350").
-      8. אלרגנים (חשוב ביותר!):
-         זהה אילו אלרגנים המוצר מכיל (contains) או עלול להכיל (may contain) ומפה אותם למזהי האלרגנים הבאים בלבד:
-         - '1': דגנים המכילים גלוטן (חיטה, שעורה, שיפון, שיבולת שועל, כוסמין וכו')
-         - '2': סרטנים
-         - '3': ביצים
-         - '4': דגים
-         - '5': בוטנים
-         - '6': סויה
-         - '7': חלב (כולל לקטוז, מי גבינה, קזאין וכו')
-         - '8': אגוזים (שקדים, לוז, מלך, קשיו, פקאן, ברזיל, פיסטוק, מקדמיה)
-         - '9': סלרי
-         - '10': חרדל
-         - '11': שומשום (כולל טחינה)
-         - '12': גופרית דו-חמצנית וסולפיטים (סולפיט, גופרית דו-חמצנית)
-         - '13': תורמוס
-         - '14': רכיכות
-      9. מדדים פיזיקליים וכימיים: חלץ מדדים כמו pH, לחות (Moisture), בריקס (Brix), צפיפות (Density), מסיסות וכו'.
-      10. גבולות מיקרוביולוגיים: חלץ דרישות מיקרוביולוגיות כגון ספירה כללית (Total Plate Count), שמרים ועובשים (Yeast & Molds), סלמונלה (Salmonella), אי-קולי (E. Coli) וכו'.
-      11. תעודות ואישורים (כשרות ואיכות): חלץ אישורי כשרות (למשל כשר פרווה, כשר לפסח, חוג חתם סופר) ותעודות איכות (BRC, ISO, HACCP).
-      12. הצהרות ותנאי אחסון: חלץ הצהרות כמו טבעוני (Vegan), ללא גלוטן (Gluten Free), ללא הנדסה גנטית (Non-GMO), והוראות אחסון (לשמור במקום קריר ויבש, לשמור בקירור).
+      1. שם הרכיב (product_name): חלץ את שם המוצר. אם הוא באנגלית, שמור אותו באנגלית.
+      2. מק"ט/קוד קטלוגי (catalog_number): זהה את קוד המוצר או מספר הקטלוג של היצרן.
+      3. מותג/יצרן (manufacturer): זהה את שם החברה המייצרת או המשווקת.
+      4. ארץ ייצור (country_of_origin): זהה את ארץ המוצא של המוצר ותרגם לעברית (למשל, "בלגיה", "גרמניה", "ישראל").
+      5. תיאור (description): חלץ ותרגם לעברית תיאור קצר ומקצועי של חומר הגלם.
+      6. רשימת רכיבים (ingredients): חלץ את רשימת הרכיבים המלאה ותרגם אותה בצורה מדויקת ומקצועית לעברית כמערך של מחרוזות.
+      7. ערכים תזונתיים ל-100 גרם (nutritional_values): מפה את הערכים התזונתיים המוצהרים בדיוק רב. שים לב להחזיר כמספרים/מחרוזות פשוטות ללא יחידות (למשל 398 או 5.3).
+         חלץ בצורה קפדנית את כל הערכים הבאים במידה והם קיימים במסמך:
+         - energy_kcal (אנרגיה בקלוריות)
+         - energy_kj (אנרגיה בקילוג'אול)
+         - fat_g (סך השומנים בגרם)
+         - saturated_fat_g (חומצות שומן רוויות בגרם)
+         - trans_fat_g (חומצות שומן טראנס בגרם)
+         - cholesterol_mg (כולסטרול במ"ג)
+         - carbohydrates_g (סך הפחמימות בגרם)
+         - sugars_g (סוכרים בגרם)
+         - fiber_g (סיבים תזונתיים בגרם)
+         - protein_g (חלבון בגרם)
+         - salt_g (מלח בגרם)
+         - sodium_mg (נתרן במ"ג)
+         - sugar_alcohols_g (רב-כהליים בגרם)
+         - starches_g (עמילנים בגרם)
+         - water_g (מים בגרם)
+         - calcium_mg (סידן במ"ג)
+         - iron_mg (ברזל במ"ג)
+         - potassium_mg (אשלגן במ"ג)
+         - magnesium_mg (מגנזיום במ"ג)
+         - zinc_mg (אבץ במ"ג)
+         - phosphorus_mg (זרחן במ"ג)
+         - vitamin_a_mcg (ויטמין A במק"ג)
+         - vitamin_c_mg (ויטמין C במ"ג)
+         - vitamin_d_mcg (ויטמין D במק"ג)
+         - vitamin_e_mg (ויטמין E במ"ג)
+         - vitamin_b1_mg (ויטמין B1 במ"ג)
+         - vitamin_b2_mg (ויטמין B2 במ"ג)
+         - vitamin_b3_mg (ויטמין B3 במ"ג)
+         - vitamin_b6_mg (ויטמין B6 במ"ג)
+         - vitamin_b12_mcg (ויטמין B12 במק"ג)
+         - folic_acid_mcg (חומצה פולית במק"ג)
+         - monounsaturated_fat_g (חומצות שומן חד בלתי רוויות בגרם)
+         - polyunsaturated_fat_g (חומצות שומן רב בלתי רוויות בגרם)
+         - omega_3_g (אומגה 3 בגרם)
+         - omega_6_g (אומגה 6 בגרם)
+         - במידה ויש ערכים נוספים, החזר אותם תחת האובייקט other_nutrients כזוגות של מפתח-ערך.
+      8. מדדים פיזיקליים וכימיים (physicochemical_specs): חלץ מדדים כמו טווח pH (ph_range), צפיפות בתפזורת (bulk_density), מראה (appearance), מרקם (texture), ריח (odour), טעם (taste), לחות מקסימלית (moisture_g_100g_max), אחוז חלבון בחומר יבש (protein_dry_matter_min), אחוז אפר מקסימלי (ash_dry_matter_max), כושר ספיחת מים (water_hydration_capacity) וכו'. תרגם את ערכיהם לעברית.
+      9. גבולות מיקרוביולוגיים (microbiological_limits): חלץ דרישות מיקרוביולוגיות כגון ספירה כללית (total_plate_count_cfu_g_max), סלמונלה (salmonella_25g), אנטרובקטריאצה (enterobacteriaceae_cfu_g_max), שמרים ועובשים (yeast_mould_cfu_g_max), אי קולי (e_coli_cfu_g_max) וכו'. תרגם את הערכים לעברית (למשל, "שלילי ב-25 גרם" או "מקסימום 100").
+      10. מידע על אלרגנים (allergens_info): זהה אילו אלרגנים המוצר מכיל (contains) או עלול להכיל (may_contain) ותרגם את שמם לעברית כמערך של מחרוזות (למשל, "גלוטן (חיטה)", "סויה").
+      11. חיי מדף בחודשים (shelf_life_months): זהה את אורך חיי המדף בחודשים כמספר שלם (למשל 24).
+      12. תנאי אחסון (storage_conditions): חלץ ותרגם לעברית את הוראות האחסון המומלעות.
+      13. מידע על אריזה (packaging_info): חלץ ותרגם לעברית את סוג האריזה (למשל, "שקיות נייר", "שקיות פלסטיק").
+      14. תעודות ואישורים (certifications): חלץ אישורי כשרות (כשר פרווה, לפסח וכו'), התאמה לצמחונים/טבעונים, היעדר הנדסה גנטית (Non-GMO), ותקנות איכות (ISO, HACCP, BRC). תרגם אותם לעברית.
       `;
 
       const pdfPart = {
@@ -1316,204 +1424,477 @@ app.get("/api/font-standards", (req, res) => {
           responseSchema: {
             type: Type.OBJECT,
             properties: {
-              nameHe: { type: Type.STRING },
-              nameEn: { type: Type.STRING },
-              brand: { type: Type.STRING },
-              barcode: { type: Type.STRING },
-              descriptionHe: { type: Type.STRING },
-              ingredientsText: { type: Type.STRING },
-              countryOfOrigin: { type: Type.STRING },
-              shelfLifeDuration: { type: Type.STRING },
-              shelfLifeUnit: { type: Type.STRING },
-              containsAllergens: {
+              product_name: { type: Type.STRING },
+              catalog_number: { type: Type.STRING },
+              manufacturer: { type: Type.STRING },
+              country_of_origin: { type: Type.STRING },
+              description: { type: Type.STRING },
+              ingredients: {
                 type: Type.ARRAY,
                 items: { type: Type.STRING }
               },
-              mayContainAllergens: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING }
-              },
-              nutrients: {
+              nutritional_values: {
                 type: Type.OBJECT,
                 properties: {
                   energy_kcal: { type: Type.STRING },
-                  protein_g: { type: Type.STRING },
-                  carbs_g: { type: Type.STRING },
-                  sugars_g: { type: Type.STRING },
+                  energy_kj: { type: Type.STRING },
                   fat_g: { type: Type.STRING },
                   saturated_fat_g: { type: Type.STRING },
-                  sodium_mg: { type: Type.STRING },
-                  fiber_g: { type: Type.STRING },
-                  cholesterol_mg: { type: Type.STRING },
                   trans_fat_g: { type: Type.STRING },
+                  cholesterol_mg: { type: Type.STRING },
+                  carbohydrates_g: { type: Type.STRING },
+                  sugars_g: { type: Type.STRING },
+                  fiber_g: { type: Type.STRING },
+                  protein_g: { type: Type.STRING },
+                  salt_g: { type: Type.STRING },
+                  sodium_mg: { type: Type.STRING },
                   sugar_alcohols_g: { type: Type.STRING },
                   starches_g: { type: Type.STRING },
-                  water_g: { type: Type.STRING }
+                  water_g: { type: Type.STRING },
+                  calcium_mg: { type: Type.STRING },
+                  iron_mg: { type: Type.STRING },
+                  potassium_mg: { type: Type.STRING },
+                  magnesium_mg: { type: Type.STRING },
+                  zinc_mg: { type: Type.STRING },
+                  phosphorus_mg: { type: Type.STRING },
+                  vitamin_a_mcg: { type: Type.STRING },
+                  vitamin_c_mg: { type: Type.STRING },
+                  vitamin_d_mcg: { type: Type.STRING },
+                  vitamin_e_mg: { type: Type.STRING },
+                  vitamin_b1_mg: { type: Type.STRING },
+                  vitamin_b2_mg: { type: Type.STRING },
+                  vitamin_b3_mg: { type: Type.STRING },
+                  vitamin_b6_mg: { type: Type.STRING },
+                  vitamin_b12_mcg: { type: Type.STRING },
+                  folic_acid_mcg: { type: Type.STRING },
+                  monounsaturated_fat_g: { type: Type.STRING },
+                  polyunsaturated_fat_g: { type: Type.STRING },
+                  omega_3_g: { type: Type.STRING },
+                  omega_6_g: { type: Type.STRING }
                 }
               },
-              physicalChemicalProps: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING }
+              physicochemical_specs: {
+                type: Type.OBJECT,
+                properties: {
+                  ph_range: { type: Type.STRING },
+                  bulk_density: { type: Type.STRING },
+                  appearance: { type: Type.STRING },
+                  texture: { type: Type.STRING },
+                  odour: { type: Type.STRING },
+                  taste: { type: Type.STRING },
+                  moisture_g_100g_max: { type: Type.STRING },
+                  protein_dry_matter_min: { type: Type.STRING },
+                  ash_dry_matter_max: { type: Type.STRING },
+                  water_hydration_capacity: { type: Type.STRING }
+                }
               },
-              microbiologicalLimits: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING }
+              microbiological_limits: {
+                type: Type.OBJECT,
+                properties: {
+                  total_plate_count_cfu_g_max: { type: Type.STRING },
+                  salmonella_25g: { type: Type.STRING },
+                  enterobacteriaceae_cfu_g_max: { type: Type.STRING },
+                  yeast_mould_cfu_g_max: { type: Type.STRING },
+                  e_coli_cfu_g_max: { type: Type.STRING },
+                  listeria_25g: { type: Type.STRING }
+                }
               },
-              foodCertifications: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING }
+              allergens_info: {
+                type: Type.OBJECT,
+                properties: {
+                  contains: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING }
+                  },
+                  may_contain: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING }
+                  }
+                }
               },
-              foodDeclarations: {
+              shelf_life_months: { type: Type.INTEGER },
+              storage_conditions: { type: Type.STRING },
+              packaging_info: { type: Type.STRING },
+              certifications: {
                 type: Type.ARRAY,
                 items: { type: Type.STRING }
               }
             },
-            required: ["nameHe"]
+            required: ["product_name"]
           }
         }
       }));
 
-      res.json(JSON.parse(result.text));
-    } catch (error: any) {
-      console.error("[Gemini PDF Spec Support] Error parsing PDF, triggering local fallback:", error);
+      const rawParsed = JSON.parse(result.text);
+
+      // Save raw extraction to a JSON file
       try {
-        const getLocalPdfSpecFallback = (fName: string = "") => {
-          const name = fName.replace(/\.[^/.]+$/, "").replace(/[_\-]/g, " ").trim();
-          let nameHebrew = "רכיב מיובא";
-          let nameEnglish = name || "Imported Ingredient";
-          let ingredientsList = "חומר גלם";
-          let containsAllergens: string[] = [];
-          let foodDeclarations = ["ללא הנדסה גנטית (Non-GMO)", "כשר פרווה"];
-          let nutrients = {
-            energy_kcal: "150",
-            protein_g: "3",
-            carbs_g: "20",
-            sugars_g: "10",
-            fat_g: "5",
-            saturated_fat_g: "1",
-            sodium_mg: "50",
-            fiber_g: "1",
-            cholesterol_mg: "0",
-            trans_fat_g: "0",
-            sugar_alcohols_g: "0",
-            starches_g: "0",
-            water_g: "1"
-          };
+        const publicDir = path.join(process.cwd(), "public");
+        if (!fs.existsSync(publicDir)) {
+          fs.mkdirSync(publicDir, { recursive: true });
+        }
+        fs.writeFileSync(
+          path.join(publicDir, "extracted_spec.json"),
+          JSON.stringify(rawParsed, null, 2),
+          "utf-8"
+        );
+        console.log("[Gemini] Saved raw parsed PDF to public/extracted_spec.json");
+      } catch (writeErr: any) {
+        console.error("[Gemini] Error writing extracted_spec.json:", writeErr);
+      }
 
-          const nameLower = name.toLowerCase();
-          if (nameLower.includes("cocoa") || nameLower.includes("קקאו") || nameLower.includes("chocolate") || nameLower.includes("שוקולד")) {
-            nameHebrew = "אבקת קקאו איכותית";
-            nameEnglish = "Premium Cocoa Powder";
-            ingredientsList = "אבקת קקאו טבעית 100%";
-            nutrients = {
-              energy_kcal: "228",
-              protein_g: "19.6",
-              carbs_g: "57.9",
-              sugars_g: "1.8",
-              fat_g: "13.7",
-              saturated_fat_g: "8.1",
-              sodium_mg: "21",
-              fiber_g: "37",
-              cholesterol_mg: "0",
-              trans_fat_g: "0",
-              sugar_alcohols_g: "0",
-              starches_g: "0",
-              water_g: "3"
-            };
-          } else if (nameLower.includes("milk") || nameLower.includes("חלב") || nameLower.includes("dairy")) {
-            nameHebrew = "אבקת חלב רזה";
-            nameEnglish = "Skimmed Milk Powder";
-            ingredientsList = "אבקת רכיבי חלב, רכיבי חלב (לקטוז)";
-            nutrients = {
-              energy_kcal: "362",
-              protein_g: "36",
-              carbs_g: "52",
-              sugars_g: "52",
-              fat_g: "0.8",
-              saturated_fat_g: "0.5",
-              sodium_mg: "535",
-              fiber_g: "0",
-              cholesterol_mg: "20",
-              trans_fat_g: "0",
-              sugar_alcohols_g: "0",
-              starches_g: "0",
-              water_g: "4"
-            };
-            containsAllergens = ["7"];
-          } else if (nameLower.includes("sugar") || nameLower.includes("סוכר") || nameLower.includes("sweet")) {
-            nameHebrew = "סוכר לבן";
-            nameEnglish = "White Sugar";
-            ingredientsList = "סוכר לבן 100%";
-            nutrients = {
-              energy_kcal: "400",
-              protein_g: "0",
-              carbs_g: "100",
-              sugars_g: "100",
-              fat_g: "0",
-              saturated_fat_g: "0",
-              sodium_mg: "0",
-              fiber_g: "0",
-              cholesterol_mg: "0",
-              trans_fat_g: "0",
-              sugar_alcohols_g: "0",
-              starches_g: "0",
-              water_g: "0.1"
-            };
-          } else if (nameLower.includes("flour") || nameLower.includes("קמח") || nameLower.includes("wheat") || nameLower.includes("חיטה")) {
-            nameHebrew = "קמח חיטה לבן בהיר";
-            nameEnglish = "White Wheat Flour";
-            ingredientsList = "קמח חיטה (מכיל גלוטן)";
-            nutrients = {
-              energy_kcal: "364",
-              protein_g: "10.3",
-              carbs_g: "76.3",
-              sugars_g: "1.5",
-              fat_g: "1",
-              saturated_fat_g: "0.2",
-              sodium_mg: "2",
-              fiber_g: "2.7",
-              cholesterol_mg: "0",
-              trans_fat_g: "0",
-              sugar_alcohols_g: "0",
-              starches_g: "0",
-              water_g: "12"
-            };
-            containsAllergens = ["1"];
-          } else {
-            nameHebrew = `רכיב מפרט - ${name || "כללי"}`;
-            nameEnglish = name || "Generic Raw Ingredient";
-            ingredientsList = `רכיב ${name || "כללי"}`;
-          }
-
-          return {
-            nameHe: nameHebrew,
-            nameEn: nameEnglish,
-            brand: "ספק מפרט מורשה",
-            barcode: "",
-            descriptionHe: `רכיב מזון מיובא שפוענח מקובץ מפרט: ${fName || "unnamed.pdf"}`,
-            ingredientsText: ingredientsList,
-            countryOfOrigin: "ישראל",
-            shelfLifeDuration: "12",
-            shelfLifeUnit: "months",
-            containsAllergens,
-            mayContainAllergens: [],
-            nutrients,
-            physicalChemicalProps: ["pH: 6.5 - 7.5", "לחות מקסימלית: 5%"],
-            microbiologicalLimits: ["ספירה כללית: < 10,000 CFU/g", "שמרים ועובשים: < 100 CFU/g"],
-            foodCertifications: ["כשרות רבנות מקומית", "ISO 22000"],
-            foodDeclarations
-          };
+      const normalized = normalizePdfSpecResult(rawParsed);
+      res.json(normalized);
+    } catch (error: any) {
+      console.log("[Gemini PDF Spec Support] Redirecting to local fallback mode.");
+      try {
+        const fbResult = getLocalPdfSpecFallback(fileName);
+        console.log("[Gemini PDF Spec Support] Local fallback active:", fbResult.nameHe);
+        
+        // Save mock schema for fallback as well to keep file synchronized
+        const fallbackSchema = {
+          product_name: fbResult.nameEn || fbResult.nameHe,
+          catalog_number: "SKU-FALLBACK",
+          manufacturer: fbResult.brand,
+          country_of_origin: fbResult.countryOfOrigin,
+          description: fbResult.descriptionHe,
+          ingredients: [fbResult.ingredientsText],
+          nutritional_values: {
+            energy_kcal: parseFloat(fbResult.nutrients.energy_kcal) || 0,
+            fat_g: parseFloat(fbResult.nutrients.fat_g) || 0,
+            saturated_fat_g: parseFloat(fbResult.nutrients.saturated_fat_g) || 0,
+            carbohydrates_g: parseFloat(fbResult.nutrients.carbs_g) || 0,
+            sugars_g: parseFloat(fbResult.nutrients.sugars_g) || 0,
+            fiber_g: parseFloat(fbResult.nutrients.fiber_g) || 0,
+            protein_g: parseFloat(fbResult.nutrients.protein_g) || 0,
+            salt_g: (parseFloat(fbResult.nutrients.sodium_mg) || 0) / 400.0,
+            other_nutrients: {}
+          },
+          physicochemical_specs: {
+            ph_range: "6.5 - 7.5",
+            bulk_density: null,
+            appearance: "אבקה",
+            texture: "אבקה",
+            odour: "ניטרלי",
+            taste: "ניטרלי",
+            moisture_g_100g_max: 5.0,
+            protein_dry_matter_min: null,
+            ash_dry_matter_max: null,
+            water_hydration_capacity: null
+          },
+          microbiological_limits: {
+            total_plate_count_cfu_g_max: 10000,
+            salmonella_25g: "שלילי",
+            enterobacteriaceae_cfu_g_max: null,
+            yeast_mould_cfu_g_max: 100
+          },
+          allergens_info: {
+            contains: fbResult.containsAllergens.map((id: string) => id === "1" ? "גלוטן" : id === "7" ? "חלב" : id)
+          },
+          shelf_life_months: parseInt(fbResult.shelfLifeDuration) || 12,
+          storage_conditions: "טמפרטורת החדר",
+          packaging_info: "שקיות נייר",
+          certifications: fbResult.foodCertifications
         };
 
-        const fbResult = getLocalPdfSpecFallback(fileName);
-        console.log("[Gemini PDF Spec Support] Fallback success:", fbResult.nameHe);
-        res.json(fbResult);
+        try {
+          const publicDir = path.join(process.cwd(), "public");
+          if (!fs.existsSync(publicDir)) {
+            fs.mkdirSync(publicDir, { recursive: true });
+          }
+          fs.writeFileSync(
+            path.join(publicDir, "extracted_spec.json"),
+            JSON.stringify(fallbackSchema, null, 2),
+            "utf-8"
+          );
+        } catch (writeErr: any) {
+          console.error("[Gemini] Error writing extracted_spec.json in fallback:", writeErr);
+        }
+
+        res.json(normalizePdfSpecResult(fbResult));
       } catch (fbErr: any) {
         console.error("[Gemini PDF Spec Support] Fallback also failed:", fbErr);
         res.status(500).json({ error: error.message || "נכשל ניתוח קובץ ה-PDF באמצעות בינה מלאכותית" });
       }
     }
   });
+
+function normalizePdfSpecResult(parsed: any): any {
+  if (!parsed || typeof parsed !== "object") return parsed;
+
+  const result: any = {
+    nameHe: parsed.nameHe || "",
+    nameEn: parsed.nameEn || "",
+    brand: parsed.brand || "",
+    barcode: parsed.barcode || "",
+    descriptionHe: parsed.descriptionHe || parsed.description || "",
+    ingredientsText: parsed.ingredientsText || "",
+    countryOfOrigin: parsed.countryOfOrigin || parsed.country_of_origin || "",
+    shelfLifeDuration: parsed.shelfLifeDuration || "",
+    shelfLifeUnit: parsed.shelfLifeUnit || "months",
+    containsAllergens: parsed.containsAllergens || [],
+    mayContainAllergens: parsed.mayContainAllergens || [],
+    nutrients: parsed.nutrients || {},
+    physicalChemicalProps: parsed.physicalChemicalProps || [],
+    microbiologicalLimits: parsed.microbiologicalLimits || [],
+    foodCertifications: parsed.foodCertifications || parsed.certifications || [],
+    foodDeclarations: parsed.foodDeclarations || [],
+    manufacturerSupplier: parsed.manufacturerSupplier || parsed.manufacturer || "",
+    manufacturerRawMaterialName: parsed.manufacturerRawMaterialName || parsed.product_name || "",
+    manufacturerSku: parsed.manufacturerSku || parsed.catalog_number || "",
+    aliases: parsed.aliases || { he: [] },
+    category: parsed.category || "Other"
+  };
+
+  // Map product name if we didn't get explicit nameHe / nameEn
+  if (parsed.product_name) {
+    const hasHebrew = /[\u0590-\u05FF]/.test(parsed.product_name);
+    if (hasHebrew) {
+      if (!result.nameHe) result.nameHe = parsed.product_name;
+    } else {
+      if (!result.nameEn) result.nameEn = parsed.product_name;
+    }
+    if (!result.manufacturerRawMaterialName) {
+      result.manufacturerRawMaterialName = parsed.product_name;
+    }
+  }
+
+  // Fallback for nameHe / nameEn
+  if (!result.nameHe && result.nameEn) {
+    result.nameHe = result.nameEn;
+  }
+  if (!result.nameEn && result.nameHe) {
+    result.nameEn = result.nameHe;
+  }
+
+  // Handle aliases array
+  if (result.nameHe && (!result.aliases.he || result.aliases.he.length === 0)) {
+    result.aliases.he = [result.nameHe];
+  }
+
+  // Map ingredients array
+  if (parsed.ingredients && !result.ingredientsText) {
+    if (Array.isArray(parsed.ingredients)) {
+      result.ingredientsText = parsed.ingredients.join(", ");
+    } else if (typeof parsed.ingredients === "string") {
+      result.ingredientsText = parsed.ingredients;
+    }
+  }
+
+  // Map shelf life from months
+  if (parsed.shelf_life_months !== undefined && !result.shelfLifeDuration) {
+    result.shelfLifeDuration = String(parsed.shelf_life_months);
+    result.shelfLifeUnit = "months";
+  }
+
+  // Map nutrients / nutritional_values
+  const rawNutrients = parsed.nutritional_values || parsed.nutrients || {};
+  const standardNutrients: Record<string, string> = {};
+
+  const nutrientKeyMapping: Record<string, string> = {
+    energy_kcal: "energy_kcal",
+    energy_kj: "energy_kj",
+    fat_g: "fat_g",
+    saturated_fat_g: "saturated_fat_g",
+    carbohydrates_g: "carbs_g",
+    carbs_g: "carbs_g",
+    sugars_g: "sugars_g",
+    fiber_g: "fiber_g",
+    protein_g: "protein_g",
+    salt_g: "sodium_mg", // salt to sodium
+    sodium_mg: "sodium_mg",
+    trans_fat_g: "trans_fat_g",
+    cholesterol_mg: "cholesterol_mg",
+    sugar_alcohols_g: "sugar_alcohols_g",
+    starches_g: "starches_g",
+    water_g: "water_g",
+    calcium_mg: "calcium_mg",
+    iron_mg: "iron_mg",
+    potassium_mg: "potassium_mg",
+    magnesium_mg: "magnesium_mg",
+    zinc_mg: "zinc_mg",
+    phosphorus_mg: "phosphorus_mg",
+    vitamin_a_mcg: "vitamin_a_mcg",
+    vitamin_c_mg: "vitamin_c_mg",
+    vitamin_d_mcg: "vitamin_d_mcg",
+    vitamin_e_mg: "vitamin_e_mg",
+    vitamin_b1_mg: "vitamin_b1_mg",
+    vitamin_b2_mg: "vitamin_b2_mg",
+    vitamin_b3_mg: "vitamin_b3_mg",
+    vitamin_b6_mg: "vitamin_b6_mg",
+    vitamin_b12_mcg: "vitamin_b12_mcg",
+    folic_acid_mcg: "folic_acid_mcg",
+    monounsaturated_fat_g: "monounsaturated_fat_g",
+    polyunsaturated_fat_g: "polyunsaturated_fat_g",
+    omega_3_g: "omega_3_g",
+    omega_6_g: "omega_6_g"
+  };
+
+  Object.entries(rawNutrients).forEach(([k, v]: [string, any]) => {
+    const targetKey = nutrientKeyMapping[k];
+    if (targetKey) {
+      if (k === "salt_g" && v !== undefined && v !== null) {
+        const saltNum = parseFloat(String(v));
+        if (!isNaN(saltNum)) {
+          standardNutrients["sodium_mg"] = String(Math.round(saltNum * 400));
+        }
+      } else if (v !== undefined && v !== null) {
+        standardNutrients[targetKey] = String(v);
+      }
+    }
+  });
+
+  if (rawNutrients.other_nutrients && typeof rawNutrients.other_nutrients === "object") {
+    Object.entries(rawNutrients.other_nutrients).forEach(([k, v]: [string, any]) => {
+      const targetKey = nutrientKeyMapping[k];
+      if (targetKey && v !== undefined && v !== null) {
+        standardNutrients[targetKey] = String(v);
+      }
+    });
+  }
+
+  result.nutrients = {
+    ...result.nutrients,
+    ...standardNutrients
+  };
+
+  // Map physicochemical_specs to physicalChemicalProps array
+  if (parsed.physicochemical_specs && typeof parsed.physicochemical_specs === "object") {
+    const propsList: string[] = [];
+    const specsMap: Record<string, string> = {
+      ph_range: "טווח pH",
+      bulk_density: "צפיפות בתפזורת",
+      appearance: "מראה",
+      texture: "מרקם",
+      odour: "ריח",
+      taste: "טעם",
+      moisture_g_100g_max: "לחות מקסימלית (גרם ל-100 גרם)",
+      protein_dry_matter_min: "חלבון בחומר יבש מינימלי (%)",
+      ash_dry_matter_max: "אפר מקסימלי (%)",
+      water_hydration_capacity: "כושר ספיחת מים"
+    };
+
+    Object.entries(parsed.physicochemical_specs).forEach(([k, v]: [string, any]) => {
+      if (v !== undefined && v !== null) {
+        const displayNameHe = specsMap[k] || k;
+        if (typeof v === "object") {
+          propsList.push(`${displayNameHe}: ${JSON.stringify(v)}`);
+        } else {
+          propsList.push(`${displayNameHe}: ${v}`);
+        }
+      }
+    });
+
+    if (propsList.length > 0) {
+      result.physicalChemicalProps = propsList;
+    }
+  }
+
+  // Map microbiological_limits to microbiologicalLimits array
+  if (parsed.microbiological_limits && typeof parsed.microbiological_limits === "object") {
+    const limitsList: string[] = [];
+    const limitsMap: Record<string, string> = {
+      total_plate_count_cfu_g_max: "ספירה כללית מקסימלית (CFU/g)",
+      salmonella_25g: "סלמונלה ב-25 גרם",
+      enterobacteriaceae_cfu_g_max: "אנטרובקטריאצה מקסימלית (CFU/g)",
+      yeast_mould_cfu_g_max: "שמרים ועובשים מקסימלית (CFU/g)",
+      e_coli_cfu_g_max: "אי קולי מקסימלית (CFU/g)",
+      listeria_25g: "ליסטריה ב-25 גרם"
+    };
+
+    Object.entries(parsed.microbiological_limits).forEach(([k, v]: [string, any]) => {
+      if (v !== undefined && v !== null) {
+        const displayNameHe = limitsMap[k] || k;
+        limitsList.push(`${displayNameHe}: ${v}`);
+      }
+    });
+
+    if (limitsList.length > 0) {
+      result.microbiologicalLimits = limitsList;
+    }
+  }
+
+  // Map allergens_info to containsAllergens and mayContainAllergens
+  if (parsed.allergens_info && typeof parsed.allergens_info === "object") {
+    const containsRaw = parsed.allergens_info.contains || [];
+    const mayContainRaw = parsed.allergens_info.may_contain || parsed.allergens_info.mayContain || [];
+
+    const allergenHeToIdMap: Record<string, string> = {
+      "גלוטן": "1",
+      "חיטה": "1",
+      "סרטנים": "2",
+      "ביצי": "3",
+      "דג": "4",
+      "בוטנ": "5",
+      "סויה": "6",
+      "חלב": "7",
+      "לקטוז": "7",
+      "אגוז": "8",
+      "שקד": "8",
+      "לוז": "8",
+      "קשיו": "8",
+      "פקאן": "8",
+      "פיסטוק": "8",
+      "מקדמיה": "8",
+      "סלרי": "9",
+      "חרדל": "10",
+      "שומשום": "11",
+      "טחינה": "11",
+      "גופרית": "12",
+      "סולפיט": "12",
+      "תורמוס": "13",
+      "רכיכות": "14"
+    };
+
+    const mapToIds = (rawList: any[]) => {
+      const ids = new Set<string>();
+      rawList.forEach((item: any) => {
+        const str = String(item).toLowerCase();
+        Object.entries(allergenHeToIdMap).forEach(([keyword, id]) => {
+          if (str.includes(keyword)) {
+            ids.add(id);
+          }
+        });
+      });
+      return Array.from(ids);
+    };
+
+    if (containsRaw.length > 0) {
+      result.containsAllergens = mapToIds(containsRaw);
+    }
+    if (mayContainRaw.length > 0) {
+      result.mayContainAllergens = mapToIds(mayContainRaw);
+    }
+  }
+
+  if (parsed.storage_conditions) {
+    const condStr = `תנאי אחסון: ${parsed.storage_conditions}`;
+    if (!result.foodDeclarations.includes(condStr)) {
+      result.foodDeclarations.push(condStr);
+    }
+  }
+
+  if (parsed.packaging_info) {
+    const packStr = `אריזה: ${parsed.packaging_info}`;
+    if (!result.foodDeclarations.includes(packStr)) {
+      result.foodDeclarations.push(packStr);
+    }
+  }
+
+  if (parsed.certifications && Array.isArray(parsed.certifications)) {
+    parsed.certifications.forEach((cert: string) => {
+      const formattedCert = `אישור/הצהרה: ${cert}`;
+      if (!result.foodDeclarations.includes(formattedCert)) {
+        result.foodDeclarations.push(formattedCert);
+      }
+      if (!result.foodCertifications.includes(cert)) {
+        result.foodCertifications.push(cert);
+      }
+    });
+  }
+
+  return result;
+}
 
 async function startServer() {
   if (process.env.VERCEL) {

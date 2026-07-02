@@ -1297,7 +1297,7 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
   };
 
   return (
-    <div className="pt-6 mt-6 border-t border-stone-100">
+    <div className="pt-2 mt-2">
       {/* Redundant top-level search section deactivated in favor of integrated search below */}
       {false && (
       <div className="mb-4 relative">
@@ -1675,14 +1675,14 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
 
       {/* Ingredients List */}
       {selectedIngredients.length >= 0 ? (
-        <div className="grid grid-cols-1 gap-6 w-full mt-4 pt-4 border-t border-stone-100">
-          <div className="space-y-6 w-full">
+        <div className="grid grid-cols-1 gap-4 w-full mt-2 pt-2">
+          <div className="space-y-4 w-full">
             {/* Workspace Top Control Panel */}
             <div
-              className={`flex flex-col lg:flex-row lg:items-center justify-between gap-4 p-4 md:p-6 rounded-[2rem] transition-all ${
+              className={`flex flex-col lg:flex-row lg:items-center justify-between gap-3 p-3 md:p-4 rounded-2xl transition-all ${
                 isIngredientsExpanded
-                  ? "bg-white border border-stone-200 shadow-md mb-4"
-                  : "bg-stone-50 border border-stone-100"
+                  ? "bg-white border border-stone-200 shadow-sm mb-3"
+                  : "bg-white border border-stone-200/60"
               }`}
             >
               <div className="space-y-1">
@@ -2087,7 +2087,7 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
                       <thead className="sticky top-0 z-40">
                         <tr>
                           {/* Order Column */}
-                          <th className="sticky right-0 top-0 z-50 bg-[#f8fafc] py-1.5 px-1.5 border-b border-stone-200 min-w-[3.5rem] md:min-w-[5.5rem] shadow-sm">
+                          <th className="sticky right-0 top-0 z-50 bg-white py-1.5 px-1.5 border-b border-stone-200 min-w-[3.5rem] md:min-w-[5.5rem] shadow-sm">
                             <div className="flex items-center justify-center gap-1.5" dir="rtl">
                               <button
                                 type="button"
@@ -2111,7 +2111,7 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
                             </div>
                           </th>
                           {/* Name Column */}
-                          <th className="sticky right-12 md:right-16 top-0 z-50 bg-[#f8fafc] p-1.5 md:p-2 text-right border-b border-stone-200 border-l border-stone-200/80 shadow-[3px_0_5px_-3px_rgba(0,0,0,0.05)]">
+                          <th className="sticky right-12 md:right-16 top-0 z-50 bg-white p-1.5 md:p-2 text-right border-b border-stone-200 border-l border-stone-200/80 shadow-[3px_0_5px_-3px_rgba(0,0,0,0.05)]">
                             <div className="flex flex-col items-start gap-0.5">
                               <span className="font-rubik text-xs font-black text-[#1e293b] uppercase tracking-wider">
                                 שם הרכיב והרכב
@@ -2120,7 +2120,7 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
                           </th>
 
                           {/* Weight Column */}
-                          <th className="sticky top-0 z-30 bg-[#f8fafc] p-1.5 md:p-2 text-center w-40 min-w-[155px] border-b border-stone-200">
+                          <th className="sticky top-0 z-30 bg-white p-1.5 md:p-2 text-center w-40 min-w-[155px] border-b border-stone-200">
                             <div className="flex flex-col items-center justify-center gap-1.5">
                               <span className="font-rubik text-xs font-black text-[#1e293b] uppercase tracking-wider">
                                 משקל רכיב
@@ -2138,7 +2138,7 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
                           </th>
 
                           {/* New Gross Weight Percentage Column Header */}
-                          <th className="sticky top-0 z-30 bg-[#f8fafc] p-1.5 md:p-2 text-center w-40 min-w-[155px] border-b border-stone-200">
+                          <th className="sticky top-0 z-30 bg-white p-1.5 md:p-2 text-center w-40 min-w-[155px] border-b border-stone-200">
                             <div className="flex flex-col items-center justify-center gap-1.5">
                               <span className="font-rubik text-xs font-black text-[#1e293b] uppercase tracking-wider">
                                 אחוז ממשקל ברוטו
@@ -2181,7 +2181,7 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
                               </th>
                             );
                           })}
-                          <th className="sticky top-0 z-30 bg-[#f8fafc] p-1.5 md:p-2 text-center w-36 border-b border-stone-200 group/qid relative">
+                          <th className="sticky top-0 z-30 bg-white p-1.5 md:p-2 text-center w-36 border-b border-stone-200 group/qid relative">
                             <div className="flex flex-col items-center gap-0.5">
                               <div className="flex items-center gap-1 justify-center">
                                 <span className="font-rubik text-xs font-black text-[#1e293b] uppercase tracking-wider">
@@ -2190,21 +2190,21 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
                               </div>
                             </div>
                           </th>
-                          <th className="sticky top-0 z-30 bg-[#f8fafc] p-1.5 md:p-2 text-center w-20 border-b border-stone-200">
+                          <th className="sticky top-0 z-30 bg-white p-1.5 md:p-2 text-center w-20 border-b border-stone-200">
                             <div className="flex flex-col items-center gap-0.5">
                               <span className="font-rubik text-xs font-black text-[#1e293b] uppercase tracking-wider">
                                 בתווית?
                               </span>
                             </div>
                           </th>
-                          <th className="sticky top-0 z-30 bg-[#f8fafc] p-1.5 md:p-2 text-center w-24 border-b border-stone-200" title="אם מסומן, הרכיב לא ילקח בחשבון בחישובים הראשיים (סה''כ ערכים, אלרגנים, הצהרות, בדיקה שם מסחרי ועוד) ויחשב כמיועד לדילול">
+                          <th className="sticky top-0 z-30 bg-white p-1.5 md:p-2 text-center w-24 border-b border-stone-200" title="אם מסומן, הרכיב לא ילקח בחשבון בחישובים הראשיים (סה''כ ערכים, אלרגנים, הצהרות, בדיקה שם מסחרי ועוד) ויחשב כמיועד לדילול">
                             <div className="flex flex-col items-center gap-0.5">
                               <span className="font-rubik text-xs font-black text-[#1e293b] uppercase tracking-wider">
                                 תרחיש מנה?
                               </span>
                             </div>
                           </th>
-                          <th className="sticky top-0 z-30 bg-[#f8fafc] p-1.5 md:p-2 text-center w-28 border-b border-stone-200">
+                          <th className="sticky top-0 z-30 bg-white p-1.5 md:p-2 text-center w-28 border-b border-stone-200">
                             <div className="flex items-center justify-center gap-2">
                               <span className="font-rubik text-xs font-black text-[#1e293b] uppercase tracking-wider">
                                 הסרה

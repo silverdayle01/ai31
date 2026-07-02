@@ -698,6 +698,12 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
   const [selectedAllergenType, setSelectedAllergenType] = useState<"contains" | "mayContain" | null>(null);
   const [showExplanation, setShowExplanation] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [excludedDeclarations, setExcludedDeclarations] = useState<Set<string>>(new Set());
+
+  const activeDeclarations = useMemo(() => {
+    return selectedDeclarations;
+  }, [selectedDeclarations]);
+
   const [isZoomed, setIsZoomed] = useState(false);
   const [zoomLevel, setZoomLevel] = useState(1);
   const [isGuideZoomed, setIsGuideZoomed] = useState(false);
@@ -1925,6 +1931,8 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
     }
   }, [isInternalExpanded]);
 
+
+
   const printRef = useRef<HTMLDivElement>(null);
   const htmlLabelRef = useRef<HTMLDivElement>(null);
 
@@ -2205,7 +2213,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
       "טמפרטורה",
       "סגור",
     ];
-    let shelfLifeDeclarations = selectedDeclarations
+    let shelfLifeDeclarations = activeDeclarations
       .map((id) => declarations.find((d) => d.id === id)?.text || id)
       .filter((text) => shelfLifeKeywords.some((kw) => text.includes(kw)));
 
@@ -2237,82 +2245,24 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
       >
         <div style={{ marginBottom: `${4 * scaleFactor}px` }}>
           <span style={{ fontWeight: "bold" }}>תאריך ייצור: </span>
-          <span>
-            {isDateOmitedWithImprintText
-              ? `התאריך מוטבע על גבי האריזה (${prodDate.toLocaleDateString("he-IL")})`
-              : prodDate.toLocaleDateString("he-IL")}
-          </span>
+          <span>{prodDate.toLocaleDateString("he-IL")}</span>
         </div>
-        <div
-          style={{
-            marginBottom:
-              hasUseBy || hasBestBefore || isDateOmitedWithImprintText
-                ? `${4 * scaleFactor}px`
-                : "0",
-          }}
-        >
-          {isDateOmitedWithImprintText ? (
-            hasBestBefore ? (
-              <>
-                <span style={{ fontWeight: "bold" }}>עדיף להשתמש לפני: </span>
-                <span style={{ fontWeight: "bold" }}>
-                  התאריך מוטבע על גבי האריזה ({addDays(prodDate, bestBeforeDays)})
-                </span>
-              </>
-            ) : (
-              <>
-                <span style={{ fontWeight: "bold" }}>לשימוש עד: </span>
-                <span style={{ fontWeight: "bold" }}>
-                  התאריך מוטבע על גבי האריזה ({hasUseBy ? addDays(prodDate, useByDays) : "____"})
-                </span>
-              </>
-            )
-          ) : hasUseBy ? (
-            <>
-              <span style={{ fontWeight: "bold" }}>לשימוש עד: </span>
-              <span
-                style={{
-                  fontWeight: "900",
-                  textDecorationLine: "underline",
-                  textDecorationThickness: `${1.5 * scaleFactor}px`,
-                  textDecorationColor: "black",
-                }}
-              >
-                {addDays(prodDate, useByDays)}
-              </span>
-            </>
-          ) : hasBestBefore ? (
-            <>
-              <span style={{ fontWeight: "bold" }}>עדיף להשתמש לפני: </span>
-              <span
-                style={{
-                  fontWeight: "bold",
-                  textDecorationLine: "underline",
-                  textDecorationThickness: `${1 * scaleFactor}px`,
-                }}
-              >
-                {addDays(prodDate, bestBeforeDays)}
-              </span>
-            </>
-          ) : (
-            <>
-              <span style={{ fontWeight: "bold" }}>לשימוש עד: </span>
-              <span>____</span>
-            </>
-          )}
-        </div>
-
+        {hasUseBy && (
+          <div style={{ marginBottom: `${4 * scaleFactor}px` }}>
+            <span style={{ fontWeight: "bold" }}>לשימוש עד: </span>
+            <span>{addDays(prodDate, useByDays)}</span>
+          </div>
+        )}
+        {hasBestBefore && (
+          <div style={{ marginBottom: `${4 * scaleFactor}px` }}>
+            <span style={{ fontWeight: "bold" }}>עדיף להשתמש לפני: </span>
+            <span>{addDays(prodDate, bestBeforeDays)}</span>
+          </div>
+        )}
         {uniqueDecs.length > 0 && (
-          <div style={{ marginTop: `${6 * scaleFactor}px` }}>
-            <div
-              style={{
-                fontWeight: "bold",
-                marginBottom: `${2 * scaleFactor}px`,
-              }}
-            >
-              תנאי אחסון והצהרות חיי מדף:
-            </div>
-            <div style={{ lineHeight: "1.3" }}>{uniqueDecs.join(", ")}</div>
+          <div style={{ marginTop: `${4 * scaleFactor}px`, fontSize: `${11 * scaleFactor}px` }}>
+            <span style={{ fontWeight: "bold" }}>הנחיות אחסון: </span>
+            <span>{uniqueDecs.join(", ")}</span>
           </div>
         )}
       </div>
@@ -2323,137 +2273,35 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
     isForPrint: boolean = false,
     scaleFactor: number = 1,
   ) => {
-    if (!isPrintDeclarationsEnabled || selectedDeclarations.length === 0)
+    if (!isPrintDeclarationsEnabled || activeDeclarations.length === 0)
       return null;
 
-    const warningKeywords = ["אזהרה", "חנק", "סכנה", "تحذير"];
-    const kosherKeywords = [
-      "כשר",
-      "חלבי",
-      "פרווה",
-      "בשרי",
-      "רבנות",
-      'בד"צ',
-      "חוג",
-      "השגחת",
-      "מהדרין",
-    ];
-    const shelfLifeKeywords = [
-      "קירור",
-      "הקפאה",
-      "יבש",
-      "מוצל",
-      "פתיחה",
-      "תאריך",
-      "תוקף",
-      "אחסון",
-      "טמפרטורה",
-      "סגור",
-    ];
-
-    const warnings: string[] = [];
-    const kosher: string[] = [];
-    const others: string[] = [];
-
-    const CHOKING_HAZARD_HE = "אזהרה: סכנת חנק לילדים מתחת לגיל 5";
-    const CHOKING_HAZARD_AR = "تحذير: خطر الاختناق للأطفال دون سن 5 سنوات";
-
-    selectedDeclarations.forEach((id) => {
+    const formattedDecs = activeDeclarations.map((id) => {
       const decl = declarations.find((d) => d.id === id);
       let text = decl?.text || id;
-
+      const CHOKING_HAZARD_HE = "אזהרה: סכנת חנק לילדים מתחת לגיל 5";
+      const CHOKING_HAZARD_AR = "تحذير: خطر الاختناق للأطفال دون سن 5 سنوات";
       if (text === CHOKING_HAZARD_HE || (text.includes("סכנת חנק") && !text.includes("خطر الاختناق"))) {
         text = `${CHOKING_HAZARD_HE} / ${CHOKING_HAZARD_AR}`;
       }
-
-      if (warningKeywords.some((kw) => text.includes(kw))) {
-        warnings.push(text);
-      } else if (kosherKeywords.some((kw) => text.includes(kw))) {
-        kosher.push(text);
-      } else if (!shelfLifeKeywords.some((kw) => text.includes(kw))) {
-        others.push(text);
-      }
+      return text;
     });
 
     return (
       <div
         style={{
           direction: "rtl",
-          fontSize: `${13 * scaleFactor}px`,
-          display: "flex",
-          flexDirection: "column",
-          gap: `${12 * scaleFactor}px`,
+          fontSize: `${12 * scaleFactor}px`,
           textAlign: "right",
+          lineHeight: "1.3",
+          borderTop: `${1 * scaleFactor}px solid black`,
+          paddingTop: `${8 * scaleFactor}px`,
+          marginTop: `${12 * scaleFactor}px`,
         }}
       >
-        {warnings.length > 0 && (
-          <div
-            style={{
-              border: `${2 * scaleFactor}px solid black`,
-              padding: `${8 * scaleFactor}px ${12 * scaleFactor}px`,
-              backgroundColor: "#faf9f6",
-              borderRadius: `${8 * scaleFactor}px`,
-              marginTop: `${4 * scaleFactor}px`,
-              marginBottom: `${4 * scaleFactor}px`,
-            }}
-          >
-            <p
-              style={{
-                fontWeight: 900,
-                margin: 0,
-                fontSize: `${14 * scaleFactor}px`,
-              }}
-            >
-              ⚠️ אזהרות:
-            </p>
-            <p
-              style={{
-                fontWeight: 900,
-                fontSize: `${13 * scaleFactor}px`,
-                textDecorationLine: "underline",
-                textDecorationThickness: `${1.5 * scaleFactor}px`,
-                margin: `${4 * scaleFactor}px 0 0 0`,
-                lineHeight: "1.4",
-              }}
-            >
-              {warnings.join(", ")}
-            </p>
-          </div>
-        )}
-        {others.length > 0 && (
-          <div>
-            <p
-              className="font-bold"
-              style={{ fontSize: `${13 * scaleFactor}px` }}
-            >
-              הצהרות נוספות:
-            </p>
-            <p style={{ fontSize: `${12 * scaleFactor}px` }}>
-              {others.join(", ")}
-            </p>
-          </div>
-        )}
-        {kosher.length > 0 && (
-          <div
-            style={{
-              borderTop: `${1 * scaleFactor}px solid #e5e7eb`,
-              paddingTop: `${8 * scaleFactor}px`,
-            }}
-          >
-            <p
-              className="font-bold"
-              style={{ fontSize: `${13 * scaleFactor}px` }}
-            >
-              כשרות:
-            </p>
-            <p
-              className="italic text-stone-600"
-              style={{ fontSize: `${12 * scaleFactor}px` }}
-            >
-              {kosher.join(", ")}
-            </p>
-          </div>
-        )}
+        <p style={{ margin: 0 }}>
+          <strong>הצהרות:</strong> {formattedDecs.join(", ")}
+        </p>
       </div>
     );
   };
@@ -3138,11 +2986,11 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
           }
 
           // 4. Declarations
-          if (isPrintDeclarationsEnabled && selectedDeclarations.length > 0) {
+          if (isPrintDeclarationsEnabled && activeDeclarations.length > 0) {
             const decsEl = document.createElement("div");
             decsEl.style.fontSize = `${fonts.ingredients * 0.9}mm`;
             decsEl.style.marginBottom = "2.5mm";
-            const text = selectedDeclarations
+            const text = activeDeclarations
               .map((id) => declarations.find((d) => d.id === id)?.text || id)
               .join(", ");
             decsEl.innerHTML = `<strong>הצהרות:</strong> ${text}`;
@@ -3553,7 +3401,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
       const kosherList: string[] = [];
       const configDeclarationsList: string[] = [];
 
-      selectedDeclarations.forEach((id) => {
+      activeDeclarations.forEach((id) => {
         const decl = declarations?.find((d) => d.id === id);
         let text = decl?.text || id;
 
@@ -3596,7 +3444,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
         const hasUseBy = useByDays && useByDays > 0;
         const hasBestBefore = bestBeforeDays && bestBeforeDays > 0;
 
-        let shelfLifeDeclarations = selectedDeclarations
+        let shelfLifeDeclarations = activeDeclarations
           .map((id) => declarations?.find((d) => d.id === id)?.text || id)
           .filter((text) => shelfLifeKeywords.some((kw) => text.includes(kw)));
 
@@ -4128,7 +3976,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
         "טמפרטורה",
         "סגור",
       ];
-      let shelfLifeDeclarations = selectedDeclarations
+      let shelfLifeDeclarations = activeDeclarations
         .map((id) => declarations.find((d) => d.id === id)?.text || id)
         .filter((text) => shelfLifeKeywordsDef.some((kw) => text.includes(kw)));
 
@@ -4169,8 +4017,8 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
     let warningYValues: number[] = [];
     const showDeclarations =
       isPrintDeclarationsEnabled &&
-      selectedDeclarations &&
-      selectedDeclarations.length > 0;
+      activeDeclarations &&
+      activeDeclarations.length > 0;
     if (showDeclarations) {
       const warningKeywords = ["אזהרה", "חנק", "סכנה", "تحذير"];
       const kosherKeywords = [
@@ -4200,7 +4048,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
       warningList.length = 0;
       othersList.length = 0;
 
-      selectedDeclarations.forEach((id) => {
+      activeDeclarations.forEach((id) => {
         const decl = declarations.find((d) => d.id === id);
         let text = decl?.text || id;
         if (text === "אזהרה: סכנת חנק לילדים מתחת לגיל 5" || (text.includes("סכנת חנק") && !text.includes("خطر الاختناق"))) {
@@ -5277,10 +5125,10 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
         bottomLines += 3;
       if (
         isPrintDeclarationsEnabled &&
-        selectedDeclarations &&
-        selectedDeclarations.length > 0
+        activeDeclarations &&
+        activeDeclarations.length > 0
       )
-        bottomLines += selectedDeclarations.length;
+        bottomLines += activeDeclarations.length;
 
       totalLinesEstimated += Math.max(bottomLines, 4);
 
@@ -5557,7 +5405,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
           "טמפרטורה",
           "סגור",
         ];
-        let shelfLifeDeclarations = selectedDeclarations
+        let shelfLifeDeclarations = activeDeclarations
           .map((id) => declarations?.find((d) => d.id === id)?.text || id)
           .filter((text) => shelfLifeKeywords.some((kw) => text.includes(kw)));
 
@@ -5640,7 +5488,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
       if (kosherType === "meat") typeTextHe = "כשר בשרי / حلال لحوم";
 
       const kosherKeywordsDef = ["כשר", "חלבי", "פרווה", "בשרי", "רבנות", 'בד"צ', "חוג", "השגחת", "מהדרין"];
-      const kosherDeclarations = (selectedDeclarations || [])
+      const kosherDeclarations = (activeDeclarations || [])
         .map((id) => declarations?.find((d) => d.id === id)?.text || id)
         .filter((text) => kosherKeywordsDef.some((kw) => text.includes(kw)));
 
@@ -5670,8 +5518,8 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
       let declarationsBlock = "";
       if (
         isPrintDeclarationsEnabled &&
-        selectedDeclarations &&
-        selectedDeclarations.length > 0
+        activeDeclarations &&
+        activeDeclarations.length > 0
       ) {
         const warningKeywords = ["אזהרה", "חנק", "סכנה", "تحذير"];
         const kosherKeywords = [
@@ -5701,7 +5549,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
         const warningsList: string[] = [];
         const configDeclarationsList: string[] = [];
 
-        selectedDeclarations.forEach((id) => {
+        activeDeclarations.forEach((id) => {
           const decl = declarations?.find((d) => d.id === id);
           let text = decl?.text || id;
 
@@ -6237,7 +6085,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
       })
       .filter(Boolean);
 
-    const filteredDeclarations = selectedDeclarations.map((id) => {
+    const filteredDeclarations = activeDeclarations.map((id) => {
       const decl = declarations?.find((d) => d.id === id);
       let text = decl?.text || id;
       if (text === "אזהרה: סכנת חנק לילדים מתחת לגיל 5" || (text.includes("סכנת חנק") && !text.includes("خطر الاختناق"))) {
@@ -7628,9 +7476,29 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
               </label>
             </div>
             <div
-              className={`bg-stone-50/50 p-5 rounded-2xl border border-stone-100 shadow-sm transition-all ${!isPrintDeclarationsEnabled ? "opacity-40 grayscale" : ""}`}
+              className={`bg-stone-50/50 p-5 rounded-2xl border border-stone-100 shadow-sm transition-all ${!isPrintDeclarationsEnabled ? "opacity-40 grayscale pointer-events-none" : ""}`}
             >
-              {renderCategorizedDeclarations()}
+              {selectedDeclarations.length > 0 ? (
+                <div className="space-y-2">
+                  <div className="grid grid-cols-1 gap-1.5 max-h-60 overflow-y-auto pr-1">
+                    {selectedDeclarations.map((id) => {
+                      const decl = declarations.find((d) => d.id === id);
+                      const text = decl?.text || id;
+                      return (
+                        <div
+                          key={id}
+                          className="flex items-start gap-2 text-xs text-stone-700 bg-white p-2.5 rounded-lg border border-stone-200 shadow-sm"
+                        >
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 mt-1.5 shrink-0" />
+                          <span className="leading-tight text-right w-full font-medium">{text}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : (
+                <p className="text-xs text-stone-400 italic">לא נבחרו הצהרות במתכון זה</p>
+              )}
             </div>
           </div>
 
@@ -8312,7 +8180,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                     "טמפרטורה",
                     "סגור",
                   ];
-                  let shelfLifeDeclarations = selectedDeclarations
+                  let shelfLifeDeclarations = activeDeclarations
                     .map((id) => {
                       const found = declarations.find((d) => d.id === id);
                       return found ? found.text : id;

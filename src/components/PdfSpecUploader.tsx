@@ -62,13 +62,9 @@ export const PdfSpecUploader: React.FC<PdfSpecUploaderProps> = ({ onParsed }) =>
 
         setLoadingStep("מפענח נתוני רכיב וממפה ערכים בבינה מלאכותית...");
         
-        const customKey = localStorage.getItem("custom_gemini_api_key") || "";
         const headers: Record<string, string> = {
           "Content-Type": "application/json",
         };
-        if (customKey) {
-          headers["x-gemini-api-key"] = customKey;
-        }
 
         const response = await fetch("/api/ai/parse-pdf-spec", {
           method: "POST",

@@ -96,7 +96,6 @@ export const SaaSSettings: React.FC<SaaSSettingsProps> = ({
   const [defaultLang, setDefaultLang] = useState(() => localStorage.getItem('saas_default_lang') || 'he');
   const [aiOnLoad, setAiOnLoad] = useState(() => localStorage.getItem('saas_ai_onload') === 'false' ? false : true);
   const [pdfHeader, setPdfHeader] = useState(() => localStorage.getItem('saas_pdf_header') || 'חוות דעת טכנולוגית רגולטורית מוסמכת');
-  const [customGeminiApiKey, setCustomGeminiApiKey] = useState(() => localStorage.getItem('custom_gemini_api_key') || '');
 
   // Workspaces for Allergen risk management
   const [workspaces, setWorkspaces] = useState<AllergenWorkspace[]>(() => {
@@ -140,7 +139,6 @@ export const SaaSSettings: React.FC<SaaSSettingsProps> = ({
       localStorage.setItem('saas_default_lang', defaultLang);
       localStorage.setItem('saas_ai_onload', aiOnLoad.toString());
       localStorage.setItem('saas_pdf_header', pdfHeader);
-      localStorage.setItem('custom_gemini_api_key', customGeminiApiKey);
       
       localStorage.setItem('saas_api_key', apiKey);
       localStorage.setItem('saas_webhook_url', webhookUrl);
@@ -627,30 +625,6 @@ export const SaaSSettings: React.FC<SaaSSettingsProps> = ({
                     }`}
                   />
                 </button>
-              </div>
-
-              <div className="p-6 bg-amber-50/30 border border-amber-200 rounded-2xl md:col-span-2 space-y-4 text-right">
-                <div className="flex items-start gap-3">
-                  <Key className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
-                  <div className="space-y-1">
-                    <span className="text-sm font-black text-stone-950 block">מפתח Google Gemini API מותאם אישית (מעקף מכסה)</span>
-                    <p className="text-[11px] text-stone-400 font-bold leading-relaxed">
-                      אם מכסת ברירת המחדל של המערכת הסתיימה או שמוצגת שגיאת API, הזינו כאן מפתח Gemini API אישי משלכם מ-Google AI Studio. השימוש בבינה המלאכותית יתבצע ישירות תחת החשבון והמפתח שלכם.
-                    </p>
-                  </div>
-                </div>
-                <div className="relative">
-                  <span className="absolute right-4 top-1/2 -translate-y-1/2 text-stone-300">
-                    <Key className="w-4 h-4" />
-                  </span>
-                  <input 
-                    type="password"
-                    value={customGeminiApiKey}
-                    onChange={(e) => setCustomGeminiApiKey(e.target.value)}
-                    className="w-full pr-11 pl-4 py-3 bg-white border border-stone-200 rounded-2xl font-semibold text-stone-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-stone-500 transition-all text-sm font-mono text-left"
-                    placeholder="AIzaSy..."
-                  />
-                </div>
               </div>
             </div>
           </div>

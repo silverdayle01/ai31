@@ -3992,12 +3992,10 @@ function App() {
 
           while (retryCount < maxRetries && !success) {
             try {
-              const customKey = localStorage.getItem('custom_gemini_api_key') || '';
               const response = await fetch('/api/ai/analyze', {
                 method: 'POST',
                 headers: {
-                  'Content-Type': 'application/json',
-                  ...(customKey ? { 'x-gemini-api-key': customKey } : {})
+                  'Content-Type': 'application/json'
                 },
                 body: JSON.stringify({
                   prompt: `
@@ -4557,12 +4555,10 @@ function App() {
 
     while (retryCount < maxRetries) {
       try {
-        const customKey = localStorage.getItem('custom_gemini_api_key') || '';
         const response = await fetch('/api/ai/analyze', {
           method: 'POST',
           headers: {
-            'Content-Type': 'application/json',
-            ...(customKey ? { 'x-gemini-api-key': customKey } : {})
+            'Content-Type': 'application/json'
           },
           body: JSON.stringify({
             prompt: `
@@ -4665,12 +4661,10 @@ function App() {
 
       while (retryCount < maxRetries) {
         try {
-          const customKey = localStorage.getItem('custom_gemini_api_key') || '';
           const response = await fetch('/api/ai/analyze', {
             method: 'POST',
             headers: {
-              'Content-Type': 'application/json',
-              ...(customKey ? { 'x-gemini-api-key': customKey } : {})
+              'Content-Type': 'application/json'
             },
             body: JSON.stringify({
               prompt: `You are a professional Food Technologist and database expert. Translate the following Hebrew food name to its standard English name as it would appear in a professional food database like USDA (FoodData Central).
@@ -6072,18 +6066,6 @@ function App() {
                           {food.nameEn && food.nameEn !== food.nameHe && (
                             <p className="text-xs text-stone-400 font-medium italic tracking-wide">{food.nameEn}</p>
                           )}
-                          {food.aliases?.he && Array.isArray(food.aliases.he) && food.aliases.he.length > 0 && (
-                            <div className="flex flex-wrap gap-1 mt-2">
-                              {food.aliases.he.slice(0, 3).map((alias, i) => (
-                                <span key={`${food.id}-alias-${i}`} className="px-2.5 py-1 bg-stone-50 text-stone-500 text-[10px] font-bold rounded-md border border-stone-100 leading-tight">
-                                  {alias}
-                                </span>
-                              ))}
-                              {food.aliases.he.length > 3 && (
-                                <span className="text-[10px] text-stone-400 font-bold">+{food.aliases.he.length - 3}</span>
-                              )}
-                            </div>
-                          )}
                           {food.brand && (
                             <div className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-emerald-50 text-emerald-700 rounded-md text-[10px] font-black uppercase leading-tight border border-emerald-100">
                               <Info className="w-2.5 h-2.5" />
@@ -6119,28 +6101,7 @@ function App() {
                           )}
                         </div>
 
-                        <div className="grid grid-cols-2 gap-4 pt-6 border-t border-stone-100">
-                          <div className="bg-emerald-50/60 rounded-2xl p-5 group-hover:bg-emerald-100/80 transition-all border border-emerald-100/50 group-hover:border-emerald-200">
-                            <p className="text-[10px] font-black text-emerald-600/70 uppercase leading-tight mb-2">אנרגיה</p>
-                            <div className="flex flex-col">
-                              <span className="text-2xl font-black text-emerald-950 leading-none">
-                                {Math.round(food.nutrientsSummary?.energy_kcal || 0)}
-                              </span>
-                              <span className="text-[10px] opacity-40 font-bold uppercase mt-1.5">קק"ל</span>
-                            </div>
-                          </div>
-                          <div className="bg-emerald-50/60 rounded-2xl p-5 group-hover:bg-emerald-100/80 transition-all border border-emerald-100/50 group-hover:border-emerald-200">
-                            <p className="text-[10px] font-black text-emerald-600/70 uppercase leading-tight mb-2">חלבון</p>
-                            <div className="flex flex-col">
-                              <span className="text-2xl font-black text-emerald-950 leading-none">
-                                {(food.nutrientsSummary?.protein_g || 0).toFixed(1)}
-                              </span>
-                              <span className="text-[10px] opacity-40 font-bold uppercase mt-1.5">גרם</span>
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="mt-auto pt-8 flex items-center justify-end border-t border-stone-100/50">
+                        <div className="mt-auto pt-4 flex items-center justify-end border-t border-stone-100/50">
                           <div className="flex items-center gap-2 text-emerald-600 font-black text-xs uppercase tracking-wider group-hover:translate-x-[-4px] transition-transform">
                             <span>צפה בפרטים</span>
                             <ChevronLeft className="w-4 h-4" />
@@ -8014,6 +7975,11 @@ function App() {
                         </div>
                         <PdfSpecUploader 
                           onParsed={(parsedData) => {
+                            if (parsedData.aliases?.he) {
+                              setAliasesText(parsedData.aliases.he.join(', '));
+                            } else if (parsedData.nameHe) {
+                              setAliasesText(parsedData.nameHe);
+                            }
                             setFormData(prev => {
                               const updatedNutrients = { ...prev.nutrients };
                               if (parsedData.nutrients) {
@@ -8041,6 +8007,11 @@ function App() {
                                 microbiologicalLimits: parsedData.microbiologicalLimits || prev.microbiologicalLimits,
                                 foodCertifications: parsedData.foodCertifications || prev.foodCertifications,
                                 foodDeclarations: parsedData.foodDeclarations || prev.foodDeclarations,
+                                manufacturerSupplier: parsedData.manufacturerSupplier || prev.manufacturerSupplier,
+                                manufacturerRawMaterialName: parsedData.manufacturerRawMaterialName || prev.manufacturerRawMaterialName,
+                                manufacturerSku: parsedData.manufacturerSku || prev.manufacturerSku,
+                                aliases: parsedData.aliases || prev.aliases,
+                                category: parsedData.category || 'Other',
                                 nutrients: updatedNutrients
                               };
                             });
@@ -9415,6 +9386,11 @@ function App() {
                         </div>
                         <PdfSpecUploader 
                           onParsed={(parsedData) => {
+                            if (parsedData.aliases?.he) {
+                              setAliasesText(parsedData.aliases.he.join(', '));
+                            } else if (parsedData.nameHe) {
+                              setAliasesText(parsedData.nameHe);
+                            }
                             setFormData(prev => {
                               const updatedNutrients = { ...prev.nutrients };
                               if (parsedData.nutrients) {
@@ -9442,6 +9418,11 @@ function App() {
                                 microbiologicalLimits: parsedData.microbiologicalLimits || prev.microbiologicalLimits,
                                 foodCertifications: parsedData.foodCertifications || prev.foodCertifications,
                                 foodDeclarations: parsedData.foodDeclarations || prev.foodDeclarations,
+                                manufacturerSupplier: parsedData.manufacturerSupplier || prev.manufacturerSupplier,
+                                manufacturerRawMaterialName: parsedData.manufacturerRawMaterialName || prev.manufacturerRawMaterialName,
+                                manufacturerSku: parsedData.manufacturerSku || prev.manufacturerSku,
+                                aliases: parsedData.aliases || prev.aliases,
+                                category: parsedData.category || 'Other',
                                 nutrients: updatedNutrients
                               };
                             });

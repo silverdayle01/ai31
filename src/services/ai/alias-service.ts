@@ -54,12 +54,10 @@ Required Output (JSON format):
 ]
 `;
 
-        const customKey = localStorage.getItem('custom_gemini_api_key') || '';
         const response = await fetch('/api/ai/analyze', {
           method: 'POST',
           headers: {
-            'Content-Type': 'application/json',
-            ...(customKey ? { 'x-gemini-api-key': customKey } : {})
+            'Content-Type': 'application/json'
           },
           body: JSON.stringify({
             prompt: prompt,

@@ -85,10 +85,10 @@ const formatAiError = (error: any): string => {
   const lowercaseMsg = msg.toLowerCase();
   
   if (lowercaseMsg.includes('quota') || lowercaseMsg.includes('exhausted') || lowercaseMsg.includes('limit') || lowercaseMsg.includes('429')) {
-    return 'חריגה ממכסת הקריאות של ה-AI (Gemini 3.5 Flash). כדי למנוע את הפסקת השירות, באפשרותכם להזין מפתח API אישי משלכם בלשונית "הגדרות SaaS" או להפעיל מסלול בתשלום (Pay-as-you-go) ב-Google AI Studio.';
+    return 'חריגה ממכסת הקריאות של ה-AI (Gemini 3.5 Flash). אנא נסו שוב מאוחר יותר.';
   }
   if (lowercaseMsg.includes('api key') || lowercaseMsg.includes('missing_api_key') || lowercaseMsg.includes('מפתח') || lowercaseMsg.includes('key')) {
-    return 'מפתח ה-Gemini API אינו מוגדר כראוי או חסר במערכת. אנא ודאו שטענתם מפתח תקני ב-AI Studio Settings.';
+    return 'מפתח ה-Gemini API חסר במערכת.';
   }
   return msg || 'שרת ה-AI אינו זמין כרגע. אנא נסה שוב בעוד מספר רגעים.';
 };
@@ -99,12 +99,10 @@ const callAiAnalyze = async (prompt: string, config?: any) => {
   }
 
   try {
-    const customKey = localStorage.getItem('custom_gemini_api_key') || '';
     const response = await fetch('/api/ai/analyze', {
       method: 'POST',
       headers: { 
-        'Content-Type': 'application/json',
-        ...(customKey ? { 'x-gemini-api-key': customKey } : {})
+        'Content-Type': 'application/json'
       },
       body: JSON.stringify({ prompt, config })
     });
@@ -509,10 +507,43 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
   const [showShelfLifeRules, setShowShelfLifeRules] = useState(false);
   const [showDeclarationRules, setShowDeclarationRules] = useState(false);
 
-  type StepId = 'recipe_name' | 'ingredients' | 'nutrients_summary' | 'serving_dilution' | 'allergens' | 'declarations' | 'shelf_life' | 'producer' | 'kosher' | 'label_design' | 'audit_report';
+  type StepId = 'recipe_name' | 'ingredients' | 'nutrients_summary' | 'serving_dilution' | 'allergens' | 'declarations' | 'shelf_life' | 'producer' | 'kosher' | 'label_design';
 
   const [activeStep, setActiveStep] = useState<StepId>('recipe_name');
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+
+  const getStepStatus = (stepId: StepId): 'completed' | 'pending' => {
+    switch (stepId) {
+      case 'recipe_name':
+        return name && name.trim().length > 0 ? 'completed' : 'pending';
+      case 'ingredients':
+        return selectedIngredients && selectedIngredients.length > 0 ? 'completed' : 'pending';
+      case 'nutrients_summary':
+        return selectedIngredients && selectedIngredients.length > 0 && totalWeight > 0 ? 'completed' : 'pending';
+      case 'serving_dilution':
+        return (servingSizes && servingSizes.length > 0) || netWeight !== undefined || servingNetWeight !== undefined ? 'completed' : 'pending';
+      case 'allergens':
+        return (containsAllergens && containsAllergens.length > 0) || 
+               (mayContainAllergens && mayContainAllergens.length > 0) || 
+               (manuallySelectedAllergens && manuallySelectedAllergens.size > 0) ||
+               (selectedIngredients && selectedIngredients.length > 0) 
+               ? 'completed' : 'pending';
+      case 'declarations':
+        return (selectedDeclarations && selectedDeclarations.length > 0) || 
+               (manuallySelectedDeclarations && manuallySelectedDeclarations.size > 0) 
+               ? 'completed' : 'pending';
+      case 'shelf_life':
+        return useByDays !== undefined || bestBeforeDays !== undefined || shelfLifeAfterOpeningDays !== undefined ? 'completed' : 'pending';
+      case 'producer':
+        return recipeEntities && recipeEntities.length > 0 ? 'completed' : 'pending';
+      case 'kosher':
+        return kosherType !== null || (kosherCertifications && kosherCertifications.length > 0) ? 'completed' : 'pending';
+      case 'label_design':
+        return showNutritionLabel ? 'completed' : 'pending';
+      default:
+        return 'pending';
+    }
+  };
 
   const scrollToSection = (sectionId: StepId) => {
     setActiveStep(sectionId);
@@ -540,8 +571,6 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
       targetId = 'kosher-section';
     } else if (sectionId === 'label_design') {
       targetId = 'preview-section';
-    } else if (sectionId === 'audit_report') {
-      targetId = 'audit-report-section';
     }
     
     if (targetId) {
@@ -572,7 +601,6 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
     const entitiesEl = document.getElementById('entities-section');
     const kosherEl = document.getElementById('kosher-section');
     const previewEl = document.getElementById('preview-section');
-    const auditEl = document.getElementById('audit-report-section');
     
     const sections = [
       { id: 'recipe_name', el: recipeNameEl },
@@ -584,8 +612,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
       { id: 'shelf_life', el: shelfLifeEl },
       { id: 'producer', el: entitiesEl },
       { id: 'kosher', el: kosherEl },
-      { id: 'label_design', el: previewEl },
-      { id: 'audit_report', el: auditEl }
+      { id: 'label_design', el: previewEl }
     ];
     
     let currentActive: StepId = 'recipe_name';
@@ -6043,7 +6070,7 @@ Only output the raw valid JSON.`;
                   </div>
                   
                   {/* Scrollable list of steps */}
-                  <div className={`p-4 text-right flex gap-2.5 custom-sticker-scrollbar transition-all duration-300 ${
+                  <div className={`py-2 px-3 text-right flex gap-1.5 custom-sticker-scrollbar transition-all duration-300 ${
                     isSidebarCollapsed 
                       ? 'hidden lg:flex lg:flex-col lg:overflow-y-auto lg:max-h-[calc(100vh-230px)]' 
                       : 'flex flex-row overflow-x-auto lg:flex-col lg:overflow-y-auto lg:max-h-[calc(100vh-230px)]'
@@ -6059,7 +6086,6 @@ Only output the raw valid JSON.`;
                       { id: 'producer', num: 8, label: 'פריטי יצרן', icon: Building2, desc: 'יצרן, משווק וארץ ייצור' },
                       { id: 'kosher', num: 9, label: 'כשרות', icon: CheckCircle2, desc: 'סוג כשרות והשגחה' },
                       { id: 'label_design', num: 10, label: 'ניהול בניית תווית', icon: Eye, desc: 'עיצוב התווית ופרמטרים' },
-                      { id: 'audit_report', num: 11, label: 'דוח אנליזה', icon: Activity, desc: 'בדיקת תקינות ועמידה בתקן 1145' },
                     ].map((step, idx) => {
                       const Icon = step.icon;
                       const isActive = activeStep === step.id;
@@ -6069,37 +6095,61 @@ Only output the raw valid JSON.`;
                           type="button"
                           onClick={() => scrollToSection(step.id as any)}
                           title={isSidebarCollapsed ? step.label : undefined}
-                          className={`flex items-center rounded-2xl text-right transition-all cursor-pointer w-full group relative shrink-0 ${
+                          className={`flex items-center rounded-xl text-right transition-all cursor-pointer w-full group relative shrink-0 ${
                             isSidebarCollapsed 
                               ? 'justify-center p-1.5' 
-                              : 'gap-3 p-2'
+                              : 'gap-2.5 py-1.5 px-2'
                           } ${
                             isActive 
-                              ? 'bg-emerald-50 border border-emerald-100/50 text-emerald-900 font-extrabold shadow-sm' 
-                              : 'hover:bg-stone-50 border border-transparent text-stone-600 hover:text-stone-900 font-medium'
+                              ? 'bg-emerald-50/80 border border-emerald-150 text-emerald-900 font-bold shadow-sm' 
+                              : 'hover:bg-stone-50 border border-transparent text-stone-600 hover:text-stone-950 font-medium'
                           }`}
                         >
                           {/* Desktop connecting line */}
-                          {idx < 10 && (
+                          {idx < 9 && (
                             <div className={`hidden lg:block absolute bg-stone-150 group-hover:bg-stone-200 transition-colors z-0 ${
                               isSidebarCollapsed 
-                                ? 'left-1/2 -translate-x-1/2 top-[34px] w-[2px] h-[16px]' 
-                                : 'right-[23px] top-[34px] w-[2px] h-[16px]'
+                                ? 'left-1/2 -translate-x-1/2 top-[32px] w-[2px] h-[12px]' 
+                                : 'right-[23px] top-[32px] w-[2px] h-[12px]'
                             }`} />
                           )}
                           
-                          <div className={`w-8 h-8 rounded-xl flex items-center justify-center transition-all relative z-10 shrink-0 ${
+                          <div className={`w-7.5 h-7.5 rounded-lg flex items-center justify-center transition-all relative z-10 shrink-0 ${
                             isActive 
                               ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/20' 
                               : 'bg-stone-100 text-stone-500 group-hover:bg-stone-200'
                           }`}>
-                            <Icon className="w-4 h-4" />
+                            <Icon className="w-3.5 h-3.5" />
+                            
+                            {/* Small status dot if sidebar is collapsed */}
+                            {isSidebarCollapsed && (
+                              <div className={`absolute -top-1 -left-1 w-2.5 h-2.5 rounded-full border border-white shadow-sm ${
+                                getStepStatus(step.id as StepId) === 'completed' 
+                                  ? 'bg-emerald-500 animate-pulse' 
+                                  : 'bg-stone-300'
+                              }`} />
+                            )}
                           </div>
                           
                           {!isSidebarCollapsed && (
-                            <div className="flex flex-col text-right min-w-0">
-                              <span className="text-xs sm:text-[13px] leading-tight truncate">{step.label}</span>
-                              <span className="text-[10px] text-stone-400 font-bold hidden lg:block leading-normal mt-0.5 truncate">{step.desc}</span>
+                            <div className="flex-1 flex items-center justify-between min-w-0">
+                              <div className="flex flex-col text-right min-w-0">
+                                <span className="text-[12px] font-bold leading-tight text-stone-800 group-hover:text-stone-950 transition-colors truncate">{step.label}</span>
+                                <span className="text-[9px] text-stone-400 font-bold hidden lg:block leading-normal mt-0.5 truncate">{step.desc}</span>
+                              </div>
+                              
+                              {/* Status Indicator (✓ or empty/dot) */}
+                              <div className="mr-2 shrink-0">
+                                {getStepStatus(step.id as StepId) === 'completed' ? (
+                                  <div className="w-4 h-4 bg-emerald-500 text-white rounded-full flex items-center justify-center shadow-sm" title="הושלם">
+                                    <Check className="w-2.5 h-2.5 stroke-[3]" />
+                                  </div>
+                                ) : (
+                                  <div className="w-4 h-4 border-2 border-stone-200 text-stone-400 rounded-full flex items-center justify-center bg-white" title="נדרש טיפול">
+                                    <span className="text-[8px] font-black leading-none text-stone-300">?</span>
+                                  </div>
+                                )}
+                              </div>
                             </div>
                           )}
                         </button>
@@ -6135,7 +6185,7 @@ Only output the raw valid JSON.`;
                               1
                             </div>
                             <div>
-                              <span className="text-[10px] font-black uppercase tracking-widest text-stone-400 block text-right">שלב 1 מתוך 11</span>
+                              <span className="text-[10px] font-black uppercase tracking-widest text-stone-400 block text-right">שלב 1 מתוך 10</span>
                               <h3 className="text-base font-black text-stone-800 text-right">שם המתכון ופרטי פרויקט</h3>
                             </div>
                           </div>
@@ -6428,37 +6478,37 @@ Only output the raw valid JSON.`;
                       {/* STEP 2: Ingredients List */}
                       <div 
                         id="ingredients-section-container" 
-                        className={`rounded-[2.5rem] border-2 transition-all duration-500 overflow-hidden bg-white mb-10 ${
+                        className={`rounded-[2.5rem] border-2 transition-all duration-500 overflow-hidden bg-white mb-6 ${
                           activeStep === 'ingredients' 
                             ? 'border-emerald-500 shadow-[0_10px_30px_rgba(16,185,129,0.08)] ring-4 ring-emerald-500/10' 
                             : 'border-stone-200/80 shadow-md'
                         }`}
                       >
                         {/* Step 2 Header */}
-                        <div className={`p-6 border-b text-right flex items-center justify-between transition-all duration-500 ${
-                          activeStep === 'ingredients' ? 'bg-gradient-to-r from-emerald-50/50 via-emerald-50/30 to-emerald-50/10 border-emerald-100' : 'bg-stone-50/80 border-stone-100'
+                        <div className={`p-4 md:py-3.5 md:px-6 border-b text-right flex items-center justify-between transition-all duration-500 ${
+                          activeStep === 'ingredients' ? 'bg-gradient-to-r from-emerald-50/40 via-emerald-50/20 to-emerald-50/5 border-emerald-100' : 'bg-white border-stone-150'
                         }`}>
                           <div className="flex items-center gap-3">
-                            <div className={`w-10 h-10 rounded-2xl flex items-center justify-center border font-bold transition-all duration-500 ${
+                            <div className={`w-8 h-8 rounded-xl flex items-center justify-center border font-bold text-sm transition-all duration-500 ${
                               activeStep === 'ingredients' ? 'bg-emerald-600 border-emerald-500 text-white shadow-md shadow-emerald-100' : 'bg-white border-stone-200 text-stone-600'
                             }`}>
                               2
                             </div>
                             <div>
-                              <span className="text-[10px] font-black uppercase tracking-widest text-stone-400 block text-right">שלב 2 מתוך 11</span>
-                              <h3 className="text-base font-black text-stone-800 text-right">רשימת רכיבי המתכון</h3>
+                              <span className="text-[9px] font-black uppercase tracking-widest text-stone-400 block text-right">שלב 2 מתוך 10</span>
+                              <h3 className="text-sm font-black text-stone-800 text-right">רשימת רכיבי המתכון</h3>
                             </div>
                           </div>
                           <div className="flex items-center gap-2">
-                            <span className={`text-[10px] font-black px-3 py-1 rounded-full ${
-                              activeStep === 'ingredients' ? 'bg-emerald-100 text-emerald-700 animate-pulse' : 'bg-stone-100 text-stone-500'
+                            <span className={`text-[9px] font-black px-2.5 py-0.5 rounded-full ${
+                              activeStep === 'ingredients' ? 'bg-emerald-100 text-emerald-700 animate-pulse' : 'bg-stone-50 text-stone-400'
                             }`}>
                               {activeStep === 'ingredients' ? 'שלב פעיל' : 'מעבר לשלב'}
                             </span>
                           </div>
                         </div>
 
-                        <div className="p-6 md:p-8 space-y-8 text-right" dir="rtl">
+                        <div className="p-4 md:p-5 space-y-4 text-right" dir="rtl">
 
                         <IngredientsSection
                           selectedIngredients={selectedIngredients}
@@ -6514,7 +6564,7 @@ Only output the raw valid JSON.`;
                       </div>
 
                       {/* Row 3: Buttons for preparation and label instructions modals */}
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-2 pt-4 border-t border-stone-100">
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-2 pt-3 border-t border-stone-150">
                         {/* הוראות פיתוח מתכון */}
                         <button
                           type="button"
@@ -6522,21 +6572,21 @@ Only output the raw valid JSON.`;
                             setTempPrepInstructions(productDescription);
                             setIsPrepInstructionsOpen(true);
                           }}
-                          className="flex items-center justify-between p-4 bg-stone-50 hover:bg-stone-100/60 font-rubik rounded-2xl border border-stone-200/60 transition-all cursor-pointer group text-right"
+                          className="flex items-center justify-between p-3 bg-white hover:bg-stone-50 font-rubik rounded-xl border border-stone-200 transition-all cursor-pointer group text-right"
                         >
                           <div className="flex items-center gap-3 overflow-hidden w-full">
-                            <div className="p-2.5 bg-emerald-50 text-emerald-600 rounded-xl group-hover:bg-emerald-100 transition-colors shrink-0">
-                              <FileText className="w-5 h-5" />
+                            <div className="p-2 bg-emerald-50 text-emerald-600 rounded-lg group-hover:bg-emerald-100 transition-colors shrink-0">
+                              <FileText className="w-4 h-4" />
                             </div>
                             <div className="overflow-hidden w-full">
-                              <span className="block text-stone-800 font-extrabold text-sm leading-tight">הוראות פיתוח מתכון</span>
-                              <span className="text-[10px] text-stone-400 font-bold block mt-0.5">סדר ערבוב, תהליך ייצור והערות פיתוח (פנימי)</span>
-                              <span className="text-[11px] text-emerald-700 font-semibold block truncate mt-1 bg-emerald-50/50 px-2 py-0.5 rounded-md border border-emerald-100/30">
+                              <span className="block text-stone-800 font-extrabold text-xs leading-tight">הוראות פיתוח מתכון</span>
+                              <span className="text-[9px] text-stone-400 font-bold block mt-0.5">סדר ערבוב, תהליך ייצור והערות פיתוח (פנימי)</span>
+                              <span className="text-[10px] text-emerald-750 font-semibold block truncate mt-1 bg-emerald-50/50 px-2 py-0.5 rounded-md border border-emerald-100/30">
                                 {productDescription ? productDescription : 'לחץ לרישום והערות פיתוח פנימיות...'}
                               </span>
                             </div>
                           </div>
-                          <ChevronLeft className="w-4 h-4 text-stone-400 shrink-0 group-hover:-translate-x-1 transition-transform" />
+                          <ChevronLeft className="w-3.5 h-3.5 text-stone-400 shrink-0 group-hover:-translate-x-1 transition-transform" />
                         </button>
 
                         {/* הוראות שימוש לתווית */}
@@ -6546,40 +6596,40 @@ Only output the raw valid JSON.`;
                             setTempLabelInstructions(labelInstructions);
                             setIsLabelInstructionsOpen(true);
                           }}
-                          className="flex items-center justify-between p-4 bg-[#f8fafc] hover:bg-stone-100/60 font-rubik rounded-2xl border border-stone-200/60 transition-all cursor-pointer group text-right"
+                          className="flex items-center justify-between p-3 bg-white hover:bg-stone-50 font-rubik rounded-xl border border-stone-200 transition-all cursor-pointer group text-right"
                         >
                           <div className="flex items-center gap-3 overflow-hidden w-full">
-                            <div className="p-2.5 bg-blue-50 text-blue-600 rounded-xl group-hover:bg-blue-100 transition-colors shrink-0">
-                              <Package className="w-5 h-5" />
+                            <div className="p-2 bg-blue-50 text-blue-600 rounded-lg group-hover:bg-blue-100 transition-colors shrink-0">
+                              <Package className="w-4 h-4" />
                             </div>
                             <div className="overflow-hidden w-full">
-                              <span className="block text-stone-800 font-extrabold text-sm leading-tight">הוראות שימוש</span>
-                              <span className="text-[10px] text-stone-400 font-bold block mt-0.5">חימום במיקרוגל, אפייה או הוספת מים (מופיע בתווית)</span>
-                              <span className="text-[11px] text-blue-700 font-semibold block truncate mt-1 bg-blue-50/50 px-2 py-0.5 rounded-md border border-blue-100/30">
+                              <span className="block text-stone-800 font-extrabold text-xs leading-tight">הוראות שימוש</span>
+                              <span className="text-[9px] text-stone-400 font-bold block mt-0.5">חימום במיקרוגל, אפייה או הוספת מים (מופיע בתווית)</span>
+                              <span className="text-[10px] text-blue-750 font-semibold block truncate mt-1 bg-blue-50/50 px-2 py-0.5 rounded-md border border-blue-100/30">
                                 {labelInstructions ? labelInstructions : 'לחץ להוספת הוראות שימוש על גבי התווית...'}
                               </span>
                             </div>
                           </div>
-                          <ChevronLeft className="w-4 h-4 text-stone-400 shrink-0 group-hover:-translate-x-1 transition-transform" />
+                          <ChevronLeft className="w-3.5 h-3.5 text-stone-400 shrink-0 group-hover:-translate-x-1 transition-transform" />
                         </button>
                       </div>
                     </div>
 
-                  <div className="pt-8 border-t border-stone-200/60 bg-[#faf9f6]/30 rounded-[2.5rem] p-6 md:p-8 mt-8 border border-stone-100 shadow-sm">
-                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 mb-6">
-                      <div className="flex items-center gap-4">
-                        <div className="w-10 h-10 bg-gradient-to-tr from-emerald-500 via-teal-600 to-cyan-600 text-white rounded-[1rem] flex items-center justify-center shadow-lg shadow-emerald-500/10">
-                          <Scale className="w-5 h-5" />
+                  <div className="pt-4 border-t border-stone-200/60 bg-white rounded-2xl p-4 md:p-5 mt-4 border border-stone-150 shadow-sm">
+                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 mb-4">
+                      <div className="flex items-center gap-3">
+                        <div className="w-8 h-8 bg-gradient-to-tr from-emerald-500 via-teal-600 to-cyan-600 text-white rounded-lg flex items-center justify-center shadow-md">
+                          <Scale className="w-4 h-4" />
                         </div>
                         <div>
-                          <h4 className="text-xl sm:text-2xl font-black bg-gradient-to-r from-stone-950 via-stone-850 to-emerald-800 bg-clip-text text-transparent font-rubik tracking-tight leading-none">מערכת משקלים ותפוקה</h4>
-                          <p className="text-[10px] text-emerald-800 font-extrabold mt-1 px-2.5 py-1 bg-emerald-50/80 border border-emerald-100/50 rounded-lg inline-block select-none shadow-sm leading-none">* ערכי המשקל יעודכנו רק אחרי הזנת רכיבים במתכון</p>
+                          <h4 className="text-base font-black bg-gradient-to-r from-stone-950 via-stone-850 to-emerald-800 bg-clip-text text-transparent font-rubik tracking-tight leading-none">מערכת משקלים ותפוקה</h4>
+                          <p className="text-[9px] text-emerald-850 font-black mt-1 px-2 py-0.5 bg-emerald-50 border border-emerald-100/40 rounded inline-block select-none shadow-3xs leading-none">* ערכי המשקל יעודכנו רק אחרי הזנת רכיבים במתכון</p>
                         </div>
                       </div>
                     </div>
 
                     {/* Selectors for Food Category and Cooking/Prep Process - Reintegrated per User request */}
-                    <div className="grid grid-cols-1 md:grid-cols-12 gap-4 mb-6 bg-white/70 p-4 rounded-2xl border border-stone-200/50 shadow-inner">
+                    <div className="grid grid-cols-1 md:grid-cols-12 gap-3 mb-4 bg-white p-3 rounded-xl border border-stone-200">
                       {/* קטגוריית מזון */}
                       <div className="md:col-span-4 flex flex-col gap-1.5">
                         <div className="flex items-center gap-2 px-1 font-sans">
@@ -7342,7 +7392,7 @@ Only output the raw valid JSON.`;
                     3
                   </div>
                   <div>
-                    <span className="text-[10px] font-black uppercase tracking-widest text-stone-400 block text-right">שלב 3 מתוך 11</span>
+                    <span className="text-[10px] font-black uppercase tracking-widest text-stone-400 block text-right">שלב 3 מתוך 10</span>
                     <h3 className="text-base font-black text-stone-800 text-right">סיכום ערכים תזונתיים</h3>
                   </div>
                 </div>
@@ -7775,7 +7825,7 @@ Only output the raw valid JSON.`;
                     4
                   </div>
                   <div>
-                    <span className="text-[10px] font-black uppercase tracking-widest text-stone-400 block text-right">שלב 4 מתוך 11</span>
+                    <span className="text-[10px] font-black uppercase tracking-widest text-stone-400 block text-right">שלב 4 מתוך 10</span>
                     <h3 className="text-base font-black text-stone-800 text-right">חישוב מנות ודילול תווית</h3>
                   </div>
                 </div>
@@ -7856,7 +7906,7 @@ Only output the raw valid JSON.`;
                     5
                   </div>
                   <div>
-                    <span className="text-[10px] font-black uppercase tracking-widest text-stone-400 block text-right">שלב 5 מתוך 11</span>
+                    <span className="text-[10px] font-black uppercase tracking-widest text-stone-400 block text-right">שלב 5 מתוך 10</span>
                     <h3 className="text-base font-black text-stone-800 text-right">קביעת רשימת אלרגניים למתכון</h3>
                   </div>
                 </div>
@@ -8858,7 +8908,7 @@ Only output the raw valid JSON.`;
                   6
                 </div>
                 <div>
-                  <span className="text-[10px] font-black uppercase tracking-widest text-stone-400 block text-right">שלב 6 מתוך 11</span>
+                  <span className="text-[10px] font-black uppercase tracking-widest text-stone-400 block text-right">שלב 6 מתוך 10</span>
                   <h3 className="text-base font-black text-stone-800 text-right">קביעת הצהרות למתכון</h3>
                 </div>
               </div>
@@ -9138,7 +9188,7 @@ Only output the raw valid JSON.`;
                   7
                 </div>
                 <div>
-                  <span className="text-[10px] font-black uppercase tracking-widest text-stone-400 block text-right">שלב 7 מתוך 11</span>
+                  <span className="text-[10px] font-black uppercase tracking-widest text-stone-400 block text-right">שלב 7 מתוך 10</span>
                   <h3 className="text-base font-black text-stone-800 text-right">מידע ותאריכי תפוגה</h3>
                 </div>
               </div>
@@ -9605,7 +9655,7 @@ Only output the raw valid JSON.`;
                 8
               </div>
               <div>
-                <span className="text-[10px] font-black uppercase tracking-widest text-stone-400 block text-right">שלב 8 מתוך 11</span>
+                <span className="text-[10px] font-black uppercase tracking-widest text-stone-400 block text-right">שלב 8 מתוך 10</span>
                 <h3 className="text-base font-black text-stone-800 text-right">פרטי יצרן / משווק / יבואן</h3>
               </div>
             </div>
@@ -9747,7 +9797,7 @@ Only output the raw valid JSON.`;
                 9
               </div>
               <div>
-                <span className="text-[10px] font-black uppercase tracking-widest text-stone-400 block text-right">שלב 9 מתוך 11</span>
+                <span className="text-[10px] font-black uppercase tracking-widest text-stone-400 block text-right">שלב 9 מתוך 10</span>
                 <h3 className="text-base font-black text-stone-800 text-right">הגדרות כשרות</h3>
               </div>
             </div>
@@ -9907,7 +9957,7 @@ Only output the raw valid JSON.`;
                 10
               </div>
               <div>
-                <span className="text-[10px] font-black uppercase tracking-widest text-stone-400 block text-right">שלב 10 מתוך 11</span>
+                <span className="text-[10px] font-black uppercase tracking-widest text-stone-400 block text-right">שלב 10 מתוך 10</span>
                 <h3 className="text-base font-black text-stone-800 text-right">ניהול בניית תווית</h3>
               </div>
             </div>
@@ -10012,71 +10062,6 @@ Only output the raw valid JSON.`;
             activeStep === 'label_design' ? 'bg-emerald-50/10 border-emerald-100' : 'bg-stone-50/40 border-stone-100'
           }`}>
             <span className="text-xs font-bold text-stone-500">סוף שלב 10: ניהול בניית תווית</span>
-            <button
-              type="button"
-              onClick={() => scrollToSection('audit_report')}
-              className="flex items-center gap-1.5 px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black transition-all shadow-md shadow-emerald-100 hover:-translate-y-0.5 cursor-pointer"
-            >
-              <span>המשך לשלב הבא: דוח אנליזה ובקרת תאימות רגולטורית</span>
-              <ChevronLeft className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
-
-        {/* STEP 11: Audit Report */}
-        <div 
-          id="audit-report-section" 
-          className={`rounded-[2.5rem] border-2 transition-all duration-500 overflow-hidden bg-white mb-10 ${
-            activeStep === 'audit_report' 
-              ? 'border-emerald-500 shadow-[0_10px_30px_rgba(16,185,129,0.08)] ring-4 ring-emerald-500/10' 
-              : 'border-stone-200/80 shadow-md'
-          }`}
-        >
-          {/* Step Header */}
-          <div className={`p-6 border-b text-right flex items-center justify-between transition-all duration-500 ${
-            activeStep === 'audit_report' ? 'bg-gradient-to-r from-emerald-50/50 via-emerald-50/30 to-emerald-50/10 border-emerald-100' : 'bg-stone-50/80 border-stone-100'
-          }`}>
-            <div className="flex items-center gap-3">
-              <div className={`w-10 h-10 rounded-2xl flex items-center justify-center border font-bold transition-all duration-500 ${
-                activeStep === 'audit_report' ? 'bg-emerald-600 border-emerald-500 text-white shadow-md shadow-emerald-100' : 'bg-white border-stone-200 text-stone-600'
-              }`}>
-                11
-              </div>
-              <div>
-                <span className="text-[10px] font-black uppercase tracking-widest text-stone-400 block text-right">שלב 11 מתוך 11</span>
-                <h3 className="text-base font-black text-stone-800 text-right">דוח אנליזה ובקרת תאימות רגולטורית</h3>
-              </div>
-            </div>
-            <div className="flex items-center gap-2">
-              <span className={`text-[10px] font-black px-3 py-1 rounded-full ${
-                activeStep === 'audit_report' ? 'bg-emerald-100 text-emerald-700 animate-pulse' : 'bg-stone-100 text-stone-500'
-              }`}>
-                {activeStep === 'audit_report' ? 'שלב פעיל' : 'מעבר לשלב'}
-              </span>
-            </div>
-          </div>
-
-          <div className="p-6 md:p-8 space-y-8 text-right" dir="rtl">
-            <AuditReport 
-              recipeName={name}
-              netWeight={netWeight}
-              totalWeight={totalWeight}
-              selectedIngredients={selectedIngredients}
-              containsAllergens={containsAllergens}
-              mayContainAllergens={mayContainAllergens}
-              allergens={expandedAllergens}
-              allergenUsage={allergenUsage}
-              isLiquid={isLiquid}
-              nutrientsSummary={nutrientsSummary}
-              getLabelValue={getLabelValue}
-            />
-          </div>
-
-          {/* Step Footer */}
-          <div className={`p-6 border-t flex flex-col sm:flex-row items-center justify-between gap-4 transition-all duration-500 ${
-            activeStep === 'audit_report' ? 'bg-emerald-50/10 border-emerald-100' : 'bg-stone-50/40 border-stone-100'
-          }`}>
-            <span className="text-xs font-bold text-stone-500">סוף שלב 11: דוח אנליזה ובקרת תאימות רגולטורית</span>
             <span className="text-xs text-stone-400 font-semibold">המתכון הושלם בהצלחה ומוכן לייצור!</span>
           </div>
         </div>
@@ -10384,6 +10369,83 @@ Only output the raw valid JSON.`;
                         </div>
                       </div>
                     )}
+                  </div>
+                )}
+
+                {/* Declarations (Choking Warnings, Regulatory Claims, General) */}
+                {isPrintDeclarationsEnabled && selectedDeclarations.length > 0 && (
+                  <div style={{ fontSize: `${fonts.date || 2.5}mm`, marginTop: '1mm', borderTop: '0.1mm dashed black', paddingTop: '1mm' }}>
+                    {(() => {
+                      const warningKeywords = ["אזהרה", "חנק", "סכנה", "تحذير"];
+                      const kosherKeywords = ["כשר", "חלבי", "פרווה", "בשרי", "רבנות", 'בד"צ', "חוג", "השגחת", "מהדרין"];
+                      const shelfLifeKeywords = ["קירור", "הקפאה", "יבש", "מוצל", "פתיחה", "תאריך", "תוקף", "אחסון", "טמפרטורה", "סגור"];
+
+                      const warningsList: string[] = [];
+                      const shelfLifeList: string[] = [];
+                      const othersList: string[] = [];
+
+                      selectedDeclarations.forEach((id) => {
+                        const decl = declarations.find((d) => d.id === id);
+                        let text = decl?.text || id;
+                        if (text === "אזהרה: סכנת חנק לילדים מתחת לגיל 5" || (text.includes("סכנת חנק") && !text.includes("خطر الاختناק"))) {
+                          text = `אזהרה: סכנת חנק לילדים מתחת לגיל 5 / تحذير: خطر الاختناق للأطفال دون سن 5 سنوات`;
+                        }
+
+                        if (warningKeywords.some((kw) => text.includes(kw))) {
+                          warningsList.push(text);
+                        } else if (shelfLifeKeywords.some((kw) => text.includes(kw))) {
+                          shelfLifeList.push(text);
+                        } else if (!kosherKeywords.some((kw) => text.includes(kw))) {
+                          othersList.push(text);
+                        }
+                      });
+
+                      if (shelfLifeAfterOpeningDays) {
+                        const openingText = `מומלץ לצרוך בתוך ${shelfLifeAfterOpeningDays} ימים מהפתיחה`;
+                        if (!shelfLifeList.includes(openingText)) {
+                          shelfLifeList.push(openingText);
+                        }
+                      }
+
+                      return (
+                        <>
+                          {warningsList.length > 0 && (
+                            <div style={{ border: '0.4mm solid black', padding: '0.8mm', marginBottom: '1mm', textAlign: 'center', fontWeight: 'bold' }}>
+                              ⚠️ {warningsList.join(", ")}
+                            </div>
+                          )}
+                          {shelfLifeList.length > 0 && (
+                            <div style={{ marginBottom: '1mm' }}>
+                              <strong>תנאי אחסון והצהרות חיי מדף:</strong> {shelfLifeList.join(", ")}
+                            </div>
+                          )}
+                          {othersList.length > 0 && (
+                            <div>
+                              <strong>הצהרות נוספות / סימון חובה:</strong> {othersList.join(", ")}
+                            </div>
+                          )}
+                        </>
+                      );
+                    })()}
+                  </div>
+                )}
+
+                {/* Kosher section */}
+                {isPrintKosherEnabled && (kosherType || kosherCertifications.length > 0) && (
+                  <div style={{ fontSize: `${fonts.date || 2.5}mm`, marginTop: '1mm', borderTop: '0.1mm dashed black', paddingTop: '1mm' }}>
+                    {(() => {
+                      let typeText = "";
+                      if (kosherType === "parve") typeText = "פרווה";
+                      if (kosherType === "dairy") typeText = "חלבי";
+                      if (kosherType === "meat") typeText = "בשרי";
+                      
+                      return (
+                        <div>
+                          <strong>כשרות:</strong> {typeText ? <span style={{ fontWeight: 'black', border: '0.1mm solid black', padding: '0.1mm 1mm', marginLeft: '1.5mm', display: 'inline-block' }}>כשר {typeText}</span> : ""}
+                          {kosherCertifications.length > 0 && <span style={{ fontStyle: 'italic' }}>בהשגחת {kosherCertifications.join(", ")}</span>}
+                        </div>
+                      );
+                    })()}
                   </div>
                 )}
 
