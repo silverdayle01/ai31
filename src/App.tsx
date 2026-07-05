@@ -1189,6 +1189,60 @@ function App() {
   const [allergens, setAllergens] = useState<AllergenMaster[]>(DEFAULT_ALLERGENS);
   const [allergenKeywords, setAllergenKeywords] = useState<AllergenKeyword[]>(DEFAULT_ALLERGEN_KEYWORDS);
   const [declarations, setDeclarations] = useState<Declaration[]>(DEFAULT_DECLARATIONS_LIST);
+
+  const processUnmatchedAllergens = async (unmatchedList: string[]): Promise<string[]> => {
+    if (!unmatchedList || unmatchedList.length === 0) return [];
+    const ids: string[] = [];
+    
+    // We want to update allergens master in state and Firestore
+    let updatedAllergensList = [...allergens];
+    
+    for (const nameHe of unmatchedList) {
+      const trimmed = nameHe.trim();
+      if (!trimmed) continue;
+      
+      // Look for a case-insensitive match in existing allergens
+      const existing = updatedAllergensList.find(a => 
+        a.name_he.toLowerCase() === trimmed.toLowerCase() ||
+        (a.name_en && a.name_en.toLowerCase() === trimmed.toLowerCase())
+      );
+      
+      if (existing) {
+        if (existing.id) {
+          ids.push(existing.id);
+        }
+      } else {
+        // Create custom allergen
+        const customId = `custom-allergen-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+        const newAllergenObj = {
+          id: customId,
+          name_he: trimmed,
+          name_en: trimmed,
+          eu_ref_code: 'Custom',
+          is_active: true,
+          source: 'COMPONENT'
+        };
+        
+        try {
+          // Save to Firestore
+          await setDoc(doc(db, 'allergens_master', customId), newAllergenObj);
+          
+          // Add to local list
+          updatedAllergensList.push(newAllergenObj);
+          ids.push(customId);
+        } catch (err) {
+          console.error("Failed to save custom allergen from spec:", err);
+        }
+      }
+    }
+    
+    // Update local state if we added any new custom allergens
+    if (updatedAllergensList.length !== allergens.length) {
+      setAllergens(updatedAllergensList);
+    }
+    
+    return ids;
+  };
   const expandedAllergens = React.useMemo(() => {
     const result: AllergenMaster[] = [];
     const seen = new Set<string>();
@@ -8027,12 +8081,17 @@ function App() {
                           <h3 className="text-lg font-black text-stone-900">ייבוא מהיר ממפרט רכיב</h3>
                         </div>
                         <PdfSpecUploader 
-                          onParsed={(parsedData) => {
+                          onParsed={async (parsedData) => {
                             if (parsedData.aliases?.he) {
                               setAliasesText(parsedData.aliases.he.join(', '));
                             } else if (parsedData.nameHe) {
                               setAliasesText(parsedData.nameHe);
                             }
+                            
+                            // Process unmatched contains and may contain allergens
+                            const newlyCreatedContainsIds = await processUnmatchedAllergens(parsedData.unmatchedContainsAllergens || []);
+                            const newlyCreatedMayContainIds = await processUnmatchedAllergens(parsedData.unmatchedMayContainAllergens || []);
+                            
                             setFormData(prev => {
                               const updatedNutrients = { ...prev.nutrients };
                               if (parsedData.nutrients) {
@@ -8042,6 +8101,16 @@ function App() {
                                   }
                                 });
                               }
+                              
+                              const finalContains = Array.from(new Set([
+                                ...(parsedData.containsAllergens || prev.containsAllergens),
+                                ...newlyCreatedContainsIds
+                              ]));
+                              const finalMayContain = Array.from(new Set([
+                                ...(parsedData.mayContainAllergens || prev.mayContainAllergens),
+                                ...newlyCreatedMayContainIds
+                              ]));
+                              
                               return {
                                 ...prev,
                                 nameHe: parsedData.nameHe || prev.nameHe,
@@ -8054,11 +8123,8 @@ function App() {
                                 countryOfOrigin: parsedData.countryOfOrigin || prev.countryOfOrigin,
                                 shelfLifeDuration: parsedData.shelfLifeDuration || prev.shelfLifeDuration,
                                 shelfLifeUnit: parsedData.shelfLifeUnit || prev.shelfLifeUnit || 'days',
-                                containsAllergens: parsedData.containsAllergens || prev.containsAllergens,
-                                mayContainAllergens: parsedData.mayContainAllergens || prev.mayContainAllergens,
-                                physicalChemicalProps: parsedData.physicalChemicalProps || prev.physicalChemicalProps,
-                                microbiologicalLimits: parsedData.microbiologicalLimits || prev.microbiologicalLimits,
-                                foodCertifications: parsedData.foodCertifications || prev.foodCertifications,
+                                containsAllergens: finalContains,
+                                mayContainAllergens: finalMayContain,
                                 foodDeclarations: parsedData.foodDeclarations || prev.foodDeclarations,
                                 manufacturerSupplier: parsedData.manufacturerSupplier || prev.manufacturerSupplier,
                                 manufacturerRawMaterialName: parsedData.manufacturerRawMaterialName || prev.manufacturerRawMaterialName,
@@ -8191,7 +8257,7 @@ function App() {
                         </div>
 
                         <div className="group font-bold">
-                          <label className="block text-xs font-black text-stone-400 uppercase tracking-widest mb-2 px-1">מותג / יצרן (כללי)</label>
+                          <label className="block text-xs font-black text-stone-400 uppercase tracking-widest mb-2 px-1">שם יצרן</label>
                           <input
                             type="text"
                             value={formData.brand}
@@ -8202,7 +8268,7 @@ function App() {
                         </div>
 
                         <div className="group font-bold">
-                          <label className="block text-xs font-black text-stone-400 uppercase tracking-widest mb-2 px-1">יצרן / ספק</label>
+                          <label className="block text-xs font-black text-stone-400 uppercase tracking-widest mb-2 px-1">ספק</label>
                           <input
                             type="text"
                             value={formData.manufacturerSupplier}
@@ -8286,39 +8352,6 @@ function App() {
                         </div>
 
                         <div className="md:col-span-2 border-t border-stone-200/50 my-2" />
-
-                        {/* Physical Chemical Props */}
-                        <div className="md:col-span-2">
-                          <StringListInput
-                            label="מדדים פיזיקליים וכימיים"
-                            placeholder="הזן מדד (לדוגמה: pH 4.5, לחות עד 15%) ולחץ +"
-                            values={formData.physicalChemicalProps || []}
-                            onChange={newVals => setFormData({ ...formData, physicalChemicalProps: newVals })}
-                            icon={Activity}
-                          />
-                        </div>
-
-                        {/* Microbiological Limits */}
-                        <div className="md:col-span-2">
-                          <StringListInput
-                            label="מגבלות מיקרוביולוגיות"
-                            placeholder="הזן מגבלה (לדוגמה: סלמונלה - שלילי) ולחץ +"
-                            values={formData.microbiologicalLimits || []}
-                            onChange={newVals => setFormData({ ...formData, microbiologicalLimits: newVals })}
-                            icon={ShieldAlert}
-                          />
-                        </div>
-
-                        {/* Certifications */}
-                        <div className="md:col-span-2">
-                          <StringListInput
-                            label="הסמכות (Certifications)"
-                            placeholder="הזן הסמכה (לדוגמה: ISO 22000, HACCP, GMP) ולחץ +"
-                            values={formData.foodCertifications || []}
-                            onChange={newVals => setFormData({ ...formData, foodCertifications: newVals })}
-                            icon={Award}
-                          />
-                        </div>
 
                         {/* Declarations */}
                         <div className="md:col-span-2">
@@ -8911,6 +8944,12 @@ function App() {
                           {editingFood?.nameEn && (
                             <p className="text-lg text-stone-400 font-medium italic mt-1">{editingFood.nameEn}</p>
                           )}
+                          {editingFood?.originalName?.trim() && (
+                            <div className="mt-4 p-4 bg-amber-50/40 border border-amber-100/60 rounded-2xl text-right" dir="rtl">
+                              <p className="text-[10px] font-black text-stone-400 uppercase tracking-widest mb-1.5">שם מקורי (שם מהמאגר/רכיב מקורי)</p>
+                              <p className="text-sm font-black text-stone-800 leading-relaxed font-sans">{editingFood.originalName}</p>
+                            </div>
+                          )}
                           {editingFood?.descriptionHe && (
                             <p className="text-stone-600 font-medium mt-4 leading-relaxed bg-stone-50 p-4 rounded-2xl border border-stone-100 font-sans">
                               {editingFood.descriptionHe}
@@ -8922,12 +8961,12 @@ function App() {
                           <span className="px-4 py-2 bg-emerald-50 text-emerald-700 rounded-xl text-xs font-black uppercase tracking-widest border border-emerald-100">
                             {getCategoryHebrew(editingFood?.category)}
                           </span>
-                          {editingFood?.brand && (
+                          {editingFood?.brand?.trim() && (
                             <span className="px-4 py-2 bg-blue-50 text-blue-700 rounded-xl text-xs font-black uppercase tracking-widest border border-blue-100">
-                              {editingFood.brand}
+                              יצרן: {editingFood.brand}
                             </span>
                           )}
-                          {editingFood?.countryOfOrigin && (
+                          {editingFood?.countryOfOrigin?.trim() && (
                             <span className="px-4 py-2 bg-orange-50 text-orange-700 rounded-xl text-xs font-black uppercase tracking-widest border border-orange-100 flex items-center gap-1.5">
                               <Globe className="w-3.5 h-3.5 text-orange-500" />
                               ארץ ייצור: {editingFood.countryOfOrigin}
@@ -9002,11 +9041,54 @@ function App() {
                           )}
                         </div>
 
+                        {/* Manufacturer & Sku & Original Name details block */}
+                        {((editingFood?.brand?.trim()) ||
+                          (editingFood?.manufacturerSupplier?.trim()) ||
+                          (editingFood?.countryOfOrigin?.trim()) ||
+                          (editingFood?.manufacturerRawMaterialName?.trim()) ||
+                          (editingFood?.manufacturerSku?.trim())) && (
+                          <div className="space-y-4 bg-stone-50 border border-stone-100 p-5 rounded-[1.5rem] mt-4">
+                            <h4 className="text-xs font-black text-stone-500 uppercase tracking-widest flex items-center gap-1.5">
+                              <Info className="w-3.5 h-3.5 text-stone-400" />
+                              פרטי יצרן וספק
+                            </h4>
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-3.5 text-xs font-sans">
+                              {editingFood?.brand?.trim() && (
+                                <div className="flex justify-between items-center py-1 border-b border-stone-200/40">
+                                  <span className="font-bold text-stone-400">יצרן</span>
+                                  <span className="font-black text-stone-850">{editingFood.brand}</span>
+                                </div>
+                              )}
+                              {editingFood?.manufacturerSupplier?.trim() && (
+                                <div className="flex justify-between items-center py-1 border-b border-stone-200/40">
+                                  <span className="font-bold text-stone-400">ספק</span>
+                                  <span className="font-black text-stone-850">{editingFood.manufacturerSupplier}</span>
+                                </div>
+                              )}
+                              {editingFood?.countryOfOrigin?.trim() && (
+                                <div className="flex justify-between items-center py-1 border-b border-stone-200/40">
+                                  <span className="font-bold text-stone-400">ארץ ייצור</span>
+                                  <span className="font-black text-stone-850">{editingFood.countryOfOrigin}</span>
+                                </div>
+                              )}
+                              {editingFood?.manufacturerRawMaterialName?.trim() && (
+                                <div className="flex justify-between items-center py-1 border-b border-stone-200/40">
+                                  <span className="font-bold text-stone-400">שם חומר גלם אצל היצרן</span>
+                                  <span className="font-black text-stone-850">{editingFood.manufacturerRawMaterialName}</span>
+                                </div>
+                              )}
+                              {editingFood?.manufacturerSku?.trim() && (
+                                <div className="flex justify-between items-center py-1 border-b border-stone-200/40">
+                                  <span className="font-bold text-stone-400">מק"ט אצל היצרן</span>
+                                  <span className="font-black text-stone-850 font-mono">{editingFood.manufacturerSku}</span>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        )}
+
                         {/* Extended characteristics and quality parameters display block */}
                         {((editingFood?.shelfLifeDuration !== undefined && editingFood?.shelfLifeDuration !== null && String(editingFood.shelfLifeDuration) !== '') ||
-                          (editingFood?.physicalChemicalProps && editingFood.physicalChemicalProps.length > 0) ||
-                          (editingFood?.microbiologicalLimits && editingFood.microbiologicalLimits.length > 0) ||
-                          (editingFood?.foodCertifications && editingFood.foodCertifications.length > 0) ||
                           (editingFood?.foodDeclarations && editingFood.foodDeclarations.length > 0)) && (
                           <div className="space-y-4 bg-stone-50 border border-stone-100 p-5 rounded-[1.5rem] mt-4">
                             <h4 className="text-xs font-black text-stone-500 uppercase tracking-widest flex items-center gap-1.5">
@@ -9023,54 +9105,6 @@ function App() {
                                   <span className="font-black text-stone-800">
                                     {editingFood.shelfLifeDuration} {editingFood.shelfLifeUnit === 'months' ? 'חודשים' : 'ימים'}
                                   </span>
-                                </div>
-                              )}
-
-                              {editingFood?.physicalChemicalProps && editingFood.physicalChemicalProps.length > 0 && (
-                                <div className="py-1 border-b border-stone-200/40 space-y-1.5">
-                                  <span className="font-bold text-stone-400 flex items-center gap-1">
-                                    <Activity className="w-3.5 h-3.5" />
-                                    מדדים פיזיקליים וכימיים
-                                  </span>
-                                  <div className="flex flex-wrap gap-1">
-                                    {editingFood.physicalChemicalProps.map((val, idx) => (
-                                      <span key={idx} className="px-2 py-1 bg-white border border-stone-150 rounded-lg font-bold text-stone-700">
-                                        {val}
-                                      </span>
-                                    ))}
-                                  </div>
-                                </div>
-                              )}
-
-                              {editingFood?.microbiologicalLimits && editingFood.microbiologicalLimits.length > 0 && (
-                                <div className="py-1 border-b border-stone-200/40 space-y-1.5">
-                                  <span className="font-bold text-stone-400 flex items-center gap-1">
-                                    <ShieldAlert className="w-3.5 h-3.5" />
-                                    מגבלות מיקרוביולוגיות
-                                  </span>
-                                  <div className="flex flex-wrap gap-1">
-                                    {editingFood.microbiologicalLimits.map((val, idx) => (
-                                      <span key={idx} className="px-2 py-1 bg-white border border-stone-150 rounded-lg font-bold text-stone-700">
-                                        {val}
-                                      </span>
-                                    ))}
-                                  </div>
-                                </div>
-                              )}
-
-                              {editingFood?.foodCertifications && editingFood.foodCertifications.length > 0 && (
-                                <div className="py-1 border-b border-stone-200/40 space-y-1.5">
-                                  <span className="font-bold text-stone-400 flex items-center gap-1">
-                                    <Award className="w-3.5 h-3.5" />
-                                    הסמכות
-                                  </span>
-                                  <div className="flex flex-wrap gap-1">
-                                    {editingFood.foodCertifications.map((val, idx) => (
-                                      <span key={idx} className="px-2 py-1 bg-emerald-50 border border-emerald-150/50 rounded-lg font-black text-emerald-800">
-                                        {val}
-                                      </span>
-                                    ))}
-                                  </div>
                                 </div>
                               )}
 
@@ -9438,12 +9472,17 @@ function App() {
                           <h3 className="text-lg font-black text-stone-900 text-right">ייבוא מהיר ממפרט רכיב</h3>
                         </div>
                         <PdfSpecUploader 
-                          onParsed={(parsedData) => {
+                          onParsed={async (parsedData) => {
                             if (parsedData.aliases?.he) {
                               setAliasesText(parsedData.aliases.he.join(', '));
                             } else if (parsedData.nameHe) {
                               setAliasesText(parsedData.nameHe);
                             }
+                            
+                            // Process unmatched contains and may contain allergens
+                            const newlyCreatedContainsIds = await processUnmatchedAllergens(parsedData.unmatchedContainsAllergens || []);
+                            const newlyCreatedMayContainIds = await processUnmatchedAllergens(parsedData.unmatchedMayContainAllergens || []);
+                            
                             setFormData(prev => {
                               const updatedNutrients = { ...prev.nutrients };
                               if (parsedData.nutrients) {
@@ -9453,6 +9492,16 @@ function App() {
                                   }
                                 });
                               }
+                              
+                              const finalContains = Array.from(new Set([
+                                ...(parsedData.containsAllergens || prev.containsAllergens),
+                                ...newlyCreatedContainsIds
+                              ]));
+                              const finalMayContain = Array.from(new Set([
+                                ...(parsedData.mayContainAllergens || prev.mayContainAllergens),
+                                ...newlyCreatedMayContainIds
+                              ]));
+                              
                               return {
                                 ...prev,
                                 nameHe: parsedData.nameHe || prev.nameHe,
@@ -9465,11 +9514,8 @@ function App() {
                                 countryOfOrigin: parsedData.countryOfOrigin || prev.countryOfOrigin,
                                 shelfLifeDuration: parsedData.shelfLifeDuration || prev.shelfLifeDuration,
                                 shelfLifeUnit: parsedData.shelfLifeUnit || prev.shelfLifeUnit || 'days',
-                                containsAllergens: parsedData.containsAllergens || prev.containsAllergens,
-                                mayContainAllergens: parsedData.mayContainAllergens || prev.mayContainAllergens,
-                                physicalChemicalProps: parsedData.physicalChemicalProps || prev.physicalChemicalProps,
-                                microbiologicalLimits: parsedData.microbiologicalLimits || prev.microbiologicalLimits,
-                                foodCertifications: parsedData.foodCertifications || prev.foodCertifications,
+                                containsAllergens: finalContains,
+                                mayContainAllergens: finalMayContain,
                                 foodDeclarations: parsedData.foodDeclarations || prev.foodDeclarations,
                                 manufacturerSupplier: parsedData.manufacturerSupplier || prev.manufacturerSupplier,
                                 manufacturerRawMaterialName: parsedData.manufacturerRawMaterialName || prev.manufacturerRawMaterialName,
@@ -9602,7 +9648,7 @@ function App() {
                         </div>
 
                         <div className="group font-bold">
-                          <label className="block text-xs font-black text-stone-400 uppercase tracking-widest mb-2 px-1">מותג / יצרן (כללי)</label>
+                          <label className="block text-xs font-black text-stone-400 uppercase tracking-widest mb-2 px-1">שם יצרן</label>
                           <input
                             type="text"
                             value={formData.brand}
@@ -9613,7 +9659,7 @@ function App() {
                         </div>
 
                         <div className="group font-bold">
-                          <label className="block text-xs font-black text-stone-400 uppercase tracking-widest mb-2 px-1">יצרן / ספק</label>
+                          <label className="block text-xs font-black text-stone-400 uppercase tracking-widest mb-2 px-1">ספק</label>
                           <input
                             type="text"
                             value={formData.manufacturerSupplier}
@@ -9697,39 +9743,6 @@ function App() {
                         </div>
 
                         <div className="md:col-span-2 border-t border-stone-200/50 my-2" />
-
-                        {/* Physical Chemical Props */}
-                        <div className="md:col-span-2">
-                          <StringListInput
-                            label="מדדים פיזיקליים וכימיים"
-                            placeholder="הזן מדד (לדוגמה: pH 4.5, לחות עד 15%) ולחץ +"
-                            values={formData.physicalChemicalProps || []}
-                            onChange={newVals => setFormData({ ...formData, physicalChemicalProps: newVals })}
-                            icon={Activity}
-                          />
-                        </div>
-
-                        {/* Microbiological Limits */}
-                        <div className="md:col-span-2">
-                          <StringListInput
-                            label="מגבלות מיקרוביולוגיות"
-                            placeholder="הזן מגבלה (לדוגמה: סלמונלה - שלילי) ולחץ +"
-                            values={formData.microbiologicalLimits || []}
-                            onChange={newVals => setFormData({ ...formData, microbiologicalLimits: newVals })}
-                            icon={ShieldAlert}
-                          />
-                        </div>
-
-                        {/* Certifications */}
-                        <div className="md:col-span-2">
-                          <StringListInput
-                            label="הסמכות (Certifications)"
-                            placeholder="הזן הסמכה (לדוגמה: ISO 22000, HACCP, GMP) ולחץ +"
-                            values={formData.foodCertifications || []}
-                            onChange={newVals => setFormData({ ...formData, foodCertifications: newVals })}
-                            icon={Award}
-                          />
-                        </div>
 
                         {/* Declarations */}
                         <div className="md:col-span-2">
@@ -10322,6 +10335,12 @@ function App() {
                           {editingFood?.nameEn && (
                             <p className="text-lg text-stone-400 font-medium italic mt-1">{editingFood.nameEn}</p>
                           )}
+                          {editingFood?.originalName?.trim() && (
+                            <div className="mt-4 p-4 bg-amber-50/40 border border-amber-100/60 rounded-2xl text-right" dir="rtl">
+                              <p className="text-[10px] font-black text-stone-400 uppercase tracking-widest mb-1.5">שם מקורי (שם מהמאגר/רכיב מקורי)</p>
+                              <p className="text-sm font-black text-stone-800 leading-relaxed font-sans">{editingFood.originalName}</p>
+                            </div>
+                          )}
                           {editingFood?.descriptionHe && (
                             <p className="text-stone-600 font-medium mt-4 leading-relaxed bg-stone-50 p-4 rounded-2xl border border-stone-100">
                               {editingFood.descriptionHe}
@@ -10335,7 +10354,7 @@ function App() {
                           </span>
                           {editingFood?.brand && (
                             <span className="px-4 py-2 bg-blue-50 text-blue-700 rounded-xl text-xs font-black uppercase tracking-widest border border-blue-100">
-                              {editingFood.brand}
+                              יצרן: {editingFood.brand}
                             </span>
                           )}
                           {editingFood?.countryOfOrigin && (
@@ -10413,11 +10432,54 @@ function App() {
                           )}
                         </div>
 
+                        {/* Manufacturer & Sku & Original Name details block */}
+                        {((editingFood?.brand?.trim()) ||
+                          (editingFood?.manufacturerSupplier?.trim()) ||
+                          (editingFood?.countryOfOrigin?.trim()) ||
+                          (editingFood?.manufacturerRawMaterialName?.trim()) ||
+                          (editingFood?.manufacturerSku?.trim())) && (
+                          <div className="space-y-4 bg-stone-50 border border-stone-100 p-5 rounded-[1.5rem] mt-4">
+                            <h4 className="text-xs font-black text-stone-500 uppercase tracking-widest flex items-center gap-1.5">
+                              <Info className="w-3.5 h-3.5 text-stone-400" />
+                              פרטי יצרן וספק
+                            </h4>
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-3.5 text-xs font-sans">
+                              {editingFood?.brand?.trim() && (
+                                <div className="flex justify-between items-center py-1 border-b border-stone-200/40">
+                                  <span className="font-bold text-stone-400">יצרן</span>
+                                  <span className="font-black text-stone-850">{editingFood.brand}</span>
+                                </div>
+                              )}
+                              {editingFood?.manufacturerSupplier?.trim() && (
+                                <div className="flex justify-between items-center py-1 border-b border-stone-200/40">
+                                  <span className="font-bold text-stone-400">ספק</span>
+                                  <span className="font-black text-stone-850">{editingFood.manufacturerSupplier}</span>
+                                </div>
+                              )}
+                              {editingFood?.countryOfOrigin?.trim() && (
+                                <div className="flex justify-between items-center py-1 border-b border-stone-200/40">
+                                  <span className="font-bold text-stone-400">ארץ ייצור</span>
+                                  <span className="font-black text-stone-850">{editingFood.countryOfOrigin}</span>
+                                </div>
+                              )}
+                              {editingFood?.manufacturerRawMaterialName?.trim() && (
+                                <div className="flex justify-between items-center py-1 border-b border-stone-200/40">
+                                  <span className="font-bold text-stone-400">שם חומר גלם אצל היצרן</span>
+                                  <span className="font-black text-stone-850">{editingFood.manufacturerRawMaterialName}</span>
+                                </div>
+                              )}
+                              {editingFood?.manufacturerSku?.trim() && (
+                                <div className="flex justify-between items-center py-1 border-b border-stone-200/40">
+                                  <span className="font-bold text-stone-400">מק"ט אצל היצרן</span>
+                                  <span className="font-black text-stone-850 font-mono">{editingFood.manufacturerSku}</span>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        )}
+
                         {/* Extended characteristics and quality parameters display block */}
                         {((editingFood?.shelfLifeDuration !== undefined && editingFood?.shelfLifeDuration !== null && String(editingFood.shelfLifeDuration) !== '') ||
-                          (editingFood?.physicalChemicalProps && editingFood.physicalChemicalProps.length > 0) ||
-                          (editingFood?.microbiologicalLimits && editingFood.microbiologicalLimits.length > 0) ||
-                          (editingFood?.foodCertifications && editingFood.foodCertifications.length > 0) ||
                           (editingFood?.foodDeclarations && editingFood.foodDeclarations.length > 0)) && (
                           <div className="space-y-4 bg-stone-50 border border-stone-100 p-5 rounded-[1.5rem] mt-4">
                             <h4 className="text-xs font-black text-stone-500 uppercase tracking-widest flex items-center gap-1.5">
@@ -10434,54 +10496,6 @@ function App() {
                                   <span className="font-black text-stone-800">
                                     {editingFood.shelfLifeDuration} {editingFood.shelfLifeUnit === 'months' ? 'חודשים' : 'ימים'}
                                   </span>
-                                </div>
-                              )}
-
-                              {editingFood?.physicalChemicalProps && editingFood.physicalChemicalProps.length > 0 && (
-                                <div className="py-1 border-b border-stone-200/40 space-y-1.5">
-                                  <span className="font-bold text-stone-400 flex items-center gap-1">
-                                    <Activity className="w-3.5 h-3.5" />
-                                    מדדים פיזיקליים וכימיים
-                                  </span>
-                                  <div className="flex flex-wrap gap-1">
-                                    {editingFood.physicalChemicalProps.map((val, idx) => (
-                                      <span key={idx} className="px-2 py-1 bg-white border border-stone-150 rounded-lg font-bold text-stone-700">
-                                        {val}
-                                      </span>
-                                    ))}
-                                  </div>
-                                </div>
-                              )}
-
-                              {editingFood?.microbiologicalLimits && editingFood.microbiologicalLimits.length > 0 && (
-                                <div className="py-1 border-b border-stone-200/40 space-y-1.5">
-                                  <span className="font-bold text-stone-400 flex items-center gap-1">
-                                    <ShieldAlert className="w-3.5 h-3.5" />
-                                    מגבלות מיקרוביולוגיות
-                                  </span>
-                                  <div className="flex flex-wrap gap-1">
-                                    {editingFood.microbiologicalLimits.map((val, idx) => (
-                                      <span key={idx} className="px-2 py-1 bg-white border border-stone-150 rounded-lg font-bold text-stone-700">
-                                        {val}
-                                      </span>
-                                    ))}
-                                  </div>
-                                </div>
-                              )}
-
-                              {editingFood?.foodCertifications && editingFood.foodCertifications.length > 0 && (
-                                <div className="py-1 border-b border-stone-200/40 space-y-1.5">
-                                  <span className="font-bold text-stone-400 flex items-center gap-1">
-                                    <Award className="w-3.5 h-3.5" />
-                                    הסמכות
-                                  </span>
-                                  <div className="flex flex-wrap gap-1">
-                                    {editingFood.foodCertifications.map((val, idx) => (
-                                      <span key={idx} className="px-2 py-1 bg-emerald-50 border border-emerald-150/50 rounded-lg font-black text-emerald-800">
-                                        {val}
-                                      </span>
-                                    ))}
-                                  </div>
                                 </div>
                               )}
 

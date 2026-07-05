@@ -101,6 +101,23 @@ interface IngredientsSectionProps {
   additives?: FoodAdditive[];
   additiveLimits?: AdditiveLimit[];
   foodCategories?: FoodCategory[];
+  useLabValues?: Record<string, boolean>;
+  labValues?: Record<string, number>;
+  setUseLabValues?: React.Dispatch<React.SetStateAction<Record<string, boolean>>>;
+  setLabValues?: React.Dispatch<React.SetStateAction<Record<string, number>>>;
+  useServingLabValues?: Record<string, boolean>;
+  servingLabValues?: Record<string, number>;
+  setUseServingLabValues?: React.Dispatch<React.SetStateAction<Record<string, boolean>>>;
+  setServingLabValues?: React.Dispatch<React.SetStateAction<Record<string, number>>>;
+  calorieCalculationMethod?: 'standard' | 'formulated';
+  servingNetWeight?: number;
+  cookingFactors?: CookingFactor[];
+  selectedCookingFactorId?: string;
+  setSelectedCookingFactorId?: (id: string) => void;
+  setNetWeight?: (weight: number | undefined) => void;
+  setManualLossPercent?: (percent: number | undefined) => void;
+  recipeOverrideMode?: 'net' | 'loss';
+  setRecipeOverrideMode?: (mode: 'net' | 'loss') => void;
 }
 
 const getCategoryHebrew = (category: string | undefined): string => {
@@ -260,6 +277,23 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
   additives = [],
   additiveLimits = [],
   foodCategories = [],
+  useLabValues,
+  labValues,
+  setUseLabValues,
+  setLabValues,
+  useServingLabValues,
+  servingLabValues,
+  setUseServingLabValues,
+  setServingLabValues,
+  calorieCalculationMethod = "standard",
+  servingNetWeight,
+  cookingFactors,
+  selectedCookingFactorId,
+  setSelectedCookingFactorId,
+  setNetWeight,
+  setManualLossPercent,
+  recipeOverrideMode,
+  setRecipeOverrideMode,
 }) => {
   const [convertingIngredientIndex, setConvertingIngredientIndex] =
     React.useState<number | null>(null);
@@ -2255,124 +2289,429 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
 
                             {/* 2. Basic recipe summary row */}
                             {basicIngredients.length > 0 && (
-                              <tr className="bg-emerald-50/40 hover:bg-emerald-50/65 font-black border-t-2 border-emerald-300 transition-colors duration-200">
-                                {/* Fullscreen column */}
+                              <>
+                                <tr className="bg-emerald-50/40 hover:bg-emerald-50/65 font-black border-t-2 border-emerald-300 transition-colors duration-200">
+                                  {/* Fullscreen column */}
 
 
-                                {/* Order column */}
-                                <td className="sticky right-0 z-20 bg-[#f4faf7] py-1.5 px-1 text-center border-l border-emerald-200">
-                                  <span className="font-rubik text-xs font-black text-emerald-800">סה"כ</span>
-                                </td>
+                                  {/* Order column */}
+                                  <td className="sticky right-0 z-20 bg-[#f4faf7] py-1.5 px-1 text-center border-l border-emerald-200">
+                                    <span className="font-rubik text-xs font-black text-emerald-800">סה"כ</span>
+                                  </td>
 
-                                {/* Name column */}
-                                <td className="sticky right-12 md:right-16 z-20 bg-[#f4faf7] p-1.5 text-right border-l border-emerald-200 min-w-[200px] max-w-[320px]">
-                                  <span className="font-sans text-xs md:text-sm font-black text-emerald-900">
-                                    ערכים למתכון בסיסי — לא כולל רכיבי תרחיש מנה ({basicIngredients.length} רכיבים)
-                                  </span>
-                                </td>
+                                  {/* Name column */}
+                                  <td className="sticky right-12 md:right-16 z-20 bg-[#f4faf7] p-1.5 text-right border-l border-emerald-200 min-w-[200px] max-w-[320px]">
+                                    <span className="font-sans text-xs md:text-sm font-black text-emerald-900">
+                                      ערכים למתכון בסיסי — לא כולל רכיבי תרחיש מנה ({basicIngredients.length} רכיבים)
+                                    </span>
+                                  </td>
 
 
 
-                                {/* Weight column */}
-                                <td className="p-1.5 text-center bg-emerald-50/30">
-                                  <div className="flex items-center justify-center gap-1.5 leading-none" onClick={(e) => e.stopPropagation()}>
-                                    <input
-                                      type="number"
-                                      disabled={!isTableEditingEnabled}
-                                      value={
-                                        tempTotalWeight !== undefined
-                                          ? tempTotalWeight
-                                          : totalWeight === 0 || totalWeight === undefined
-                                          ? ""
-                                          : totalWeight.toString()
-                                      }
-                                      placeholder="100"
-                                      min="0"
-                                      step="any"
-                                      onChange={(e) => {
-                                        const valStr = e.target.value;
-                                        setTempTotalWeight(valStr);
-                                      }}
-                                      onBlur={() => {
-                                        if (tempTotalWeight === "" || tempTotalWeight === undefined) {
-                                          updateTotalWeight?.(100);
-                                        } else {
-                                          const parsed = parseFloat(parseFloat(tempTotalWeight).toFixed(2));
-                                          if (!isNaN(parsed) && parsed > 0) {
-                                            updateTotalWeight?.(parsed);
-                                          } else {
+                                  {/* Weight column */}
+                                  <td className="p-1.5 text-center bg-emerald-50/30">
+                                    <div className="flex items-center justify-center gap-1.5 leading-none" onClick={(e) => e.stopPropagation()}>
+                                      <input
+                                        type="number"
+                                        disabled={!isTableEditingEnabled}
+                                        value={
+                                          tempTotalWeight !== undefined
+                                            ? tempTotalWeight
+                                            : totalWeight === 0 || totalWeight === undefined
+                                            ? ""
+                                            : totalWeight.toString()
+                                        }
+                                        placeholder="100"
+                                        min="0"
+                                        step="any"
+                                        onChange={(e) => {
+                                          const valStr = e.target.value;
+                                          setTempTotalWeight(valStr);
+                                        }}
+                                        onBlur={() => {
+                                          if (tempTotalWeight === "" || tempTotalWeight === undefined) {
                                             updateTotalWeight?.(100);
+                                          } else {
+                                            const parsed = parseFloat(parseFloat(tempTotalWeight).toFixed(2));
+                                            if (!isNaN(parsed) && parsed > 0) {
+                                              updateTotalWeight?.(parsed);
+                                            } else {
+                                              updateTotalWeight?.(100);
+                                            }
                                           }
-                                        }
-                                        setTempTotalWeight(undefined);
-                                      }}
-                                      onKeyDown={(e) => {
-                                        if (e.key === "Enter") {
-                                          e.currentTarget.blur();
-                                        }
-                                      }}
-                                      className={`w-20 px-1.5 py-0.5 text-center font-rubik text-xs font-black text-emerald-900 bg-white border border-emerald-200 rounded-lg outline-none focus:ring-4 focus:ring-emerald-500/10 cursor-text [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none [appearance:textfield] ${
-                                        !isTableEditingEnabled ? "opacity-60 cursor-not-allowed" : ""
-                                      }`}
-                                      title="לחץ לעדכון סה''כ משקל למתכון בסיס"
-                                    />
-                                    <span className="text-[10px] md:text-xs font-bold text-emerald-600 uppercase">
-                                      ג'
-                                    </span>
-                                  </div>
-                                </td>
+                                          setTempTotalWeight(undefined);
+                                        }}
+                                        onKeyDown={(e) => {
+                                          if (e.key === "Enter") {
+                                            e.currentTarget.blur();
+                                          }
+                                        }}
+                                        className={`w-20 px-1.5 py-0.5 text-center font-rubik text-xs font-black text-emerald-900 bg-white border border-emerald-200 rounded-lg outline-none focus:ring-4 focus:ring-emerald-500/10 cursor-text [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none [appearance:textfield] ${
+                                          !isTableEditingEnabled ? "opacity-60 cursor-not-allowed" : ""
+                                        }`}
+                                        title="לחץ לעדכון סה''כ משקל למתכון בסיס"
+                                      />
+                                      <span className="text-[10px] md:text-xs font-bold text-emerald-600 uppercase">
+                                        ג'
+                                      </span>
+                                    </div>
+                                  </td>
 
-                                {/* New Gross Percentage Summary Column Cell */}
-                                <td className="p-1.5 text-center bg-emerald-50/30 text-emerald-800 text-xs font-black">
-                                  <div className="flex items-center justify-center gap-0.5 leading-none font-sans" title="סה''כ אחוזים ממשקל ברוטו">
-                                    <span className="font-rubik text-xs md:text-sm font-black text-emerald-955">
-                                      {Number(sumGrossPercentages.toFixed(2))}
-                                    </span>
-                                    <span className="text-[10px] md:text-xs font-bold text-emerald-600">
-                                      %
-                                    </span>
-                                  </div>
-                                </td>
+                                  {/* New Gross Percentage Summary Column Cell */}
+                                  <td className="p-1.5 text-center bg-emerald-50/30 text-emerald-800 text-xs font-black">
+                                    <div className="flex items-center justify-center gap-0.5 leading-none font-sans" title="סה''כ אחוזים ממשקל ברוטו">
+                                      <span className="font-rubik text-xs md:text-sm font-black text-emerald-955">
+                                        {Number(sumGrossPercentages.toFixed(2))}
+                                      </span>
+                                      <span className="text-[10px] md:text-xs font-bold text-emerald-600">
+                                        %
+                                      </span>
+                                    </div>
+                                  </td>
 
-                                {/* Nutrients columns */}
-                                {visibleNutrients.map((n, nIdx) => {
-                                  const sumContribution = basicIngredients.reduce((acc, ing) => {
-                                    const factor = (ing.weight || 0) / 100;
-                                    const totalInRecipe =
-                                      n.id === "energy_kcal"
-                                        ? ing.caloriesFactor !== undefined
-                                          ? ing.caloriesFactor * (ing.weight || 0)
-                                          : undefined
-                                        : undefined;
-                                    const originalNut = ing.nutrients?.find(nut => nut.code === n.id || nut.id === n.id);
-                                    const rawVal = originalNut ? ((originalNut.value !== undefined ? originalNut.value : originalNut.amount !== undefined ? originalNut.amount : 0) * factor) : 0;
-                                    const totalVal = totalInRecipe !== undefined ? totalInRecipe : rawVal;
-                                    return acc + (totalVal || 0);
-                                  }, 0);
+                                  {/* Nutrients columns */}
+                                  {visibleNutrients.map((n, nIdx) => {
+                                    const sumContribution = basicIngredients.reduce((acc, ing) => {
+                                      const factor = (ing.weight || 0) / 100;
+                                      const totalInRecipe =
+                                        n.id === "energy_kcal"
+                                          ? ing.caloriesFactor !== undefined
+                                            ? ing.caloriesFactor * (ing.weight || 0)
+                                            : undefined
+                                          : undefined;
+                                      const originalNut = ing.nutrients?.find(nut => nut.code === n.id || nut.id === n.id);
+                                      const rawVal = originalNut ? ((originalNut.value !== undefined ? originalNut.value : originalNut.amount !== undefined ? originalNut.amount : 0) * factor) : 0;
+                                      const totalVal = totalInRecipe !== undefined ? totalInRecipe : rawVal;
+                                      return acc + (totalVal || 0);
+                                    }, 0);
 
-                                  return (
-                                    <td
-                                      key={`basic-summary-cell-${n.id}-${nIdx}`}
-                                      className="p-1.5 text-center text-xs text-emerald-955 font-rubik tabular-nums font-black table-cell bg-emerald-50/20 border-b border-emerald-100 group/tooltip relative cursor-help"
-                                    >
-                                      <span>{formatNutrientValue(sumContribution)}</span>
-                                      <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 hidden group-hover/tooltip:block bg-stone-900 text-white text-[11px] p-2.5 rounded-lg w-56 leading-normal z-[200] shadow-xl text-center pointer-events-none border border-stone-850 font-medium font-sans">
-                                        סה"כ משקל ה-{n.labelHe} במתכון הבסיס ({n.unitHe}) - מחושב כסכום התרומות היחסיות של כל הרכיב
+                                    return (
+                                      <td
+                                        key={`basic-summary-cell-${n.id}-${nIdx}`}
+                                        className="p-1.5 text-center text-xs text-emerald-955 font-rubik tabular-nums font-black table-cell bg-emerald-50/20 border-b border-emerald-100 group/tooltip relative cursor-help"
+                                      >
+                                        <span>{formatNutrientValue(sumContribution)}</span>
+                                        <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 hidden group-hover/tooltip:block bg-stone-900 text-white text-[11px] p-2.5 rounded-lg w-56 leading-normal z-[200] shadow-xl text-center pointer-events-none border border-stone-850 font-medium font-sans">
+                                          סה"כ משקל ה-{n.labelHe} במתכון הבסיס ({n.unitHe}) - מחושב כסכום התרומות היחסיות של כל הרכיב
+                                        </div>
+                                      </td>
+                                    );
+                                  })}
+
+                                  <td className="p-1.5 text-center bg-emerald-50/30 text-emerald-800 text-xs font-black">
+                                    100%
+                                  </td>
+
+                                  {/* Options Column */}
+                                  <td className="p-1.5 bg-emerald-50/30"></td>
+
+                                  {/* Port Scenario Column */}
+                                  <td className="p-1.5 bg-emerald-50/30"></td>
+                                </tr>
+
+                                <tr className="bg-[#f0fdf4]/30 hover:bg-[#f0fdf4]/50 text-stone-700 font-medium border-t border-emerald-100 transition-colors duration-200">
+                                  {/* Order column */}
+                                  <td className="sticky right-0 z-20 bg-[#f7fcf9] py-1.5 px-1 text-center border-l border-emerald-100">
+                                    <span className="text-[10px] font-black text-emerald-800">ל-100 ג'</span>
+                                  </td>
+
+                                  {/* Name column */}
+                                  <td className="sticky right-12 md:right-16 z-20 bg-[#f7fcf9] p-2 text-right border-l border-emerald-100 min-w-[200px]">
+                                    <div className="flex flex-col gap-1 select-none">
+                                      <span className="font-sans text-xs font-black text-emerald-850">
+                                        שקלול ל-100 גרם מוגמר
+                                      </span>
+                                      <span className="text-[9px] text-stone-500 font-bold leading-normal">
+                                        (שקלול פחת מעבדה ומחושב)
+                                      </span>
+                                    </div>
+                                  </td>
+
+                                  {/* Weight column */}
+                                  <td className="p-1.5 text-center bg-emerald-50/10 min-w-[100px]">
+                                    <div className="flex flex-col items-center justify-center text-center">
+                                      <span className="text-[9px] text-stone-400 font-bold leading-none mb-1">משקל נטו</span>
+                                      <div className="flex items-center gap-1 justify-center">
+                                        <input
+                                          type="number"
+                                          value={netWeight !== undefined ? Math.round(netWeight) : Math.round(totalWeight)}
+                                          onChange={(e) => {
+                                            const val = parseFloat(e.target.value);
+                                            if (!isNaN(val) && val >= 0) {
+                                              setNetWeight?.(val);
+                                              setRecipeOverrideMode?.('net');
+                                              setSelectedCookingFactorId?.('');
+                                            } else {
+                                              setNetWeight?.(undefined);
+                                            }
+                                          }}
+                                          placeholder={Math.round(totalWeight).toString()}
+                                          className="w-16 text-center text-xs font-black text-emerald-950 bg-white border border-emerald-200 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 rounded px-1 py-0.5 tabular-nums outline-none"
+                                        />
+                                        <span className="text-[10px] font-bold text-emerald-700 font-sans">ג'</span>
                                       </div>
-                                    </td>
-                                  );
-                                })}
+                                    </div>
+                                  </td>
 
-                                <td className="p-1.5 text-center bg-emerald-50/30 text-emerald-800 text-xs font-black">
-                                  100%
-                                </td>
+                                  {/* Gross percentage column */}
+                                  <td className="p-1.5 text-center bg-emerald-50/10 min-w-[150px]">
+                                    <div className="flex flex-col items-center justify-center text-center">
+                                      <span className="text-[9px] text-stone-400 font-bold leading-none mb-1">אחוז פחת</span>
+                                      <div className="flex flex-col items-center gap-1">
+                                        <select
+                                          value={selectedCookingFactorId || (netWeight !== undefined && netWeight < totalWeight ? 'custom' : '')}
+                                          onChange={(e) => {
+                                            const val = e.target.value;
+                                            if (val === '') {
+                                              setSelectedCookingFactorId?.('');
+                                              setNetWeight?.(undefined);
+                                              setManualLossPercent?.(0);
+                                            } else if (val === 'custom') {
+                                              setSelectedCookingFactorId?.('');
+                                              setRecipeOverrideMode?.('loss');
+                                              const currentLoss = totalWeight > 0 ? ((totalWeight - (netWeight || totalWeight)) / totalWeight) * 100 : 0;
+                                              setManualLossPercent?.(Math.round(currentLoss));
+                                            } else {
+                                              setSelectedCookingFactorId?.(val);
+                                            }
+                                          }}
+                                          className="max-w-[140px] text-center text-[11px] font-bold text-red-700 bg-white border border-emerald-200 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 rounded px-1 py-0.5 outline-none cursor-pointer"
+                                        >
+                                          <option value="" className="text-stone-700 text-xs font-sans">ללא פחת (0%)</option>
+                                          {cookingFactors && cookingFactors.map((f) => {
+                                            const pct = Math.round((1 - f.yield_factor) * 100);
+                                            return (
+                                              <option key={f.id} value={f.id} className="text-stone-700 text-xs font-sans">
+                                                {pct}% ({f.process_name_he})
+                                              </option>
+                                            );
+                                          })}
+                                          <option value="custom" className="text-stone-700 text-xs font-sans">מותאם אישית...</option>
+                                        </select>
 
-                                {/* Options Column */}
-                                <td className="p-1.5 bg-emerald-50/30"></td>
+                                        {/* If custom is selected, show an input to enter custom loss percentage */}
+                                        {(selectedCookingFactorId === '' && netWeight !== undefined && netWeight < totalWeight) && (
+                                          <div className="flex items-center gap-0.5 mt-1">
+                                            <input
+                                              type="number"
+                                              value={totalWeight > 0 ? Math.round(((totalWeight - (netWeight || totalWeight)) / totalWeight) * 100) : 0}
+                                              onChange={(e) => {
+                                                const pct = parseFloat(e.target.value);
+                                                if (!isNaN(pct) && pct >= 0 && pct <= 100) {
+                                                  setManualLossPercent?.(pct);
+                                                  setRecipeOverrideMode?.('loss');
+                                                  setSelectedCookingFactorId?.('');
+                                                }
+                                              }}
+                                              className="w-12 text-center text-[10px] font-bold text-red-700 bg-white border border-emerald-200 rounded p-0.5 outline-none"
+                                            />
+                                            <span className="text-[9px] font-bold text-red-600">%</span>
+                                          </div>
+                                        )}
+                                      </div>
+                                    </div>
+                                  </td>
 
-                                {/* Port Scenario Column */}
-                                <td className="p-1.5 bg-emerald-50/30"></td>
-                              </tr>
+                                  {/* Nutrients columns */}
+                                  {visibleNutrients.map((n, nIdx) => {
+                                    const sumContribution = basicIngredients.reduce((acc, ing) => {
+                                      const factor = (ing.weight || 0) / 100;
+                                      const totalInRecipe =
+                                        n.id === "energy_kcal"
+                                          ? ing.caloriesFactor !== undefined
+                                            ? ing.caloriesFactor * (ing.weight || 0)
+                                            : undefined
+                                          : undefined;
+                                      const originalNut = ing.nutrients?.find(nut => nut.code === n.id || nut.id === n.id);
+                                      const rawVal = originalNut ? ((originalNut.value !== undefined ? originalNut.value : originalNut.amount !== undefined ? originalNut.amount : 0) * factor) : 0;
+                                      const totalVal = totalInRecipe !== undefined ? totalInRecipe : rawVal;
+                                      return acc + (totalVal || 0);
+                                    }, 0);
+
+                                    const baseNet = netWeight || totalWeight;
+                                    let baseValAfterLoss = 0;
+                                    if (n.id === "water_g") {
+                                      const weightLost = Math.max(0, totalWeight - baseNet);
+                                      const afterAmount = Math.max(0, sumContribution - weightLost);
+                                      baseValAfterLoss = baseNet > 0 ? (afterAmount * 100 / baseNet) : (sumContribution * 100 / (totalWeight || 1));
+                                    } else {
+                                      baseValAfterLoss = baseNet > 0 ? (sumContribution * 100 / baseNet) : (totalWeight > 0 ? (sumContribution * 100 / totalWeight) : 0);
+                                    }
+
+                                    const baseLossPercent = (netWeight && netWeight > 0 && totalWeight > 0)
+                                      ? ((totalWeight - netWeight) / totalWeight) * 100
+                                      : 0;
+
+                                    if (n.id === "energy_kcal") {
+                                      const getBaseEffectiveVal100g = (code: string) => {
+                                        if (useLabValues && useLabValues[code] && labValues && labValues[code] !== undefined) {
+                                          return labValues[code];
+                                        }
+                                        const contrib = basicIngredients.reduce((acc, ing) => {
+                                          const factor = (ing.weight || 0) / 100;
+                                          const originalNut = ing.nutrients?.find(nut => nut.code === code || nut.id === code);
+                                          return acc + (originalNut ? ((originalNut.value !== undefined ? originalNut.value : originalNut.amount !== undefined ? originalNut.amount : 0) * factor) : 0);
+                                        }, 0);
+                                        if (code === "water_g") {
+                                          const weightLost = Math.max(0, totalWeight - baseNet);
+                                          const afterAmount = Math.max(0, contrib - weightLost);
+                                          return baseNet > 0 ? (afterAmount * 100 / baseNet) : (contrib * 100 / (totalWeight || 1));
+                                        }
+                                        return baseNet > 0 ? (contrib * 100 / baseNet) : (totalWeight > 0 ? (contrib * 100 / totalWeight) : 0);
+                                      };
+
+                                      const baseProt = getBaseEffectiveVal100g("protein_g");
+                                      const baseFat = getBaseEffectiveVal100g("fat_g");
+                                      const baseCarb = getBaseEffectiveVal100g("carbs_g");
+                                      const baseFib = getBaseEffectiveVal100g("fiber_g");
+                                      const baseAlc = getBaseEffectiveVal100g("alcohol_g");
+                                      const basePoly = getBaseEffectiveVal100g("sugar_alcohols_g");
+
+                                      const baseFormulatedEnergy = (baseProt * 4) + (Math.max(0, baseCarb - basePoly) * 4) + (baseFat * 9) + (basePoly * 2.4) + (baseAlc * 7) + (baseFib * 2);
+
+                                      return (
+                                        <td key={`base-analysis-cell-energy`} className="p-1.5 text-center text-xs tabular-nums bg-emerald-50/15 border-b border-emerald-100 min-w-[155px]">
+                                          <div className="flex flex-col gap-1 items-center justify-center">
+                                            {baseLossPercent > 0 && (
+                                              <div className="flex items-center justify-between w-full text-[10px] text-stone-500 font-sans border-b border-stone-100/60 pb-1 select-none">
+                                                <span>פחת:</span>
+                                                <span className="font-bold text-red-600">{baseLossPercent.toFixed(1)}%</span>
+                                              </div>
+                                            )}
+                                            
+                                            <div className="flex items-center justify-between w-full text-[10px] text-stone-500 font-sans border-b border-stone-100/60 pb-1 select-none">
+                                              <span>אחרי פחת:</span>
+                                              <span className="font-bold text-stone-700">{formatNutrientValue(baseValAfterLoss)}</span>
+                                            </div>
+
+                                            <div className="flex items-center justify-between w-full text-[10px] text-emerald-800 font-sans border-b border-stone-100/60 pb-1 select-none" title="חישוב Atwater לפי חלבון, פחמימות, שומן, סיבים, כהל ורב-כוהליים">
+                                              <span>נוסחה ל-100 ג':</span>
+                                              <span className="font-black text-emerald-700">{formatNutrientValue(baseFormulatedEnergy)}</span>
+                                            </div>
+
+                                            <div className="flex items-center gap-1 w-full justify-between pt-0.5" onClick={e => e.stopPropagation()}>
+                                              <label className="flex items-center gap-1 cursor-pointer select-none text-[10px] text-stone-600">
+                                                <input
+                                                  type="checkbox"
+                                                  checked={!!(useLabValues && useLabValues['energy_kcal'])}
+                                                  onChange={(e) => {
+                                                    const checked = e.target.checked;
+                                                    setUseLabValues?.(prev => ({ ...prev, 'energy_kcal': checked }));
+                                                    if (checked && labValues && labValues['energy_kcal'] === undefined) {
+                                                      setLabValues?.(prev => ({ ...prev, 'energy_kcal': Math.round(baseValAfterLoss) }));
+                                                    }
+                                                  }}
+                                                  className="w-3 h-3 text-emerald-600 border-stone-300 rounded focus:ring-emerald-500 cursor-pointer"
+                                                />
+                                                <span className="font-bold">מעבדה:</span>
+                                              </label>
+                                              <input
+                                                type="number"
+                                                disabled={!useLabValues?.['energy_kcal']}
+                                                value={labValues?.['energy_kcal'] !== undefined ? labValues['energy_kcal'] : ""}
+                                                placeholder={formatNutrientValue(baseValAfterLoss)}
+                                                onChange={(e) => {
+                                                  const val = e.target.value === "" ? 0 : parseFloat(e.target.value);
+                                                  if (!isNaN(val)) {
+                                                    setLabValues?.(prev => ({ ...prev, 'energy_kcal': val }));
+                                                  }
+                                                }}
+                                                className={`w-14 px-1 py-0.5 text-center text-[10px] font-black font-rubik border rounded outline-none transition-all ${
+                                                  useLabValues?.['energy_kcal']
+                                                    ? "bg-amber-50 border-amber-300 text-amber-950 focus:ring-2 focus:ring-amber-500"
+                                                    : "bg-stone-50 border-stone-200 text-stone-400 cursor-not-allowed"
+                                                }`}
+                                              />
+                                            </div>
+
+                                            <div className="flex items-center justify-between w-full text-[10px] font-black border-t border-dashed border-stone-250 pt-1 mt-0.5 select-none">
+                                              <span className="text-stone-600">ערך סופי:</span>
+                                              <span className={useLabValues?.['energy_kcal'] ? "text-amber-700 font-black" : "text-emerald-800"}>
+                                                {formatNutrientValue(
+                                                  useLabValues?.['energy_kcal'] && labValues?.['energy_kcal'] !== undefined
+                                                    ? labValues['energy_kcal']
+                                                    : calorieCalculationMethod === 'formulated'
+                                                    ? baseFormulatedEnergy
+                                                    : baseValAfterLoss
+                                                )}
+                                              </span>
+                                            </div>
+                                          </div>
+                                        </td>
+                                      );
+                                    }
+
+                                    return (
+                                      <td key={`base-analysis-cell-${n.id}`} className="p-1.5 text-center text-xs tabular-nums bg-emerald-50/15 border-b border-emerald-100 min-w-[130px]">
+                                        <div className="flex flex-col gap-1 items-center justify-center">
+                                          {baseLossPercent > 0 && (
+                                            <div className="flex items-center justify-between w-full text-[10px] text-stone-500 font-sans border-b border-stone-100/60 pb-1 select-none">
+                                              <span>פחת:</span>
+                                              <span className="font-bold text-red-600">{baseLossPercent.toFixed(1)}%</span>
+                                            </div>
+                                          )}
+
+                                          <div className="flex items-center justify-between w-full text-[10px] text-stone-500 font-sans border-b border-stone-100/60 pb-1 select-none">
+                                              <span>אחרי פחת:</span>
+                                              <span className="font-bold text-stone-700">{formatNutrientValue(baseValAfterLoss)}</span>
+                                          </div>
+
+                                          <div className="flex items-center gap-1 w-full justify-between pt-0.5" onClick={e => e.stopPropagation()}>
+                                            <label className="flex items-center gap-1 cursor-pointer select-none text-[10px] text-stone-600">
+                                              <input
+                                                type="checkbox"
+                                                checked={!!(useLabValues && useLabValues[n.id])}
+                                                onChange={(e) => {
+                                                  const checked = e.target.checked;
+                                                  setUseLabValues?.(prev => ({ ...prev, [n.id]: checked }));
+                                                  if (checked && labValues && labValues[n.id] === undefined) {
+                                                    setLabValues?.(prev => ({ ...prev, [n.id]: parseFloat(baseValAfterLoss.toFixed(2)) }));
+                                                  }
+                                                }}
+                                                className="w-3 h-3 text-emerald-600 border-stone-300 rounded focus:ring-emerald-500 cursor-pointer"
+                                              />
+                                              <span className="font-bold">מעבדה:</span>
+                                            </label>
+                                            <input
+                                              type="number"
+                                              disabled={!useLabValues?.[n.id]}
+                                              value={labValues?.[n.id] !== undefined ? labValues[n.id] : ""}
+                                              placeholder={formatNutrientValue(baseValAfterLoss)}
+                                              onChange={(e) => {
+                                                const val = e.target.value === "" ? 0 : parseFloat(e.target.value);
+                                                if (!isNaN(val)) {
+                                                  setLabValues?.(prev => ({ ...prev, [n.id]: val }));
+                                                }
+                                              }}
+                                              className={`w-14 px-1 py-0.5 text-center text-[10px] font-black font-rubik border rounded outline-none transition-all ${
+                                                useLabValues?.[n.id]
+                                                  ? "bg-amber-50 border-amber-300 text-amber-955 focus:ring-2 focus:ring-amber-500"
+                                                  : "bg-stone-50 border-stone-200 text-stone-400 cursor-not-allowed"
+                                              }`}
+                                            />
+                                          </div>
+
+                                          <div className="flex items-center justify-between w-full text-[10px] font-black border-t border-dashed border-stone-250 pt-1 mt-0.5 select-none">
+                                            <span className="text-stone-600">ערך סופי:</span>
+                                            <span className={useLabValues?.[n.id] ? "text-amber-700 font-black" : "text-emerald-800"}>
+                                              {formatNutrientValue(
+                                                useLabValues?.[n.id] && labValues?.[n.id] !== undefined
+                                                  ? labValues[n.id]
+                                                  : baseValAfterLoss
+                                              )}
+                                            </span>
+                                          </div>
+                                        </div>
+                                      </td>
+                                    );
+                                  })}
+
+                                  <td className="p-1.5 text-center bg-emerald-50/10 text-stone-400 font-bold select-none">-</td>
+                                  <td className="p-1.5 bg-emerald-50/10 select-none"></td>
+                                  <td className="p-1.5 bg-emerald-50/10 select-none"></td>
+                                  <td className="p-1.5 bg-emerald-50/10 select-none"></td>
+                                </tr>
+                              </>
                             )}
 
                             {/* 3. Serving scenario ingredients listing (under standard/base summary) */}
@@ -2382,80 +2721,371 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
 
                             {/* 4. Serving scenario summary row */}
                             {servingScenarioIngredients.length > 0 && (
-                              <tr className="bg-amber-50/40 hover:bg-amber-50/65 font-black border-t-2 border-amber-300 transition-colors duration-200">
-                                {/* Fullscreen column */}
+                              <>
+                                <tr className="bg-amber-50/40 hover:bg-amber-50/65 font-black border-t-2 border-amber-300 transition-colors duration-200">
+                                  {/* Fullscreen column */}
 
 
-                                {/* Order column */}
-                                <td className="sticky right-0 z-20 bg-[#faf8f4] py-1.5 px-1 text-center border-l border-amber-200">
-                                  <span className="font-rubik text-xs font-black text-amber-800">סה"כ</span>
-                                </td>
+                                  {/* Order column */}
+                                  <td className="sticky right-0 z-20 bg-[#faf8f4] py-1.5 px-1 text-center border-l border-amber-200">
+                                    <span className="font-rubik text-xs font-black text-amber-800">סה"כ</span>
+                                  </td>
 
-                                {/* Name column */}
-                                <td className="sticky right-12 md:right-16 z-20 bg-[#faf8f4] p-1.5 text-right border-l border-amber-200 min-w-[200px] max-w-[320px]">
-                                  <span className="font-sans text-xs md:text-sm font-black text-amber-900">
-                                    סיקור רכיבי תרחיש מנה ({servingScenarioIngredients.length} רכיבים)
-                                  </span>
-                                </td>
-
-
-
-                                {/* Weight column */}
-                                <td className="p-1.5 text-center bg-amber-50/30">
-                                  <div className="flex items-center justify-center gap-1.5 leading-none">
-                                    <span className="font-rubik text-xs md:text-sm font-black text-amber-955">
-                                      {Number(servingScenarioIngredients.reduce((sum, ing) => sum + (ing.weight || 0), 0).toFixed(2))}
+                                  {/* Name column */}
+                                  <td className="sticky right-12 md:right-16 z-20 bg-[#faf8f4] p-1.5 text-right border-l border-amber-200 min-w-[200px] max-w-[320px]">
+                                    <span className="font-sans text-xs md:text-sm font-black text-amber-900">
+                                      סיקור רכיבי תרחיש מנה ({servingScenarioIngredients.length} רכיבים)
                                     </span>
-                                    <span className="text-[10px] md:text-xs font-bold text-amber-600 uppercase">
-                                      ג'
-                                    </span>
-                                  </div>
-                                </td>
+                                  </td>
 
-                                {/* New Gross Percentage Summary Column Cell */}
-                                <td className="p-1.5 text-center bg-amber-50/30 text-amber-850 text-xs font-black">
-                                  -
-                                </td>
 
-                                {/* Nutrients columns */}
-                                {visibleNutrients.map((n, nIdx) => {
-                                  const sumContribution = servingScenarioIngredients.reduce((acc, ing) => {
-                                    const factor = (ing.weight || 0) / 100;
-                                    const totalInRecipe =
-                                      n.id === "energy_kcal"
-                                        ? ing.caloriesFactor !== undefined
-                                          ? ing.caloriesFactor * (ing.weight || 0)
-                                          : undefined
-                                        : undefined;
-                                    const originalNut = ing.nutrients?.find(nut => nut.code === n.id || nut.id === n.id);
-                                    const rawVal = originalNut ? ((originalNut.value !== undefined ? originalNut.value : originalNut.amount !== undefined ? originalNut.amount : 0) * factor) : 0;
-                                    const totalVal = totalInRecipe !== undefined ? totalInRecipe : rawVal;
-                                    return acc + (totalVal || 0);
-                                  }, 0);
 
-                                  return (
-                                    <td
-                                      key={`serving-summary-cell-${n.id}-${nIdx}`}
-                                      className="p-1.5 text-center text-xs text-amber-955 font-rubik tabular-nums font-black table-cell bg-amber-50/20 border-b border-amber-100 group/tooltip relative cursor-help"
-                                    >
-                                      <span>{formatNutrientValue(sumContribution)}</span>
-                                      <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 hidden group-hover/tooltip:block bg-stone-900 text-white text-[11px] p-2.5 rounded-lg w-56 leading-normal z-[200] shadow-xl text-center pointer-events-none border border-stone-850 font-medium font-sans">
-                                        סה"כ משקל ה-{n.labelHe} בתרחיש מנה ({n.unitHe}) - מחושב כסכום התרומות היחסיות של כל רכיב
-                                      </div>
-                                    </td>
-                                  );
-                                })}
+                                  {/* Weight column */}
+                                  <td className="p-1.5 text-center bg-amber-50/30">
+                                    <div className="flex items-center justify-center gap-1.5 leading-none">
+                                      <span className="font-rubik text-xs md:text-sm font-black text-amber-955">
+                                        {Number(servingScenarioIngredients.reduce((sum, ing) => sum + (ing.weight || 0), 0).toFixed(2))}
+                                      </span>
+                                      <span className="text-[10px] md:text-xs font-bold text-amber-600 uppercase">
+                                        ג'
+                                      </span>
+                                    </div>
+                                  </td>
 
-                                <td className="p-1.5 text-center bg-amber-50/30 text-amber-800 text-xs font-black">
-                                  -
-                                </td>
+                                  {/* New Gross Percentage Summary Column Cell */}
+                                  <td className="p-1.5 text-center bg-amber-50/30 text-amber-850 text-xs font-black">
+                                    -
+                                  </td>
 
-                                {/* Options Column */}
-                                <td className="p-1.5 bg-amber-50/30"></td>
+                                  {/* Nutrients columns */}
+                                  {visibleNutrients.map((n, nIdx) => {
+                                    const sumContribution = servingScenarioIngredients.reduce((acc, ing) => {
+                                      const factor = (ing.weight || 0) / 100;
+                                      const totalInRecipe =
+                                        n.id === "energy_kcal"
+                                          ? ing.caloriesFactor !== undefined
+                                            ? ing.caloriesFactor * (ing.weight || 0)
+                                            : undefined
+                                          : undefined;
+                                      const originalNut = ing.nutrients?.find(nut => nut.code === n.id || nut.id === n.id);
+                                      const rawVal = originalNut ? ((originalNut.value !== undefined ? originalNut.value : originalNut.amount !== undefined ? originalNut.amount : 0) * factor) : 0;
+                                      const totalVal = totalInRecipe !== undefined ? totalInRecipe : rawVal;
+                                      return acc + (totalVal || 0);
+                                    }, 0);
 
-                                {/* Port Scenario Column */}
-                                <td className="p-1.5 bg-amber-50/30"></td>
-                              </tr>
+                                    return (
+                                      <td
+                                        key={`serving-summary-cell-${n.id}-${nIdx}`}
+                                        className="p-1.5 text-center text-xs text-amber-955 font-rubik tabular-nums font-black table-cell bg-amber-50/20 border-b border-amber-100 group/tooltip relative cursor-help"
+                                      >
+                                        <span>{formatNutrientValue(sumContribution)}</span>
+                                        <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 hidden group-hover/tooltip:block bg-stone-900 text-white text-[11px] p-2.5 rounded-lg w-56 leading-normal z-[200] shadow-xl text-center pointer-events-none border border-stone-850 font-medium font-sans">
+                                          סה"כ משקל ה-{n.labelHe} בתרחיש מנה ({n.unitHe}) - מחושב כסכום התרומות היחסיות של כל רכיב
+                                        </div>
+                                      </td>
+                                    );
+                                  })}
+
+                                  <td className="p-1.5 text-center bg-amber-50/30 text-amber-800 text-xs font-black">
+                                    -
+                                  </td>
+
+                                  {/* Options Column */}
+                                  <td className="p-1.5 bg-amber-50/30"></td>
+
+                                  {/* Port Scenario Column */}
+                                  <td className="p-1.5 bg-amber-50/30"></td>
+                                </tr>
+
+                                <tr className="bg-[#fffbeb]/30 hover:bg-[#fffbeb]/50 text-stone-700 font-medium border-t border-amber-200 transition-colors duration-200">
+                                  {/* Order column */}
+                                  <td className="sticky right-0 z-20 bg-[#faf8f4] py-1.5 px-1 text-center border-l border-amber-200">
+                                    <span className="text-[10px] font-black text-amber-850">ל-100 ג'</span>
+                                  </td>
+
+                                  {/* Name column */}
+                                  <td className="sticky right-12 md:right-16 z-20 bg-[#faf8f4] p-2 text-right border-l border-amber-200 min-w-[200px]">
+                                    <div className="flex flex-col gap-1 select-none">
+                                      <span className="font-sans text-xs font-black text-amber-850">
+                                        שקלול ל-100 גרם תרחיש מוגמר
+                                      </span>
+                                      <span className="text-[9px] text-stone-500 font-bold leading-normal">
+                                        (שקלול פחת מעבדה ומחושב בתרחיש)
+                                      </span>
+                                    </div>
+                                  </td>
+
+                                  {/* Weight column */}
+                                  <td className="p-1.5 text-center bg-amber-50/10">
+                                    <div className="flex flex-col items-center justify-center text-center select-none">
+                                      <span className="text-[9px] text-stone-400 font-bold leading-none">משקל סופי</span>
+                                      <span className="text-xs font-black text-amber-900 mt-0.5 tabular-nums">
+                                        {(() => {
+                                          const baseNet = netWeight || totalWeight;
+                                          const servingIngredientsGross = selectedIngredients
+                                            .filter(ing => ing.isServingScenario)
+                                            .reduce((sum, ing) => sum + (ing.weight || 0), 0);
+                                          const servingGrossWeight = baseNet + servingIngredientsGross;
+                                          return servingNetWeight !== undefined ? servingNetWeight : servingGrossWeight;
+                                        })()} ג'
+                                      </span>
+                                    </div>
+                                  </td>
+
+                                  {/* Gross percentage column */}
+                                  <td className="p-1.5 text-center bg-amber-50/10">
+                                    <div className="flex flex-col items-center justify-center text-center select-none">
+                                      <span className="text-[9px] text-stone-400 font-bold leading-none">אחוז פחת</span>
+                                      <span className="text-xs font-black text-red-700 mt-0.5 tabular-nums">
+                                        {(() => {
+                                          const baseNet = netWeight || totalWeight;
+                                          const servingIngredientsGross = selectedIngredients
+                                            .filter(ing => ing.isServingScenario)
+                                            .reduce((sum, ing) => sum + (ing.weight || 0), 0);
+                                          const servingGrossWeight = baseNet + servingIngredientsGross;
+                                          const currentServingNet = servingNetWeight !== undefined ? servingNetWeight : servingGrossWeight;
+                                          const ratio = servingGrossWeight > 0 ? ((servingGrossWeight - currentServingNet) / servingGrossWeight) * 100 : 0;
+                                          return ratio > 0 ? `${ratio.toFixed(1)}%` : "-";
+                                        })()}
+                                      </span>
+                                    </div>
+                                  </td>
+
+                                  {/* Nutrients columns */}
+                                  {visibleNutrients.map((n, nIdx) => {
+                                    const baseNet = netWeight || totalWeight;
+                                    const baseValPer100g = (useLabValues && useLabValues[n.id] && labValues && labValues[n.id] !== undefined)
+                                      ? (labValues[n.id] || 0)
+                                      : (() => {
+                                          const contrib = basicIngredients.reduce((acc, ing) => {
+                                            const factor = (ing.weight || 0) / 100;
+                                            const originalNut = ing.nutrients?.find(nut => nut.code === n.id || nut.id === n.id);
+                                            return acc + (originalNut ? ((originalNut.value !== undefined ? originalNut.value : originalNut.amount !== undefined ? originalNut.amount : 0) * factor) : 0);
+                                          }, 0);
+                                          if (n.id === "water_g") {
+                                            const weightLost = Math.max(0, totalWeight - baseNet);
+                                            const afterAmount = Math.max(0, contrib - weightLost);
+                                            return baseNet > 0 ? (afterAmount * 100 / baseNet) : (contrib * 100 / (totalWeight || 1));
+                                          }
+                                          return baseNet > 0 ? (contrib * 100 / baseNet) : (totalWeight > 0 ? (contrib * 100 / totalWeight) : 0);
+                                        })();
+
+                                    const baseContrib = (baseNet * baseValPer100g) / 100;
+
+                                    const servingIngredientsContrib = selectedIngredients
+                                      .filter(ing => ing.isServingScenario)
+                                      .reduce((sum, ing) => {
+                                        const nut = ing.nutrients?.find(nu => nu.code === n.id || nu.id === n.id);
+                                        return sum + (nut ? (nut.value * (ing.weight || 0) / 100) : 0);
+                                      }, 0);
+
+                                    const totalNutrientValueRaw = baseContrib + servingIngredientsContrib;
+                                    const servingIngredientsGross = selectedIngredients
+                                      .filter(ing => ing.isServingScenario)
+                                      .reduce((sum, ing) => sum + (ing.weight || 0), 0);
+                                    const servingGrossWeight = baseNet + servingIngredientsGross;
+                                    const currentServingNet = servingNetWeight !== undefined ? servingNetWeight : servingGrossWeight;
+
+                                    let afterAmount = totalNutrientValueRaw;
+                                    if (n.id === "water_g") {
+                                      const weightLost = Math.max(0, servingGrossWeight - currentServingNet);
+                                      afterAmount = Math.max(0, totalNutrientValueRaw - weightLost);
+                                    }
+
+                                    const servingValAfterLoss = currentServingNet > 0 ? (afterAmount * 100 / currentServingNet) : 0;
+                                    const scenarioLossPercent = servingGrossWeight > 0 ? ((servingGrossWeight - currentServingNet) / servingGrossWeight) * 100 : 0;
+
+                                    if (n.id === "energy_kcal") {
+                                      const getScenarioEffectiveVal100g = (code: string) => {
+                                        if (useServingLabValues && useServingLabValues[code] && servingLabValues && servingLabValues[code] !== undefined) {
+                                          return servingLabValues[code];
+                                        }
+                                        const bVal = (useLabValues && useLabValues[code] && labValues && labValues[code] !== undefined)
+                                          ? (labValues[code] || 0)
+                                          : (() => {
+                                              const contrib = basicIngredients.reduce((acc, ing) => {
+                                                const factor = (ing.weight || 0) / 100;
+                                                const originalNut = ing.nutrients?.find(nut => nut.code === code || nut.id === code);
+                                                return acc + (originalNut ? ((originalNut.value !== undefined ? originalNut.value : originalNut.amount !== undefined ? originalNut.amount : 0) * factor) : 0);
+                                              }, 0);
+                                              if (code === "water_g") {
+                                                const weightLost = Math.max(0, totalWeight - baseNet);
+                                                const afterAmount = Math.max(0, contrib - weightLost);
+                                                return baseNet > 0 ? (afterAmount * 100 / baseNet) : (contrib * 100 / (totalWeight || 1));
+                                              }
+                                              return baseNet > 0 ? (contrib * 100 / baseNet) : (totalWeight > 0 ? (contrib * 100 / totalWeight) : 0);
+                                            })();
+
+                                        const bContrib = (baseNet * bVal) / 100;
+
+                                        const sContrib = selectedIngredients
+                                          .filter(ing => ing.isServingScenario)
+                                          .reduce((sum, ing) => {
+                                            const nut = ing.nutrients?.find(nu => nu.code === code || nu.id === code);
+                                            return sum + (nut ? (nut.value * (ing.weight || 0) / 100) : 0);
+                                          }, 0);
+
+                                        const tNutRaw = bContrib + sContrib;
+                                        let afterAmt = tNutRaw;
+                                        if (code === "water_g") {
+                                          const weightLost = Math.max(0, servingGrossWeight - currentServingNet);
+                                          afterAmt = Math.max(0, tNutRaw - weightLost);
+                                        }
+                                        return currentServingNet > 0 ? (afterAmt * 100 / currentServingNet) : 0;
+                                      };
+
+                                      const scenProt = getScenarioEffectiveVal100g("protein_g");
+                                      const scenFat = getScenarioEffectiveVal100g("fat_g");
+                                      const scenCarb = getScenarioEffectiveVal100g("carbs_g");
+                                      const scenFib = getScenarioEffectiveVal100g("fiber_g");
+                                      const scenAlc = getScenarioEffectiveVal100g("alcohol_g");
+                                      const scenPoly = getScenarioEffectiveVal100g("sugar_alcohols_g");
+
+                                      const scenarioFormulatedEnergy = (scenProt * 4) + (Math.max(0, scenCarb - scenPoly) * 4) + (scenFat * 9) + (scenPoly * 2.4) + (scenAlc * 7) + (scenFib * 2);
+
+                                      return (
+                                        <td key={`scen-analysis-cell-energy`} className="p-1.5 text-center text-xs tabular-nums bg-amber-50/15 border-b border-amber-100 min-w-[155px]">
+                                          <div className="flex flex-col gap-1 items-center justify-center">
+                                            {scenarioLossPercent > 0 && (
+                                              <div className="flex items-center justify-between w-full text-[10px] text-stone-500 font-sans border-b border-stone-100/60 pb-1 select-none">
+                                                <span>פחת:</span>
+                                                <span className="font-bold text-red-600">{scenarioLossPercent.toFixed(1)}%</span>
+                                              </div>
+                                            )}
+
+                                            <div className="flex items-center justify-between w-full text-[10px] text-stone-500 font-sans border-b border-stone-100/60 pb-1 select-none">
+                                              <span>אחרי פחת:</span>
+                                              <span className="font-bold text-stone-700">{formatNutrientValue(servingValAfterLoss)}</span>
+                                            </div>
+
+                                            <div className="flex items-center justify-between w-full text-[10px] text-amber-800 font-sans border-b border-stone-100/60 pb-1 select-none" title="חישוב Atwater בתרחיש">
+                                              <span>נוסחה ל-100 ג':</span>
+                                              <span className="font-black text-amber-700">{formatNutrientValue(scenarioFormulatedEnergy)}</span>
+                                            </div>
+
+                                            <div className="flex items-center gap-1 w-full justify-between pt-0.5" onClick={e => e.stopPropagation()}>
+                                              <label className="flex items-center gap-1 cursor-pointer select-none text-[10px] text-stone-600">
+                                                <input
+                                                  type="checkbox"
+                                                  checked={!!(useServingLabValues && useServingLabValues['energy_kcal'])}
+                                                  onChange={(e) => {
+                                                    const checked = e.target.checked;
+                                                    setUseServingLabValues?.(prev => ({ ...prev, 'energy_kcal': checked }));
+                                                    if (checked && servingLabValues && servingLabValues['energy_kcal'] === undefined) {
+                                                      setServingLabValues?.(prev => ({ ...prev, 'energy_kcal': Math.round(servingValAfterLoss) }));
+                                                    }
+                                                  }}
+                                                  className="w-3 h-3 text-amber-600 border-stone-300 rounded focus:ring-amber-500 cursor-pointer"
+                                                />
+                                                <span className="font-bold">מעבדה:</span>
+                                              </label>
+                                              <input
+                                                type="number"
+                                                disabled={!useServingLabValues?.['energy_kcal']}
+                                                value={servingLabValues?.['energy_kcal'] !== undefined ? servingLabValues['energy_kcal'] : ""}
+                                                placeholder={formatNutrientValue(servingValAfterLoss)}
+                                                onChange={(e) => {
+                                                  const val = e.target.value === "" ? 0 : parseFloat(e.target.value);
+                                                  if (!isNaN(val)) {
+                                                    setServingLabValues?.(prev => ({ ...prev, 'energy_kcal': val }));
+                                                  }
+                                                }}
+                                                className={`w-14 px-1 py-0.5 text-center text-[10px] font-black font-rubik border rounded outline-none transition-all ${
+                                                  useServingLabValues?.['energy_kcal']
+                                                    ? "bg-amber-50 border-amber-300 text-amber-950 focus:ring-2 focus:ring-amber-500"
+                                                    : "bg-stone-50 border-stone-200 text-stone-400 cursor-not-allowed"
+                                                }`}
+                                              />
+                                            </div>
+
+                                            <div className="flex items-center justify-between w-full text-[10px] font-black border-t border-dashed border-stone-250 pt-1 mt-0.5 select-none">
+                                              <span className="text-stone-600">ערך סופי:</span>
+                                              <span className={useServingLabValues?.['energy_kcal'] ? "text-amber-700 font-black" : "text-amber-800"}>
+                                                {formatNutrientValue(
+                                                  useServingLabValues?.['energy_kcal'] && servingLabValues?.['energy_kcal'] !== undefined
+                                                    ? servingLabValues['energy_kcal']
+                                                    : calorieCalculationMethod === 'formulated'
+                                                    ? scenarioFormulatedEnergy
+                                                    : servingValAfterLoss
+                                                )}
+                                              </span>
+                                            </div>
+                                          </div>
+                                        </td>
+                                      );
+                                    }
+
+                                    return (
+                                      <td key={`scen-analysis-cell-${n.id}`} className="p-1.5 text-center text-xs tabular-nums bg-amber-50/15 border-b border-amber-100 min-w-[130px]">
+                                        <div className="flex flex-col gap-1 items-center justify-center">
+                                          {scenarioLossPercent > 0 && (
+                                            <div className="flex items-center justify-between w-full text-[10px] text-stone-500 font-sans border-b border-stone-100/60 pb-1 select-none">
+                                              <span>פחת:</span>
+                                              <span className="font-bold text-red-600">{scenarioLossPercent.toFixed(1)}%</span>
+                                            </div>
+                                          )}
+
+                                          <div className="flex items-center justify-between w-full text-[10px] text-stone-500 font-sans border-b border-stone-100/60 pb-1 select-none">
+                                              <span>אחרי פחת:</span>
+                                              <span className="font-bold text-stone-700">{formatNutrientValue(servingValAfterLoss)}</span>
+                                          </div>
+
+                                          <div className="flex items-center gap-1 w-full justify-between pt-0.5" onClick={e => e.stopPropagation()}>
+                                            <label className="flex items-center gap-1 cursor-pointer select-none text-[10px] text-stone-600">
+                                              <input
+                                                type="checkbox"
+                                                checked={!!(useServingLabValues && useServingLabValues[n.id])}
+                                                onChange={(e) => {
+                                                  const checked = e.target.checked;
+                                                  setUseServingLabValues?.(prev => ({ ...prev, [n.id]: checked }));
+                                                  if (checked && servingLabValues && servingLabValues[n.id] === undefined) {
+                                                    setServingLabValues?.(prev => ({ ...prev, [n.id]: parseFloat(servingValAfterLoss.toFixed(2)) }));
+                                                  }
+                                                }}
+                                                className="w-3 h-3 text-amber-600 border-stone-300 rounded focus:ring-amber-500 cursor-pointer"
+                                              />
+                                              <span className="font-bold">מעבדה:</span>
+                                            </label>
+                                            <input
+                                              type="number"
+                                              disabled={!useServingLabValues?.[n.id]}
+                                              value={servingLabValues?.[n.id] !== undefined ? servingLabValues[n.id] : ""}
+                                              placeholder={formatNutrientValue(servingValAfterLoss)}
+                                              onChange={(e) => {
+                                                const val = e.target.value === "" ? 0 : parseFloat(e.target.value);
+                                                if (!isNaN(val)) {
+                                                  setServingLabValues?.(prev => ({ ...prev, [n.id]: val }));
+                                                }
+                                              }}
+                                              className={`w-14 px-1 py-0.5 text-center text-[10px] font-black font-rubik border rounded outline-none transition-all ${
+                                                useServingLabValues?.[n.id]
+                                                  ? "bg-amber-50 border-amber-300 text-amber-955 focus:ring-2 focus:ring-amber-500"
+                                                  : "bg-stone-50 border-stone-200 text-stone-400 cursor-not-allowed"
+                                              }`}
+                                            />
+                                          </div>
+
+                                          <div className="flex items-center justify-between w-full text-[10px] font-black border-t border-dashed border-stone-250 pt-1 mt-0.5 select-none">
+                                            <span className="text-stone-600">ערך סופי:</span>
+                                            <span className={useServingLabValues?.[n.id] ? "text-amber-700 font-black" : "text-amber-800"}>
+                                              {formatNutrientValue(
+                                                useServingLabValues?.[n.id] && servingLabValues?.[n.id] !== undefined
+                                                  ? servingLabValues[n.id]
+                                                  : servingValAfterLoss
+                                              )}
+                                            </span>
+                                          </div>
+                                        </div>
+                                      </td>
+                                    );
+                                  })}
+
+                                  <td className="p-1.5 text-center bg-amber-50/10 text-stone-400 font-bold select-none">-</td>
+                                  <td className="p-1.5 bg-amber-50/10 select-none"></td>
+                                  <td className="p-1.5 bg-amber-50/10 select-none"></td>
+                                  <td className="p-1.5 bg-amber-50/10 select-none"></td>
+                                </tr>
+                              </>
                             )}
                           </>
                         )}

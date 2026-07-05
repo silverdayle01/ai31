@@ -403,6 +403,14 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
   const [tempGrossWeightStr, setTempGrossWeightStr] = useState<string | undefined>(undefined);
   const [tempNetWeightStr, setTempNetWeightStr] = useState<string | undefined>(undefined);
   const [tempPackagingWeightStr, setTempPackagingWeightStr] = useState<string | undefined>(undefined);
+  const [tempLossPercentStr, setTempLossPercentStr] = useState<string | undefined>(undefined);
+  const [tempServingLossPercentStr, setTempServingLossPercentStr] = useState<string | undefined>(undefined);
+  const [isCookingFactorOpen, setIsCookingFactorOpen] = useState(false);
+  const [isServingCookingFactorOpen, setIsServingCookingFactorOpen] = useState(false);
+  const [recipeOverrideMode, setRecipeOverrideMode] = useState<'net' | 'loss'>('net');
+  const [servingOverrideMode, setServingOverrideMode] = useState<'net' | 'loss'>('net');
+  const [manualLossPercent, setManualLossPercent] = useState<number | undefined>(undefined);
+  const [manualServingLossPercent, setManualServingLossPercent] = useState<number | undefined>(undefined);
   const [showNutrientsSummary, setShowNutrientsSummary] = useState(false);
   const [showCalculationDetails, setShowCalculationDetails] = useState<{ nutrientId: string, label: string, unit: string, targetWeight?: number, type?: 'base' | 'serving' } | null>(null);
   const [servingSizes, setServingSizes] = useState<CustomServing[]>([]);
@@ -2630,6 +2638,90 @@ ${factorsText}
     if (servingScenarioIngredientsGross <= 0) return 0;
     return Math.round((servingLossGrams / servingScenarioIngredientsGross) * 100);
   }, [servingScenarioIngredientsGross, servingLossGrams]);
+
+  const calculatedLossPercentage = useMemo(() => {
+    if (totalWeight <= 0) return 0;
+    const currentNet = netWeight !== undefined ? netWeight : totalWeight;
+    return parseFloat(((totalWeight - currentNet) / totalWeight * 100).toFixed(2));
+  }, [totalWeight, netWeight]);
+
+  const calculatedServingLossPercentage = useMemo(() => {
+    if (servingScenarioIngredientsGross <= 0) return 0;
+    const currentServingNet = servingNetWeight !== undefined ? servingNetWeight : servingGross;
+    return parseFloat((((servingGross - currentServingNet) / servingScenarioIngredientsGross) * 100).toFixed(2));
+  }, [servingGross, servingNetWeight, servingScenarioIngredientsGross]);
+
+  const activeLossPercentage = useMemo(() => {
+    if (selectedCookingFactorId) {
+      const factor = cookingFactors.find(f => f.id === selectedCookingFactorId);
+      if (factor) {
+        return parseFloat(((1 - factor.yield_factor) * 100).toFixed(2));
+      }
+    }
+    if (recipeOverrideMode === 'loss' && manualLossPercent !== undefined) {
+      return manualLossPercent;
+    }
+    return calculatedLossPercentage;
+  }, [selectedCookingFactorId, recipeOverrideMode, manualLossPercent, calculatedLossPercentage, cookingFactors]);
+
+  const activeServingLossPercentage = useMemo(() => {
+    if (servingCookingFactorId) {
+      const factor = cookingFactors.find(f => f.id === servingCookingFactorId);
+      if (factor) {
+        return parseFloat(((1 - factor.yield_factor) * 100).toFixed(2));
+      }
+    }
+    if (servingOverrideMode === 'loss' && manualServingLossPercent !== undefined) {
+      return manualServingLossPercent;
+    }
+    return calculatedServingLossPercentage;
+  }, [servingCookingFactorId, servingOverrideMode, manualServingLossPercent, calculatedServingLossPercentage, cookingFactors]);
+
+  const handleLossPercentageChange = (newPercent: number) => {
+    setManualLossPercent(newPercent);
+    setSelectedCookingFactorId(''); // Clear predefined cooking factor as it's now custom
+  };
+
+  const handleServingLossPercentageChange = (newPercent: number) => {
+    setManualServingLossPercent(newPercent);
+    setServingCookingFactorId(''); // Clear predefined cooking factor as it's now custom
+  };
+
+  // Sync manualLossPercent when in net mode or calculated changes
+  useEffect(() => {
+    if (recipeOverrideMode === 'net') {
+      setManualLossPercent(calculatedLossPercentage);
+    }
+  }, [calculatedLossPercentage, recipeOverrideMode]);
+
+  // Sync manualServingLossPercent when in net mode or calculated changes
+  useEffect(() => {
+    if (servingOverrideMode === 'net') {
+      setManualServingLossPercent(calculatedServingLossPercentage);
+    }
+  }, [calculatedServingLossPercentage, servingOverrideMode]);
+
+  // Apply manualLossPercent to netWeight when in loss mode
+  useEffect(() => {
+    if (recipeOverrideMode === 'loss' && manualLossPercent !== undefined && totalWeight > 0) {
+      const factor = 1 - (manualLossPercent / 100);
+      const computedNet = Math.round(totalWeight * factor);
+      if (computedNet !== netWeight) {
+        setNetWeight(computedNet);
+      }
+    }
+  }, [recipeOverrideMode, manualLossPercent, totalWeight, netWeight]);
+
+  // Apply manualServingLossPercent to servingNetWeight when in loss mode
+  useEffect(() => {
+    if (servingOverrideMode === 'loss' && manualServingLossPercent !== undefined && servingScenarioIngredientsGross > 0) {
+      const factor = 1 - (manualServingLossPercent / 100);
+      const computedServingNet = Math.round(baseRecipeNet + (servingScenarioIngredientsGross * factor));
+      if (computedServingNet !== servingNetWeight) {
+        setServingNetWeight(computedServingNet);
+      }
+    }
+  }, [servingOverrideMode, manualServingLossPercent, servingScenarioIngredientsGross, baseRecipeNet, servingNetWeight]);
 
   // Keep a ref to track when dependencies change so we can update default `servingNetWeight`
   const prevServingDepsRef = useRef({ baseRecipeNet, servingScenarioIngredientsGross });
@@ -6534,6 +6626,13 @@ Only output the raw valid JSON.`;
                           filteredSelectedIngredients={filteredSelectedIngredients}
                           totalWeight={totalWeight}
                           netWeight={netWeight}
+                          cookingFactors={cookingFactors}
+                          selectedCookingFactorId={selectedCookingFactorId}
+                          setSelectedCookingFactorId={setSelectedCookingFactorId}
+                          setNetWeight={setNetWeight}
+                          setManualLossPercent={setManualLossPercent}
+                          recipeOverrideMode={recipeOverrideMode}
+                          setRecipeOverrideMode={setRecipeOverrideMode}
                           isLiquid={isLiquid}
                           visibleNutrients={visibleNutrients}
                           expandedIngredientIndices={expandedIngredientIndices}
@@ -6560,6 +6659,16 @@ Only output the raw valid JSON.`;
                           additives={additives}
                           additiveLimits={additiveLimits}
                           foodCategories={foodCategories}
+                          useLabValues={useLabValues}
+                          labValues={labValues}
+                          setUseLabValues={setUseLabValues}
+                          setLabValues={setLabValues}
+                          useServingLabValues={useServingLabValues}
+                          servingLabValues={servingLabValues}
+                          setUseServingLabValues={setUseServingLabValues}
+                          setServingLabValues={setServingLabValues}
+                          calorieCalculationMethod={calorieCalculationMethod}
+                          servingNetWeight={servingNetWeight}
                         />
                       </div>
 
@@ -6651,23 +6760,88 @@ Only output the raw valid JSON.`;
                       </div>
 
                       {/* תהליך הכנה ובישול */}
-                      <div className="md:col-span-4 flex flex-col gap-1.5 font-sans">
+                      <div className="md:col-span-4 flex flex-col gap-1.5 font-sans relative">
                         <div className="flex items-center gap-2 px-1">
                           <ChefHat className="w-3.5 h-3.5 text-stone-500" />
                           <label className="text-xs font-bold text-stone-600">תהליך הכנה ובישול (פקטור)</label>
                         </div>
-                        <select
-                          value={selectedCookingFactorId}
-                          onChange={(e) => setSelectedCookingFactorId(e.target.value)}
-                          className="w-full bg-white border border-stone-200 rounded-xl px-3 py-2 text-xs font-bold text-stone-800 focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/10 outline-none transition-all cursor-pointer shadow-sm"
-                        >
-                          <option value="">ללא פקטור בישול (1.0)...</option>
-                          {cookingFactors.map((f) => (
-                            <option key={f.id} value={f.id} className="text-stone-800 font-semibold">
-                              {f.process_name_he} ({f.yield_factor})
-                            </option>
-                          ))}
-                        </select>
+                        <div className="relative font-sans">
+                          <button
+                            type="button"
+                            onClick={() => setIsCookingFactorOpen(!isCookingFactorOpen)}
+                            className="w-full bg-white border border-stone-200 rounded-xl px-3 py-2 text-xs font-bold text-stone-800 focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/10 outline-none transition-all cursor-pointer shadow-sm flex items-center justify-between text-right"
+                          >
+                            <span>
+                              {selectedCookingFactorId && cookingFactors.find(f => f.id === selectedCookingFactorId) ? (
+                                <>
+                                  {cookingFactors.find(f => f.id === selectedCookingFactorId)?.process_name_he} (
+                                  <span className="text-emerald-600 font-extrabold">
+                                    {Math.round((1 - (cookingFactors.find(f => f.id === selectedCookingFactorId)?.yield_factor || 1)) * 100)}% פחת
+                                  </span>)
+                                </>
+                              ) : activeLossPercentage > 0 ? (
+                                <>
+                                  התאמה ידנית (
+                                  <span className="text-amber-600 font-extrabold">{activeLossPercentage}% פחת</span>)
+                                </>
+                              ) : (
+                                "ללא פקטור בישול (0% פחת)"
+                              )}
+                            </span>
+                            <ChevronDown className="w-4 h-4 text-stone-400 shrink-0" />
+                          </button>
+
+                          {isCookingFactorOpen && (
+                            <>
+                              <div 
+                                className="fixed inset-0 z-40" 
+                                onClick={() => setIsCookingFactorOpen(false)} 
+                              />
+                              <div className="absolute z-50 mt-1.5 w-full bg-white border border-stone-200 rounded-xl shadow-xl max-h-60 overflow-y-auto p-1 font-sans text-right animate-in fade-in slide-in-from-top-2 duration-100">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedCookingFactorId('');
+                                    setIsCookingFactorOpen(false);
+                                  }}
+                                  className={`w-full text-right px-3 py-2 text-xs rounded-lg font-bold transition-all ${
+                                    !selectedCookingFactorId && activeLossPercentage === 0
+                                      ? 'bg-emerald-50 text-emerald-800'
+                                      : 'text-stone-700 hover:bg-stone-50'
+                                  }`}
+                                >
+                                  ללא פקטור בישול (0% פחת, מקדם: 1.0)
+                                </button>
+                                {cookingFactors.map((f) => {
+                                  const lossPercent = Math.round((1 - f.yield_factor) * 100);
+                                  return (
+                                    <button
+                                      key={f.id}
+                                      type="button"
+                                      onClick={() => {
+                                        setSelectedCookingFactorId(f.id);
+                                        setIsCookingFactorOpen(false);
+                                      }}
+                                      className={`w-full text-right px-3 py-2 text-xs rounded-lg font-medium transition-all flex flex-col gap-0.5 border-b border-stone-50 last:border-0 ${
+                                        selectedCookingFactorId === f.id
+                                          ? 'bg-emerald-50 text-emerald-800 font-bold'
+                                          : 'text-stone-700 hover:bg-stone-50'
+                                      }`}
+                                    >
+                                      <div className="flex items-center justify-between w-full gap-2">
+                                        <span className="font-bold">{f.process_name_he}</span>
+                                        <span className="text-stone-400 text-[10px] tabular-nums shrink-0">מקדם יבול: {f.yield_factor}</span>
+                                      </div>
+                                      <div className="text-[10px] text-stone-500 font-semibold">
+                                        שווה ל- <span className="text-emerald-600 font-bold">{lossPercent}% פחת</span>
+                                      </div>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </>
+                          )}
+                        </div>
                       </div>
 
                       {/* מתכון נוזלי? */}
@@ -6789,7 +6963,43 @@ Only output the raw valid JSON.`;
                         </div>
                       </div>
                     )}
-                    
+
+                    {/* Select Manual Weight Update Method */}
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4 bg-[#f8fafc] p-3 rounded-xl border border-stone-200 shadow-sm font-sans" dir="rtl">
+                      <div className="flex items-center gap-2">
+                        <Scale className="w-4 h-4 text-emerald-600 shrink-0" />
+                        <span className="text-xs font-black text-stone-700">בחר שדה לעדכון ידני (אי אפשר גם וגם):</span>
+                      </div>
+                      <div className="bg-stone-100 p-0.5 rounded-lg flex gap-1 border border-stone-200 shadow-inner shrink-0 self-end sm:self-auto">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRecipeOverrideMode('net');
+                          }}
+                          className={`px-3 py-1.5 rounded-md text-xs font-bold transition-all ${
+                            recipeOverrideMode === 'net'
+                              ? 'bg-emerald-600 text-white shadow-sm'
+                              : 'text-stone-600 hover:text-stone-900'
+                          }`}
+                        >
+                          משקל נטו (Net)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRecipeOverrideMode('loss');
+                          }}
+                          className={`px-3 py-1.5 rounded-md text-xs font-bold transition-all ${
+                            recipeOverrideMode === 'loss'
+                              ? 'bg-amber-600 text-white shadow-sm'
+                              : 'text-stone-600 hover:text-stone-900'
+                          }`}
+                        >
+                          אחוז פחת (Loss %)
+                        </button>
+                      </div>
+                    </div>
+
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
                       {/* Gross Weight */}
                       <div className="bg-[#f8fafc] rounded-xl p-3.5 border border-stone-200 hover:border-slate-300 hover:shadow-lg transition-all duration-200 flex flex-col justify-between group/gross shadow-sm">
@@ -6844,14 +7054,21 @@ Only output the raw valid JSON.`;
                             </div>
                           )}
                         </div>
-                        <div className="text-[9px] text-stone-400 font-bold mt-1.5 border-t border-stone-150 pt-1.5 font-sans">משקל רכיבים כולל</div>
+                        <div className="text-[9px] text-[#2c3e50] font-bold mt-1.5 border-t border-stone-150 pt-1.5 font-sans">משקל רכיבים כולל</div>
                       </div>
-
                       {/* Net Weight */}
-                      <div className="bg-[#f0fbf4] rounded-xl p-3.5 border border-emerald-150 hover:border-emerald-350 hover:bg-[#e6f7eb] hover:shadow-lg transition-all duration-200 flex flex-col justify-between relative shadow-sm">
+                      <div className={`rounded-xl p-3.5 border transition-all duration-200 flex flex-col justify-between relative shadow-sm ${
+                        (recipeOverrideMode === 'loss') || (!!selectedCookingFactorId && cookingFactors.find(f => f.id === selectedCookingFactorId)?.yield_factor !== 1)
+                          ? 'bg-stone-50 border-stone-200 text-stone-550'
+                          : 'bg-[#f0fbf4] border-emerald-150 hover:border-emerald-350 hover:bg-[#e6f7eb] hover:shadow-lg'
+                      }`}>
                         <div className="flex items-center justify-between mb-2">
                           <div className="relative flex items-center gap-1">
-                            <span className="text-[10px] font-bold text-[#0f5132] font-rubik leading-tight">משקל נטו (Net)</span>
+                            <span className={`text-[10px] font-bold font-rubik leading-tight ${
+                              (recipeOverrideMode === 'loss') || (!!selectedCookingFactorId && cookingFactors.find(f => f.id === selectedCookingFactorId)?.yield_factor !== 1)
+                                ? 'text-stone-500'
+                                : 'text-[#0f5132]'
+                            }`}>משקל נטו (Net)</span>
                             <button
                               type="button"
                               onClick={() => {
@@ -6884,7 +7101,11 @@ Only output the raw valid JSON.`;
                           <span className="w-5 h-5 bg-emerald-100 text-emerald-700 rounded flex items-center justify-center text-[9px] font-black border border-emerald-250/20 shrink-0">N</span>
                         </div>
                         <div className="flex flex-col gap-1 my-1.5 min-h-[44px]">
-                          <div className="flex items-center gap-1.5 bg-white/90 hover:bg-white focus-within:bg-white focus-within:ring-2 focus-within:ring-emerald-500/10 px-2.5 py-1.5 rounded-xl border border-emerald-200 focus-within:border-emerald-500 transition-all shadow-inner">
+                          <div className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border transition-all shadow-inner ${
+                            (recipeOverrideMode === 'loss') || (!!selectedCookingFactorId && cookingFactors.find(f => f.id === selectedCookingFactorId)?.yield_factor !== 1)
+                              ? 'bg-stone-100/50 border-stone-200'
+                              : 'bg-white/90 hover:bg-white focus-within:bg-white focus-within:ring-2 focus-within:ring-emerald-500/10 border-emerald-200 focus-within:border-emerald-500'
+                          }`}>
                             <input 
                               type="number" 
                               value={
@@ -6919,8 +7140,12 @@ Only output the raw valid JSON.`;
                                   e.currentTarget.blur();
                                 }
                               }}
-                              disabled={!!selectedCookingFactorId && cookingFactors.find(f => f.id === selectedCookingFactorId)?.yield_factor !== 1}
-                              className={`bg-transparent text-lg font-bold text-emerald-950 w-full outline-none border-none p-0 focus:ring-0 placeholder:text-emerald-300/60 tabular-nums tracking-tight [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none [appearance:textfield] ${!!selectedCookingFactorId && cookingFactors.find(f => f.id === selectedCookingFactorId)?.yield_factor !== 1 ? 'opacity-50 cursor-not-allowed' : ''}`}
+                              disabled={(recipeOverrideMode === 'loss') || (!!selectedCookingFactorId && cookingFactors.find(f => f.id === selectedCookingFactorId)?.yield_factor !== 1)}
+                              className={`bg-transparent text-lg font-bold w-full outline-none border-none p-0 focus:ring-0 placeholder:text-stone-300/60 tabular-nums tracking-tight [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none [appearance:textfield] ${
+                                (recipeOverrideMode === 'loss') || (!!selectedCookingFactorId && cookingFactors.find(f => f.id === selectedCookingFactorId)?.yield_factor !== 1)
+                                  ? 'text-stone-400 cursor-not-allowed opacity-60'
+                                  : 'text-emerald-950 font-bold'
+                              }`}
                               placeholder={isLiquid ? Math.round(totalWeight / (recipeDensity || 1)).toString() : totalWeight.toString()}
                             />
                             <span className="text-[10px] font-black text-emerald-600 uppercase shrink-0">{isLiquid ? 'מ"ל' : "ג'"}</span>
@@ -6931,8 +7156,118 @@ Only output the raw valid JSON.`;
                             </div>
                           )}
                         </div>
-                        <div className="text-[9px] text-[#0f5132]/80 font-bold mt-1.5 border-t border-emerald-200/30 pt-1.5 leading-tight">
-                          {!!selectedCookingFactorId && cookingFactors.find(f => f.id === selectedCookingFactorId)?.yield_factor !== 1 ? 'מחושב ע"פ פקטור' : 'ניתן לעדכן ידנית'}
+                        <div className="text-[9px] font-bold mt-1.5 border-t border-stone-200/30 pt-1.5 leading-tight text-stone-400 font-sans">
+                          {selectedCookingFactorId && cookingFactors.find(f => f.id === selectedCookingFactorId)?.yield_factor !== 1
+                            ? 'מחושב ע"פ פקטור'
+                            : recipeOverrideMode === 'loss'
+                              ? 'מחושב מאחוז פחת'
+                              : 'ניתן לעדכן ידנית'}
+                        </div>
+                      </div>
+
+                      {/* Shrinkage Display */}
+                      <div className={`rounded-xl p-3.5 border transition-all duration-200 flex flex-col justify-between relative shadow-sm ${
+                        (recipeOverrideMode === 'net') || (!!selectedCookingFactorId && cookingFactors.find(f => f.id === selectedCookingFactorId)?.yield_factor !== 1)
+                          ? 'bg-stone-50 border-stone-200 text-stone-550'
+                          : 'bg-[#fffbeb] border-amber-150 hover:border-amber-350 hover:bg-[#fef3c7] hover:shadow-lg'
+                      }`}>
+                        <div className="flex items-center justify-between mb-2">
+                          <div className="relative flex items-center gap-1">
+                            <span className={`text-[10px] font-bold font-rubik leading-tight ${
+                              (recipeOverrideMode === 'net') || (!!selectedCookingFactorId && cookingFactors.find(f => f.id === selectedCookingFactorId)?.yield_factor !== 1)
+                                ? 'text-stone-500'
+                                : 'text-amber-900'
+                            }`}>פחת תהליכי (Loss %)</span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowLossTooltip(!showLossTooltip);
+                                setShowNetTooltip(false);
+                              }}
+                              onBlur={() => setTimeout(() => setShowLossTooltip(false), 300)}
+                              className="text-amber-600 hover:text-amber-800 p-0.5 outline-none cursor-pointer"
+                              title="לחץ להסבר"
+                            >
+                              <Info className="w-3.5 h-3.5 shrink-0" />
+                            </button>
+
+                            <AnimatePresence>
+                              {showLossTooltip && (
+                                <motion.div 
+                                  initial={{ opacity: 0, scale: 0.9, y: 5 }}
+                                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                                  exit={{ opacity: 0, scale: 0.9, y: 5 }}
+                                  className="absolute bottom-full right-0 mb-3 w-64 p-3 bg-slate-950 text-white text-[10px] rounded-xl z-50 shadow-2xl leading-relaxed text-right font-sans border border-slate-800 pointer-events-auto"
+                                >
+                                  <p className="font-extrabold mb-1 font-rubik text-amber-400 text-xs">כיצד מחושב אחוז הפחת?</p>
+                                  <p>אחוז הפחת מייצג את איבוד המשקל בתהליך הייצור (בישול, אפייה, אידוי וכו').</p>
+                                  <p className="mt-1.5 bg-slate-800 p-2 rounded text-[9.5px] font-mono border border-slate-750 leading-normal text-left" dir="ltr">
+                                    % loss = [ (Gross - Net) / Gross ] × 100
+                                  </p>
+                                  <p className="mt-1.5 leading-normal">הפרש המשקל כאן הוא <strong className="text-amber-300 font-bold">{netWeight ? Math.abs(Math.round(totalWeight - netWeight)) : 0} ג'</strong> מתוך סה"כ משקל גולמי ({totalWeight} ג').</p>
+                                  <div className="absolute bottom-[-4px] right-3 w-2 h-2 bg-slate-950 rotate-45 border-r border-b border-slate-800"></div>
+                                </motion.div>
+                              )}
+                            </AnimatePresence>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-col gap-1 my-1.5 min-h-[44px]">
+                          <div className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border transition-all shadow-inner ${
+                            (recipeOverrideMode === 'net') || (!!selectedCookingFactorId && cookingFactors.find(f => f.id === selectedCookingFactorId)?.yield_factor !== 1)
+                              ? 'bg-stone-100/50 border-stone-200'
+                              : 'bg-white/90 hover:bg-white focus-within:bg-white focus-within:ring-2 focus-within:ring-amber-500/10 border-amber-200 focus-within:border-amber-500'
+                          }`}>
+                            <input 
+                              type="number" 
+                              value={
+                                tempLossPercentStr !== undefined
+                                  ? tempLossPercentStr
+                                  : activeLossPercentage > 0
+                                    ? activeLossPercentage.toString()
+                                    : ''
+                              }
+                              onChange={(e) => {
+                                setTempLossPercentStr(e.target.value);
+                              }}
+                              onBlur={() => {
+                                if (tempLossPercentStr === "" || tempLossPercentStr === undefined) {
+                                  setNetWeight(undefined);
+                                  setSelectedCookingFactorId('');
+                                } else {
+                                  const parsed = parseFloat(parseFloat(tempLossPercentStr).toFixed(2));
+                                  if (!isNaN(parsed) && parsed >= 0 && parsed <= 100) {
+                                    handleLossPercentageChange(parsed);
+                                  }
+                                }
+                                setTempLossPercentStr(undefined);
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") {
+                                  e.currentTarget.blur();
+                                }
+                              }}
+                              placeholder="0"
+                              disabled={(recipeOverrideMode === 'net') || (!!selectedCookingFactorId && cookingFactors.find(f => f.id === selectedCookingFactorId)?.yield_factor !== 1)}
+                              className={`bg-transparent text-lg font-bold w-full outline-none border-none p-0 focus:ring-0 placeholder:text-stone-300/60 tabular-nums tracking-tight [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none [appearance:textfield] ${
+                                (recipeOverrideMode === 'net') || (!!selectedCookingFactorId && cookingFactors.find(f => f.id === selectedCookingFactorId)?.yield_factor !== 1)
+                                  ? 'text-stone-400 cursor-not-allowed opacity-60'
+                                  : 'text-amber-950 font-bold'
+                              }`}
+                            />
+                            <span className="text-[10px] font-black text-amber-600 uppercase shrink-0">% פחת</span>
+                          </div>
+                          <div className="text-[11px] font-black text-amber-700 bg-amber-50 px-2 py-0.5 rounded-lg border border-amber-100 inline-block font-sans text-right self-start mt-0.5">
+                            איבוד: <span className="tabular-nums font-extrabold">{netWeight ? Math.abs(Math.round(totalWeight - netWeight)) : 0} ג'</span>
+                          </div>
+                        </div>
+
+                        <div className="text-[9px] font-bold mt-1.5 border-t border-stone-200/30 pt-1.5 leading-tight text-stone-400 font-sans">
+                          {selectedCookingFactorId && cookingFactors.find(f => f.id === selectedCookingFactorId)?.yield_factor !== 1
+                            ? 'מחושב ע"פ פקטור'
+                            : recipeOverrideMode === 'net'
+                              ? 'מחושב ממשקל נטו'
+                              : 'ניתן לעדכן ידנית'}
                         </div>
                       </div>
 
@@ -7018,56 +7353,87 @@ Only output the raw valid JSON.`;
                       </div>
 
                       {/* Shrinkage Display */}
-                      <div className="bg-[#fffbeb] rounded-xl p-3.5 border border-amber-150 hover:border-amber-350 hover:bg-[#fef3c7] hover:shadow-lg transition-all duration-200 flex items-center justify-between relative shadow-sm">
-                        <div className="flex flex-col flex-1 w-full">
-                          <div className="flex items-center justify-between mb-1 whitespace-nowrap">
-                            <div className="relative flex items-center gap-1">
-                              <span className="text-[10px] font-bold text-amber-900 font-rubik leading-tight">פחת תהליכי</span>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setShowLossTooltip(!showLossTooltip);
-                                  setShowNetTooltip(false);
-                                }}
-                                onBlur={() => setTimeout(() => setShowLossTooltip(false), 300)}
-                                className="text-amber-600 hover:text-amber-800 p-0.5 outline-none cursor-pointer"
-                                title="לחץ להסבר"
-                              >
-                                <Info className="w-3.5 h-3.5 shrink-0" />
-                              </button>
+                      <div className="bg-[#fffbeb] rounded-xl p-3.5 border border-amber-150 hover:border-amber-350 hover:bg-[#fef3c7] hover:shadow-lg transition-all duration-200 flex flex-col justify-between relative shadow-sm">
+                        <div className="flex items-center justify-between mb-2">
+                          <div className="relative flex items-center gap-1">
+                            <span className="text-[10px] font-bold text-amber-900 font-rubik leading-tight">פחת תהליכי (Loss %)</span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowLossTooltip(!showLossTooltip);
+                                setShowNetTooltip(false);
+                              }}
+                              onBlur={() => setTimeout(() => setShowLossTooltip(false), 300)}
+                              className="text-amber-600 hover:text-amber-800 p-0.5 outline-none cursor-pointer"
+                              title="לחץ להסבר"
+                            >
+                              <Info className="w-3.5 h-3.5 shrink-0" />
+                            </button>
 
-                              <AnimatePresence>
-                                {showLossTooltip && (
-                                  <motion.div 
-                                    initial={{ opacity: 0, scale: 0.9, y: 5 }}
-                                    animate={{ opacity: 1, scale: 1, y: 0 }}
-                                    exit={{ opacity: 0, scale: 0.9, y: 5 }}
-                                    className="absolute bottom-full right-0 mb-3 w-64 p-3 bg-slate-950 text-white text-[10px] rounded-xl z-50 shadow-2xl leading-relaxed text-right font-sans border border-slate-800 pointer-events-auto"
-                                  >
-                                    <p className="font-extrabold mb-1 font-rubik text-amber-400 text-xs">כיצד מחושב אחוז הפחת?</p>
-                                    <p>אחוז הפחת מייצג את איבוד המשקל בתהליך הייצור (בישול, אפייה, אידוי וכו').</p>
-                                    <p className="mt-1.5 bg-slate-800 p-2 rounded text-[9.5px] font-mono border border-slate-705 leading-normal text-left" dir="ltr">
-                                      % loss = [ (Gross - Net) / Gross ] × 100
-                                    </p>
-                                    <p className="mt-1.5 leading-normal">הפרש המשקל כאן הוא <strong className="text-amber-300 font-bold">{netWeight ? Math.abs(Math.round(totalWeight - netWeight)) : 0} ג'</strong> מתוך סה"כ משקל גולמי ({totalWeight} ג').</p>
-                                    <div className="absolute bottom-[-4px] right-3 w-2 h-2 bg-slate-950 rotate-45 border-r border-b border-slate-800"></div>
-                                  </motion.div>
-                                )}
-                              </AnimatePresence>
-                            </div>
+                            <AnimatePresence>
+                              {showLossTooltip && (
+                                <motion.div 
+                                  initial={{ opacity: 0, scale: 0.9, y: 5 }}
+                                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                                  exit={{ opacity: 0, scale: 0.9, y: 5 }}
+                                  className="absolute bottom-full right-0 mb-3 w-64 p-3 bg-slate-950 text-white text-[10px] rounded-xl z-50 shadow-2xl leading-relaxed text-right font-sans border border-slate-800 pointer-events-auto"
+                                >
+                                  <p className="font-extrabold mb-1 font-rubik text-amber-400 text-xs">כיצד מחושב אחוז הפחת?</p>
+                                  <p>אחוז הפחת מייצג את איבוד המשקל בתהליך הייצור (בישול, אפייה, אידוי וכו').</p>
+                                  <p className="mt-1.5 bg-slate-800 p-2 rounded text-[9.5px] font-mono border border-slate-750 leading-normal text-left" dir="ltr">
+                                    % loss = [ (Gross - Net) / Gross ] × 100
+                                  </p>
+                                  <p className="mt-1.5 leading-normal">הפרש המשקל כאן הוא <strong className="text-amber-300 font-bold">{netWeight ? Math.abs(Math.round(totalWeight - netWeight)) : 0} ג'</strong> מתוך סה"כ משקל גולמי ({totalWeight} ג').</p>
+                                  <div className="absolute bottom-[-4px] right-3 w-2 h-2 bg-slate-950 rotate-45 border-r border-b border-slate-800"></div>
+                                </motion.div>
+                              )}
+                            </AnimatePresence>
                           </div>
-                          
-                          <div className="flex items-center justify-between gap-1 mt-1">
-                            <span className="text-2xl font-black text-[#78350f] tabular-nums mt-0.5">
-                              {netWeight ? Math.abs(Math.round(totalWeight - netWeight)) : 0} <span className="text-[10px] font-black text-amber-600">ג'</span>
-                            </span>
-                            {netWeight && netWeight !== totalWeight && (
-                              <div className="bg-white/80 text-[#78350f] px-2 py-0.5 rounded-lg text-[9.5px] font-black border border-amber-250 shrink-0 flex flex-col items-center justify-center font-sans tracking-tight leading-none text-center">
-                                <span className="text-[8px] font-bold text-amber-600 leading-none">אחוז</span>
-                                <span className="text-xs font-black mt-0.5">{Math.round((Math.abs(totalWeight - netWeight) / totalWeight) * 100)}%</span>
-                              </div>
-                            )}
+                        </div>
+
+                        <div className="flex flex-col gap-1 my-1.5 min-h-[44px]">
+                          <div className="flex items-center gap-1.5 bg-white/90 hover:bg-white focus-within:bg-white focus-within:ring-2 focus-within:ring-amber-500/10 px-2.5 py-1.5 rounded-xl border border-amber-200 focus-within:border-amber-500 transition-all shadow-inner">
+                            <input 
+                              type="number" 
+                              value={
+                                tempLossPercentStr !== undefined
+                                  ? tempLossPercentStr
+                                  : calculatedLossPercentage > 0
+                                    ? calculatedLossPercentage.toString()
+                                    : ''
+                              }
+                              onChange={(e) => {
+                                setTempLossPercentStr(e.target.value);
+                              }}
+                              onBlur={() => {
+                                if (tempLossPercentStr === "" || tempLossPercentStr === undefined) {
+                                  setNetWeight(undefined);
+                                  setSelectedCookingFactorId('');
+                                } else {
+                                  const parsed = parseFloat(parseFloat(tempLossPercentStr).toFixed(2));
+                                  if (!isNaN(parsed) && parsed >= 0 && parsed <= 100) {
+                                    handleLossPercentageChange(parsed);
+                                  }
+                                }
+                                setTempLossPercentStr(undefined);
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") {
+                                  e.currentTarget.blur();
+                                }
+                              }}
+                              placeholder="0"
+                              className="bg-transparent text-lg font-bold text-amber-950 w-full outline-none border-none p-0 focus:ring-0 placeholder:text-amber-300/60 tabular-nums tracking-tight [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none [appearance:textfield]"
+                            />
+                            <span className="text-[10px] font-black text-amber-600 uppercase shrink-0">% פחת</span>
                           </div>
+                          <div className="text-[11px] font-black text-amber-700 bg-amber-50 px-2 py-0.5 rounded-lg border border-amber-100 inline-block font-sans text-right self-start mt-0.5">
+                            איבוד: <span className="tabular-nums font-extrabold">{netWeight ? Math.abs(Math.round(totalWeight - netWeight)) : 0} ג'</span>
+                          </div>
+                        </div>
+
+                        <div className="text-[9px] text-[#78350f]/80 font-bold mt-1.5 border-t border-amber-200/30 pt-1.5 leading-tight">
+                          ניתן להזין פחת באחוזים ישירות
                         </div>
                       </div>
                     </div>
@@ -7108,23 +7474,88 @@ Only output the raw valid JSON.`;
                           </div>
 
                           {/* תהליך הכנה ובישול לתרחיש מנה */}
-                          <div className="md:col-span-4 flex flex-col gap-1.5 font-sans">
+                          <div className="md:col-span-4 flex flex-col gap-1.5 font-sans relative">
                             <div className="flex items-center gap-2 px-1">
                               <ChefHat className="w-3.5 h-3.5 text-stone-500" />
                               <label className="text-xs font-bold text-stone-600">תהליך הכנה ובישול (תרחיש מנה)</label>
                             </div>
-                            <select
-                              value={servingCookingFactorId}
-                              onChange={(e) => setServingCookingFactorId(e.target.value)}
-                              className="w-full bg-white border border-stone-200 rounded-xl px-3 py-2 text-xs font-bold text-stone-800 focus:border-amber-500 focus:ring-4 focus:ring-amber-500/10 outline-none transition-all cursor-pointer shadow-sm"
-                            >
-                              <option value="">ללא פקטור בישול (1.0)...</option>
-                              {cookingFactors.map((f) => (
-                                <option key={f.id} value={f.id} className="text-stone-800 font-semibold">
-                                  {f.process_name_he} ({f.yield_factor})
-                                </option>
-                              ))}
-                            </select>
+                            <div className="relative font-sans">
+                              <button
+                                type="button"
+                                onClick={() => setIsServingCookingFactorOpen(!isServingCookingFactorOpen)}
+                                className="w-full bg-white border border-stone-200 rounded-xl px-3 py-2 text-xs font-bold text-stone-800 focus:border-amber-500 focus:ring-4 focus:ring-amber-500/10 outline-none transition-all cursor-pointer shadow-sm flex items-center justify-between text-right"
+                              >
+                                <span>
+                                  {servingCookingFactorId && cookingFactors.find(f => f.id === servingCookingFactorId) ? (
+                                    <>
+                                      {cookingFactors.find(f => f.id === servingCookingFactorId)?.process_name_he} (
+                                      <span className="text-amber-600 font-extrabold">
+                                        {Math.round((1 - (cookingFactors.find(f => f.id === servingCookingFactorId)?.yield_factor || 1)) * 100)}% פחת
+                                      </span>)
+                                    </>
+                                  ) : activeServingLossPercentage > 0 ? (
+                                    <>
+                                      התאמה ידנית (
+                                      <span className="text-amber-600 font-extrabold">{activeServingLossPercentage}% פחת</span>)
+                                    </>
+                                  ) : (
+                                    "ללא פקטור בישול (0% פחת)"
+                                  )}
+                                </span>
+                                <ChevronDown className="w-4 h-4 text-stone-400 shrink-0" />
+                              </button>
+
+                              {isServingCookingFactorOpen && (
+                                <>
+                                  <div 
+                                    className="fixed inset-0 z-40" 
+                                    onClick={() => setIsServingCookingFactorOpen(false)} 
+                                  />
+                                  <div className="absolute z-50 mt-1.5 w-full bg-white border border-stone-200 rounded-xl shadow-xl max-h-60 overflow-y-auto p-1 font-sans text-right animate-in fade-in slide-in-from-top-2 duration-100">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setServingCookingFactorId('');
+                                        setIsServingCookingFactorOpen(false);
+                                      }}
+                                      className={`w-full text-right px-3 py-2 text-xs rounded-lg font-bold transition-all ${
+                                        !servingCookingFactorId && activeServingLossPercentage === 0
+                                          ? 'bg-amber-50 text-amber-800'
+                                          : 'text-stone-700 hover:bg-stone-50'
+                                      }`}
+                                    >
+                                      ללא פקטור בישול (0% פחת, מקדם: 1.0)
+                                    </button>
+                                    {cookingFactors.map((f) => {
+                                      const lossPercent = Math.round((1 - f.yield_factor) * 100);
+                                      return (
+                                        <button
+                                          key={f.id}
+                                          type="button"
+                                          onClick={() => {
+                                            setServingCookingFactorId(f.id);
+                                            setIsServingCookingFactorOpen(false);
+                                          }}
+                                          className={`w-full text-right px-3 py-2 text-xs rounded-lg font-medium transition-all flex flex-col gap-0.5 border-b border-stone-50 last:border-0 ${
+                                            servingCookingFactorId === f.id
+                                              ? 'bg-amber-50 text-amber-800 font-bold'
+                                              : 'text-stone-700 hover:bg-stone-50'
+                                          }`}
+                                        >
+                                          <div className="flex items-center justify-between w-full gap-2">
+                                            <span className="font-bold">{f.process_name_he}</span>
+                                            <span className="text-stone-400 text-[10px] tabular-nums shrink-0">מקדם יבול: {f.yield_factor}</span>
+                                          </div>
+                                          <div className="text-[10px] text-stone-500 font-semibold">
+                                            שווה ל- <span className="text-amber-600 font-bold">{lossPercent}% פחת</span>
+                                          </div>
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                </>
+                              )}
+                            </div>
                           </div>
 
                           {/* תרחיש מנה נוזלי? */}
@@ -7312,39 +7743,50 @@ Only output the raw valid JSON.`;
                           <div className="bg-[#fffbeb] rounded-xl p-3.5 border border-amber-150 hover:border-amber-350 hover:bg-[#fef3c7] hover:shadow-lg transition-all duration-200 flex flex-col justify-between relative shadow-sm">
                             <div className="flex flex-col flex-1 w-full relative">
                               <div className="flex items-center justify-between mb-2">
-                                <span className="text-[10px] font-bold text-amber-900 font-rubik leading-tight">פחת תהליכי (Loss)</span>
+                                <span className="text-[10px] font-bold text-amber-900 font-rubik leading-tight">פחת תהליכי (Loss %)</span>
                               </div>
-                              <div className="flex flex-col gap-1 my-1.5 justify-center min-h-[44px]">
-                                {isServingLiquid ? (
-                                  <>
-                                    <div className="flex items-center justify-between gap-1">
-                                      <span className="text-2xl font-black text-[#78350f] tabular-nums mt-0.5">
-                                        {Math.round(servingLossGrams / (servingDensity || 1))} <span className="text-[10px] font-black text-amber-600">מ"ל</span>
-                                      </span>
-                                      {servingLossPercentage > 0 && (
-                                        <div className="bg-white/80 text-[#78350f] px-2 py-0.5 rounded-lg text-[9.5px] font-black border border-amber-250 shrink-0 flex flex-col items-center justify-center font-sans tracking-tight leading-none text-center">
-                                          <span className="text-[8px] font-bold text-amber-600 leading-none">אחוז</span>
-                                          <span className="text-xs font-black mt-0.5">{servingLossPercentage}%</span>
-                                        </div>
-                                      )}
-                                    </div>
-                                    <div className="text-[11px] text-[#78350f] font-extrabold font-sans leading-none mt-0.5">
-                                      ({servingLossGrams} ג')
-                                    </div>
-                                  </>
-                                ) : (
-                                  <div className="flex items-center justify-between gap-1">
-                                    <span className="text-2xl font-black text-[#78350f] tabular-nums mt-0.5">
-                                      {servingLossGrams} <span className="text-[10px] font-black text-amber-600">ג'</span>
-                                    </span>
-                                    {servingLossPercentage > 0 && (
-                                      <div className="bg-white/80 text-[#78350f] px-2 py-0.5 rounded-lg text-[9.5px] font-black border border-amber-250 shrink-0 flex flex-col items-center justify-center font-sans tracking-tight leading-none text-center">
-                                        <span className="text-[8px] font-bold text-amber-600 leading-none">אחוז</span>
-                                        <span className="text-xs font-black mt-0.5">{servingLossPercentage}%</span>
-                                      </div>
-                                    )}
-                                  </div>
-                                )}
+                              <div className="flex flex-col gap-1 my-1.5 min-h-[44px]">
+                                <div className="flex items-center gap-1.5 bg-white/90 hover:bg-white focus-within:bg-white focus-within:ring-2 focus-within:ring-amber-500/10 px-2.5 py-1.5 rounded-xl border border-amber-200 focus-within:border-amber-500 transition-all shadow-inner">
+                                  <input 
+                                    type="number" 
+                                    value={
+                                      tempServingLossPercentStr !== undefined
+                                        ? tempServingLossPercentStr
+                                        : calculatedServingLossPercentage > 0
+                                          ? calculatedServingLossPercentage.toString()
+                                          : ''
+                                    }
+                                    onChange={(e) => {
+                                      setTempServingLossPercentStr(e.target.value);
+                                    }}
+                                    onBlur={() => {
+                                      if (tempServingLossPercentStr === "" || tempServingLossPercentStr === undefined) {
+                                        setServingNetWeight(undefined);
+                                        setServingCookingFactorId('');
+                                      } else {
+                                        const parsed = parseFloat(parseFloat(tempServingLossPercentStr).toFixed(2));
+                                        if (!isNaN(parsed) && parsed >= 0 && parsed <= 100) {
+                                          handleServingLossPercentageChange(parsed);
+                                        }
+                                      }
+                                      setTempServingLossPercentStr(undefined);
+                                    }}
+                                    onKeyDown={(e) => {
+                                      if (e.key === "Enter") {
+                                        e.currentTarget.blur();
+                                      }
+                                    }}
+                                    placeholder="0"
+                                    className="bg-transparent text-lg font-bold text-amber-950 w-full outline-none border-none p-0 focus:ring-0 placeholder:text-amber-300/60 tabular-nums tracking-tight [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none [appearance:textfield]"
+                                  />
+                                  <span className="text-[10px] font-black text-amber-600 uppercase shrink-0">% פחת</span>
+                                </div>
+                                <div className="text-[11px] font-black text-amber-700 bg-amber-50 px-2 py-0.5 rounded-lg border border-amber-100 inline-block font-sans text-right self-start mt-0.5">
+                                  איבוד: <span className="tabular-nums font-extrabold">{servingLossGrams} ג'</span>
+                                </div>
+                              </div>
+                              <div className="text-[9px] text-[#78350f]/80 font-bold mt-1.5 border-t border-amber-200/30 pt-1.5 leading-tight">
+                                מחושב מתוך רכיבי תרחיש מנה
                               </div>
                             </div>
                           </div>
