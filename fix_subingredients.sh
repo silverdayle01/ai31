@@ -1,0 +1,2 @@
+
+sed -i 's/subIngredients: parsedData.subIngredients || parsedData.ingredients || prev.subIngredients || \[\],/subIngredients: Array.isArray(parsedData.subIngredients) ? parsedData.subIngredients : Array.isArray(parsedData.ingredients) ? parsedData.ingredients.map((ing: any) => (typeof ing === '\''string'\'' ? { foodId: `custom-${ing}-${Date.now()}`, nameHe: ing, weightPer100g: 0, percentage: 0, QUIDString: '\''\'\' } : ing)) : prev.subIngredients || \[\]/g' src/App.tsx

@@ -49,16 +49,18 @@ service cloud.firestore {
     }
 
     match /foods/{foodId} {
-      allow read: if isSignedIn() && (isGlobalAdmin() || isOwnerOrSharedFood(resource.data));
+      allow get: if isSignedIn() && (isGlobalAdmin() || isOwnerOrSharedFood(resource.data));
+      allow list: if isSignedIn();
       allow create: if isEmailVerified() && (isGlobalAdmin() || request.resource.data.userId == request.auth.uid);
-      allow update: if isEmailVerified() && (isGlobalAdmin() || (resource.data.userId == request.auth.uid && request.resource.data.userId == request.auth.uid));
+      allow update: if isEmailVerified() && (isGlobalAdmin() || isOwnerOrSharedFood(resource.data));
       allow delete: if isEmailVerified() && (isGlobalAdmin() || resource.data.userId == request.auth.uid);
     }
 
     match /recipes/{recipeId} {
-      allow read: if isSignedIn() && (isGlobalAdmin() || isOwnerOrSharedRecipe(resource.data));
+      allow get: if isSignedIn() && (isGlobalAdmin() || isOwnerOrSharedRecipe(resource.data));
+      allow list: if isSignedIn();
       allow create: if isEmailVerified() && (isGlobalAdmin() || request.resource.data.userId == request.auth.uid);
-      allow update: if isEmailVerified() && (isGlobalAdmin() || (resource.data.userId == request.auth.uid && request.resource.data.userId == request.auth.uid));
+      allow update: if isEmailVerified() && (isGlobalAdmin() || isOwnerOrSharedRecipe(resource.data));
       allow delete: if isEmailVerified() && (isGlobalAdmin() || resource.data.userId == request.auth.uid);
     }
 

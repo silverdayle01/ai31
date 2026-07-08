@@ -713,7 +713,7 @@ export const FoodAdditivesManager: React.FC<FoodAdditivesManagerProps> = ({
                   
                   <div className="space-y-3">
                     {limitFormData.map((limit, index) => (
-                      <div key={index} className="bg-stone-50 p-4 rounded-2xl border border-stone-100 flex flex-col gap-4">
+                      <div key={limit.id || index} className="bg-stone-50 p-4 rounded-2xl border border-stone-100 flex flex-col gap-4">
                         <div className="flex items-center justify-between">
                           <span className="text-[10px] font-black text-stone-400 uppercase tracking-widest">מגבלה #{index + 1}</span>
                           <button

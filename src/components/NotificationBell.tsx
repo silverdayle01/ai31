@@ -232,7 +232,7 @@ export default function NotificationBell({ user, isAdmin, onSwitchTab }: Notific
           });
         }
       } else {
-        if (ticket.userRead === false) {
+        if (ticket.userRead === false && (ticket.adminReply || ticket.createdBy === 'admin')) {
           if (ticket.createdBy === 'admin') {
             notifications.push({
               id: `ticket-direct-${ticket.id}`,

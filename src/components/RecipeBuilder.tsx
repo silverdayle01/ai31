@@ -1157,6 +1157,7 @@ ${factorsText}
         const query = ingredientFilterQuery.trim().toLowerCase();
         return (
           item.nameHe.toLowerCase().includes(query) ||
+          (item.originalName && item.originalName.toLowerCase().includes(query)) ||
           (item.eNumber && item.eNumber.toLowerCase().includes(query)) ||
           (item.technologicalRole && item.technologicalRole.toLowerCase().includes(query)) ||
           (item.brand && item.brand.toLowerCase().includes(query))
@@ -3615,7 +3616,7 @@ Only output the raw valid JSON. Do not write anything outside the JSON.`;
                   <tbody className="divide-y divide-stone-100 font-sans">
                     {contributingItems.map((item, idx) => {
                       return (
-                        <tr key={`calculation-item-${idx}`} className={item.isBaseRecipeRow ? "bg-amber-50/50 hover:bg-amber-100/50 transition-colors" : "hover:bg-white transition-colors"}>
+                        <tr key={`calculation-item-${item.nameHe}-${item.weight}-${idx}`} className={item.isBaseRecipeRow ? "bg-amber-50/50 hover:bg-amber-100/50 transition-colors" : "hover:bg-white transition-colors"}>
                           <td className="p-4 font-bold text-stone-700 font-sans">
                             {item.nameHe}
                             {item.isBaseRecipeRow && (
@@ -4534,7 +4535,7 @@ Only output the raw valid JSON. Do not write anything outside the JSON.`;
               <div className="flex flex-wrap gap-1.5 justify-start" style={{ direction: 'rtl' }}>
                 {commonLabelPhrases.map((phrase, i) => (
                   <button
-                    key={i}
+                    key={phrase}
                     type="button"
                     onClick={() => {
                       const current = tempLabelInstructions.trim();
@@ -5759,6 +5760,32 @@ Only output the raw valid JSON. Do not write anything outside the JSON.`;
       return;
     }
 
+    const missingMust = NUTRITION_LABELING_REQUIREMENTS
+      .filter(req => req.status_en === 'MUST')
+      .filter(req => {
+        if (req.is_calculated) return false;
+        
+        const labelToCode: Record<string, string> = {
+          'סך השומנים': 'fat_g',
+          'חומצות שומן רוויות': 'saturated_fat_g',
+          'חומצות שומן טראנס': 'trans_fat_g',
+          'כולסטרול': 'cholesterol_mg',
+          'נתרן': 'sodium_mg',
+          'סך הפחמימות': 'carbs_g',
+          'סוכרים': 'sugars_g',
+          'רב-כהליים': 'sugar_alcohols_g',
+          'חלבונים': 'protein_g'
+        };
+        const code = labelToCode[req.item_he];
+        return !nutrientsSummary[code] && nutrientsSummary[code] !== 0;
+      });
+
+    if (missingMust.length > 0) {
+      if (!confirm(`שים לב: חסרים ערכי חובה לתווית: ${missingMust.map(m => m.item_he).join(', ')}. האם להמשיך בשמירה בכל זאת?`)) {
+        return;
+      }
+    }
+
     if (!isOrderCorrect) {
       setError('שים לב: סדר הרכיבים אינו יורד לפי משקל. יש לסדר את הרכיבים מהכמות הגדולה לקטנה לפני השמירה.');
       return;
@@ -6801,6 +6828,10 @@ Only output the raw valid JSON.`;
                                 <button
                                   type="button"
                                   onClick={() => {
+                                    if (selectedCookingFactorId) {
+                                      setIsCookingFactorOpen(false);
+                                      return;
+                                    }
                                     setSelectedCookingFactorId('');
                                     setIsCookingFactorOpen(false);
                                   }}
@@ -8505,7 +8536,7 @@ Only output the raw valid JSON.`;
                           </p>
                           <div className="flex flex-wrap gap-1.5 mt-1.5">
                             {allergenScannerNotice.detectedAllergens.map((det, i) => (
-                              <span key={`notice-det-${i}`} className="inline-flex items-center gap-1 px-2 py-0.5 bg-white border border-emerald-150 text-[10px] font-bold rounded-lg text-emerald-700 font-sans" title={det.reason}>
+                              <span key={`notice-det-${det.name}`} className="inline-flex items-center gap-1 px-2 py-0.5 bg-white border border-emerald-150 text-[10px] font-bold rounded-lg text-emerald-700 font-sans" title={det.reason}>
                                 <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full" />
                                 <strong>{det.name}</strong> ({det.reason})
                               </span>
@@ -8552,7 +8583,7 @@ Only output the raw valid JSON.`;
                                 <span className="text-[10.5px] font-black text-rose-500">זוהו ברכיבי המתכון ({detectedList.length}):</span>
                                 <div className="flex flex-wrap gap-1 md:justify-end">
                                   {detectedList.map((name, i) => (
-                                    <span key={`detected-pill-${i}`} className="px-1.5 py-0.5 bg-rose-50 border border-rose-100 text-rose-800 text-[10px] font-extrabold rounded-md">
+                                    <span key={`detected-pill-${name}`} className="px-1.5 py-0.5 bg-rose-50 border border-rose-100 text-rose-800 text-[10px] font-extrabold rounded-md">
                                       {name}
                                     </span>
                                   ))}
@@ -8881,7 +8912,7 @@ Only output the raw valid JSON.`;
                               return (
                                 <motion.div
                                   layout="position"
-                                  key={`allergen-tag-card-${allergen.id || index}`}
+                                  key={`allergen-tag-card-${allergen.id || allergen.name_he}`}
                                   onClick={() => {
                                     // Cycle state: None -> Contains -> May Contain -> None
                                     if (!isContains && !isMayContain) {
@@ -9095,7 +9126,7 @@ Only output the raw valid JSON.`;
                                     }
 
                                     return (
-                                      <tr key={`allergen-table-row-${allergen.id || index}`} className={rowBgClass}>
+                                      <tr key={`allergen-table-row-${allergen.id || allergen.name_he}`} className={rowBgClass}>
                                         {/* Allergen Names */}
                                         <td className="py-4 px-4 text-right">
                                           <div className="flex flex-col">
@@ -9512,7 +9543,7 @@ Only output the raw valid JSON.`;
                            const isManualSelection = isSelected && (manuallySelectedDeclarations.has(declaration.id!) || !aiSuggestion);
 
                            return (
-                             <div key={`declaration-card-${declaration.id || idx}-${idx}`} className="relative group/card">
+                             <div key={`declaration-card-${declaration.id || idx}`} className="relative group/card">
                                <button
                                  onClick={() => {
                                    setSelectedDeclarations(prev => {
@@ -9799,7 +9830,7 @@ Only output the raw valid JSON.`;
                         <span className="text-[10px] font-black text-stone-400 block">הצהרות ותנאי אריזה מומלצים על פי ה-AI</span>
                         <div className="flex flex-wrap gap-2">
                           {shelfLifeAiRecommendation.recommended_declarations.map((decText, i) => (
-                            <div key={i} className="flex items-center gap-1.5 px-3 py-1.5 bg-stone-50 border border-stone-100 rounded-full text-[10px] font-black text-stone-700">
+                            <div key={`dec-${decText}`} className="flex items-center gap-1.5 px-3 py-1.5 bg-stone-50 border border-stone-100 rounded-full text-[10px] font-black text-stone-700">
                               <Sparkles className="w-2.5 h-2.5 text-emerald-500" />
                               <span>{decText}</span>
                             </div>
@@ -10687,7 +10718,7 @@ Only output the raw valid JSON.`;
                     const qidValue = isQidNeeded ? ` (${qidPct}%)` : '';
                     
                     return (
-                      <span key={`${ing.instanceId || idx}-${idx}`} style={{ fontWeight: isAllergen ? 'bold' : 'normal' }}>
+                      <span key={`${ing.instanceId || idx}`} style={{ fontWeight: isAllergen ? 'bold' : 'normal' }}>
                         {ing.nameHe}{qidValue}{idx < arr.length - 1 ? ', ' : '.'}
                       </span>
                     );
@@ -10726,7 +10757,7 @@ Only output the raw valid JSON.`;
                       const unitHe = translateUnit(req.unit);
                       
                       return (
-                        <React.Fragment key={`${req.item_he}-${idx}`}>
+                        <React.Fragment key={req.item_he}>
                           <div style={{ padding: '0.3mm 0.5mm', borderBottom: '0.1mm solid #ddd', borderLeft: '0.1mm solid #ddd' }}>
                             <div style={{ display: 'flex', flexDirection: 'column' }}>
                               {(() => {

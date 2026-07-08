@@ -67,6 +67,7 @@ function handleFirestoreError(error: unknown, operationType: OperationType, path
 }
 
 export interface TicketMessage {
+  id?: string;
   senderId: string;
   senderName: string;
   senderRole: 'admin' | 'user';
@@ -197,25 +198,15 @@ export default function TicketsManager({ isAdmin, recipes, systemUsers = [] }: T
           setLoading(false);
           setError(null);
 
-          // Mark tickets as read locally (for broadcast) or in DB (for user tickets)
+          // Mark broadcast tickets as read locally
           const localReadToSave = [...readBroadcastTickets];
           let updatedLocal = false;
 
-          combined.forEach(async (t) => {
-            if (t.id) {
-              if (t.userId === 'all') {
-                if (!localReadToSave.includes(t.id)) {
-                  localReadToSave.push(t.id);
-                  updatedLocal = true;
-                }
-              } else if (t.userRead === false) {
-                try {
-                  await updateDoc(doc(db, 'tickets', t.id), {
-                    userRead: true
-                  });
-                } catch (e) {
-                  console.error("Error marking ticket read:", e);
-                }
+          combined.forEach((t) => {
+            if (t.id && t.userId === 'all') {
+              if (!localReadToSave.includes(t.id)) {
+                localReadToSave.push(t.id);
+                updatedLocal = true;
               }
             }
           });

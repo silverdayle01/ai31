@@ -2355,7 +2355,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
             }}
           >
             {kosherCertifications.map((cert, idx) => (
-              <span key={idx} className="italic text-stone-700">
+              <span key={`${cert}-${idx}`} className="italic text-stone-700">
                 {cert}
               </span>
             ))}
@@ -2420,7 +2420,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                 typeLabel = "פרטי עסק:";
             }
             return (
-              <div key={idx}>
+              <div key={`${e.type}-${e.name}-${idx}`}>
                 <span className="font-bold">{typeLabel} </span>
                 <span>
                   {e.name}
@@ -9947,7 +9947,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                       <p className="text-xs font-black text-amber-800 uppercase tracking-wide mb-1">תוספים בקבוצה זו</p>
                       <div className="space-y-1.5">
                         {selectedIngredient.originalIngredients.map((ing: any, idx: number) => (
-                          <div key={idx} className="flex justify-between border-b border-amber-100/30 pb-1 text-xs">
+                          <div key={`${ing.nameHe}-${idx}`} className="flex justify-between border-b border-amber-100/30 pb-1 text-xs">
                             <span className="font-semibold text-stone-800">{ing.nameHe}</span>
                             <span className="font-mono text-amber-800 font-bold bg-amber-50 border border-amber-200/50 px-1.5 py-0.5 rounded text-[10px]">
                               {ing.eNumber ? `E-${ing.eNumber.replace(/^[Ee]-?/, '')}` : ing.technologicalRole}
@@ -9966,7 +9966,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                         {selectedIngredient.originalIngredient.subIngredients.map((sub: any, idx: number) => {
                           const pctText = sub.percentage !== undefined ? ` (${sub.percentage}%)` : (sub.weightPer100g !== undefined ? ` (${sub.weightPer100g}%)` : "");
                           return (
-                            <div key={idx} className="text-xs text-stone-600 border-b border-stone-100 last:border-0 pb-1 flex justify-between">
+                            <div key={`${sub.nameHe}-${idx}`} className="text-xs text-stone-600 border-b border-stone-100 last:border-0 pb-1 flex justify-between">
                               <span>{sub.nameHe}</span>
                               {pctText && <span className="font-mono text-[10px] font-bold text-stone-400">{pctText}</span>}
                             </div>
@@ -9994,7 +9994,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                               .map((nut: any, idx: number) => {
                                 const info = getNutrientInfoHe(nut.code);
                                 return (
-                                  <tr key={idx} className="hover:bg-stone-50/50">
+                                  <tr key={`${nut.code}-${idx}`} className="hover:bg-stone-50/50">
                                     <td className="py-1.5 px-3 font-medium text-stone-700">{info.name}</td>
                                     <td className="py-1.5 px-3 font-mono text-left font-bold text-stone-900" dir="ltr">
                                       {nut.value.toFixed(1)} {info.unit}
@@ -10097,7 +10097,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                             <div className="flex flex-wrap gap-1.5">
                               {matchedIngredients.map((ingName: any, idx) => (
                                 <span
-                                  key={idx}
+                                  key={`${ingName}-${idx}`}
                                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-black text-red-700 bg-red-50 border border-red-100/50"
                                 >
                                   <Database className="w-3.5 h-3.5 text-red-400" />

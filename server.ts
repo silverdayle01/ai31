@@ -1536,56 +1536,31 @@ app.get("/api/font-standards", (req, res) => {
 
       const prompt = `
       עליך לנתח את קובץ ה-PDF המצורף המהווה מפרט טכני של חומר גלם או רכיב מזון (TDS / Technical Data Sheet / Product Specification).
+      
+      אתה חייב להחזיר אובייקט JSON מלא ותקין בלבד. אל תוסיף טקסט הסבר מחוץ ל-JSON. 
+      הפלט שלך חייב לכלול *את כל* השדות המפורטים בסכמה להלן. אל תשמיט אף שדה, גם אם ערכו הוא 0 או null. אם שדה לא נמצא במסמך, השתמש ב-null.
+      
       חלץ וסווג בצורה מדויקת, אמיתית והגיונית לחלוטין את כל המידע הרלוונטי על פי הסכמה הנדרשת. אל תנחש, תניח או תמציא נתונים שאינם רשומים במפורש בקובץ.
       תרגם את רוב ערכי המחרוזות (מלבד שמות מותגים ושמות מסחריים בינלאומיים כגון BeneoPro) לשפה העברית.
       
-      הנחיות חשובות לתרגום ומיפוי מדויק לעברית:
-      1. שם המוצר (product_name): שם המוצר הרשמי באנגלית או שם מסחרי כגון BeneoPro W-Tex WF 65-7001.
-      2. מק"ט יצרן (catalog_number): זהה את הקוד הקטלוגי של היצרן.
-      3. יצרן (manufacturer): זהה את שם החברה המייצרת.
-      4. ארץ מוצא (country_of_origin): זהה את ארץ מוצא / ארץ ייצור המדויקת של המוצר ותרגם אותה לעברית (למשל, "בלגיה", "גרמניה", "ישראל").
-      5. תיאור מקצועי ברכיב (description): חלץ ותרגם לעברית את תיאור המוצר.
-      6. רשימת רכיבים (ingredients): חלץ ותרגם לעברית את רשימת הרכיבים המלאה של המוצר. החזר אותם כמערך של מחרוזות, למשל: ["חלבון חיטה (גלוטן)", "קמח חיטה"].
-      7. ערכים תזונתיים ל-100 גרם (nutritional_values): מפה את הערכים התזונתיים ל-100 גרם. השתמש בערכים מספריים (מספרים פשוטים או null אם לא נמצא).
-         - energy_kcal (אנרגיה בקלוריות)
-         - energy_kj (אנרגיה בקילוג'אול)
-         - fat_g (שומן בגרם)
-         - saturated_fat_g (שומן רווי בגרם)
-         - carbohydrates_g (פחמימות בגרם)
-         - sugars_g (סוכרים בגרם)
-         - fiber_g (סיבים תזונתיים בגרם)
-         - protein_g (חלבון בגרם)
-         - salt_g (מלח בגרם)
-         - milk_fat_g, mono_unsaturated_fat_g, polyunsaturated_fat_g, cholesterol_mg, trans_fat_g, lactose_g, saccharose_g, glucose_g, milk_protein_in_ff_dry_matter_g, milk_protein_in_milk_dry_matter_g, ash_g, water_g (החזר מספרים או null אם לא צוין)
-         - fiber_description, detailed_nutrition_note, protein_factor_method (החזר מחרוזת מתורגמת או null אם לא צוין)
-      8. מדדים פיזיקליים וכימיים (physicochemical_specs): חלץ מדדים ותרגם אותם לעברית.
-         - appearance: מראה המוצר (למשל: "פצפוצים בעלי מרקם, צבע בז' בהיר")
-         - texture: מרקם (למשל: "פצפוצים בעלי מרקם")
-         - odour: ריח (למשל: "ניטרלי, מזכיר דגנים")
-         - taste: טעם (למשל: "ניטרלי")
-         - ph_typical, ph_min, ph_max
-         - bulk_density: צפיפות בתפזורת (למשל: "כ-0.1 עד 0.2 ק\"ג לליטר")
-         - water_holding_capacity, water_hydration_capacity (תרגם לעברית)
-         - moisture_g_100g_max, moisture_pct_typical, moisture_tolerance, loss_on_drying_pct_max (החזר מספרים או null)
-         - particle_size: גודל חלקיקים (למשל: "4-10 מ\"מ")
-         - protein_dry_matter_min, ash_dry_matter_max, cadmium_mg_kg_max, lead_mg_kg_max (מספרים או null)
-      9. גבולות מיקרוביולוגיים (microbiological_limits):
-         - total_plate_count_cfu_g_max (מספר)
-         - salmonella (מחרוזת מתורגמת, למשל: "שלילי ב-25 גרם")
-         - enterobacteriaceae_cfu_g_max, yeast_mould_cfu_g_max, listeria_monocytogenes_cfu_g_max, staphylococci_coag_pos_cfu_g_max, bacillus_cereus_cfu_g_max (מספרים או null)
-         - staphylococcus_aureus, e_coli (מחרוזת או null)
-      10. אלרגנים (allergens_info):
-         - contains: מערך של מחרוזות בעברית של אלרגנים שהמוצר מכיל (למשל: ["גלוטן (חיטה)"])
-         - cross_contamination_excluded, cross_contamination_risk_controlled, antibiotics_free (מחרוזת או null)
-      11. shelf_life_months (חיי מדף בחודשים כמספר)
-      12. storage_conditions (תנאי אחסון מתורגמים לעברית)
-      13. packaging_info (מידע על אריזה מתורגם לעברית)
-      14. אישורים ותעודות (certifications):
-         - suitable_for_vegetarians_vegans (boolean או null)
-         - non_gmo (boolean או null)
-         - ionising_rays_free, age_restriction_0_3, food_contact_packaging_approved (boolean או null)
-         - customs_code_eu (מחרוזת או null)
-         - factory_compliance_text (מחרוזת מתורגמת או null, למשל: "מיוצר בהתאמה מלאה לחוקי המזון הגרמניים והאירופיים...")
+      הנחיות חשובות לחילוץ ומיפוי מדויק לעברית:
+      1. שם המוצר (product_name): חלץ את שם המוצר כפי שהוא מופיע במפרט.
+      2. מק"ט יצרן (catalog_number): זהה את הקוד הקטלוגי של היצרן כפי שהוא מופיע במפרט.
+      3. יצרן (manufacturer): זהה את שם החברה המייצרת כפי שהוא מופיע במפרט.
+      4. ארץ מוצא (country_of_origin): זהה את ארץ מוצא / ארץ ייצור כפי שהיא מופיעה במפרט.
+      5. תיאור רכיב (description): חלץ את התיאור כפי שהוא מופיע במפרט. אם מופיע תיאור בעברית, השתמש בו AS IS.
+      6. רשימת רכיבים (ingredients): חלץ את רשימת הרכיבים כפי שהיא מופיעה במפרט. אם מופיעה רשימה בעברית, השתמש בה AS IS. החזר כמערך של מחרוזות.
+      7. ערכים תזונתיים ל-100 גרם (nutritional_values): חלץ את כל הערכים התזונתיים ל-100 גרם. חובה לכלול את כל השדות הבאים (מספרים או null אם לא צוין, מחרוזות מתורגמות עבור תיאורים):
+         - energy_kcal, energy_kj, fat_g, saturated_fat_g, carbohydrates_g, sugars_g, fiber_g, protein_g, salt_g
+         - milk_fat_g, mono_unsaturated_fat_g, polyunsaturated_fat_g, cholesterol_mg, trans_fat_g, lactose_g, saccharose_g, glucose_g, milk_protein_in_ff_dry_matter_g, milk_protein_in_milk_dry_matter_g, ash_g, water_g
+         - fiber_description, detailed_nutrition_note, protein_factor_method
+      8. מדדים פיזיקליים וכימיים (physicochemical_specs): חלץ מדדים ותרגם אותם לעברית. כלול את כל השדות (appearance, texture, odour, taste, ph_typical, ph_min, ph_max, bulk_density, water_holding_capacity, water_hydration_capacity, moisture_g_100g_max, moisture_pct_typical, moisture_tolerance, loss_on_drying_pct_max, particle_size, scorched_particles, free_fat_of_fat_pct, free_fat_tolerance, protein_dry_matter_min, ash_dry_matter_max, cadmium_mg_kg_max, lead_mg_kg_max).
+      9. גבולות מיקרוביולוגיים (microbiological_limits): כלול את כל השדות (total_plate_count_cfu_g_max, salmonella, enterobacteriaceae_cfu_g_max, yeast_mould_cfu_g_max, listeria_monocytogenes_cfu_g_max, staphylococci_coag_pos_cfu_g_max, bacillus_cereus_cfu_g_max, staphylococcus_aureus, e_coli).
+      10. אלרגנים (allergens_info): (contains, cross_contamination_excluded, cross_contamination_risk_controlled, antibiotics_free).
+      11. shelf_life_months (מספר).
+      12. storage_conditions (מחרוזת).
+      13. packaging_info (מחרוזת).
+      14. אישורים ותעודות (certifications): (suitable_for_vegetarians_vegans, non_gmo, ionising_rays_free, age_restriction_0_3, food_contact_packaging_approved, customs_code_eu, factory_compliance_text).
       `;
 
       const pdfPart = {
@@ -1922,11 +1897,25 @@ function normalizePdfSpecResult(parsed: any): any {
   }
 
   // Map ingredients array
-  if (parsed.ingredients && !result.ingredientsText) {
+  if (parsed.ingredients) {
     if (Array.isArray(parsed.ingredients)) {
-      result.ingredientsText = parsed.ingredients.join(", ");
+      if (!result.ingredientsText) {
+        result.ingredientsText = parsed.ingredients.join(", ");
+      }
+      result.subIngredients = parsed.ingredients.map((i: string) => ({
+        foodId: `custom-${i.trim().replace(/\s+/g, '-')}-${Math.random().toString(36).substring(7)}`,
+        nameHe: i.trim(),
+        weightPer100g: 0
+      }));
     } else if (typeof parsed.ingredients === "string") {
-      result.ingredientsText = parsed.ingredients;
+      if (!result.ingredientsText) {
+        result.ingredientsText = parsed.ingredients;
+      }
+      result.subIngredients = parsed.ingredients.split(",").map((i: string) => ({
+        foodId: `custom-${i.trim().replace(/\s+/g, '-')}-${Math.random().toString(36).substring(7)}`,
+        nameHe: i.trim(),
+        weightPer100g: 0
+      }));
     }
   }
 

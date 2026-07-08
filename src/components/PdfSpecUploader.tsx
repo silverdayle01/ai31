@@ -3,9 +3,10 @@ import { FileText, Upload, Loader2, CheckCircle, AlertCircle } from "lucide-reac
 
 interface PdfSpecUploaderProps {
   onParsed: (parsedData: any) => void;
+  isAdmin: boolean;
 }
 
-export const PdfSpecUploader: React.FC<PdfSpecUploaderProps> = ({ onParsed }) => {
+export const PdfSpecUploader: React.FC<PdfSpecUploaderProps> = ({ onParsed, isAdmin }) => {
   const [isDragging, setIsDragging] = useState(false);
   const [status, setStatus] = useState<"idle" | "loading" | "success" | "error">("idle");
   const [loadingStep, setLoadingStep] = useState("");
@@ -98,6 +99,11 @@ export const PdfSpecUploader: React.FC<PdfSpecUploaderProps> = ({ onParsed }) =>
         setIsApiDepleted(!!parsedData.apiDepleted);
         setStatus("success");
         setLoadingStep("ההמרה ל-JSON הושלמה בהצלחה!");
+
+        if (!isAdmin) {
+          onParsed(parsedData.normalized || parsedData);
+          setMapped(true);
+        }
       } catch (err: any) {
         console.error("Error processing PDF:", err);
         setStatus("error");
@@ -173,7 +179,9 @@ export const PdfSpecUploader: React.FC<PdfSpecUploaderProps> = ({ onParsed }) =>
             </div>
             
             <div className="w-full max-w-lg">
-              <p className="text-base font-black text-stone-900">מפרט הרכיב הומר ופוענח בהצלחה!</p>
+              <p className="text-base font-black text-stone-900">
+                {isAdmin ? "מפרט הרכיב הומר ופוענח בהצלחה!" : "המפרט פוענח והוחל בהצלחה!"}
+              </p>
               <p className="text-xs text-stone-500 font-medium mt-1">הקובץ: {fileName}</p>
               
               {isApiDepleted && (
@@ -188,117 +196,119 @@ export const PdfSpecUploader: React.FC<PdfSpecUploaderProps> = ({ onParsed }) =>
                 </div>
               )}
               
-              <div className="mt-5 flex flex-col gap-3 text-right">
-                {/* Step 1: JSON Conversion */}
-                <div className="bg-white p-4 rounded-2xl border border-stone-100 shadow-sm flex flex-col gap-3">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <span className="w-5 h-5 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center text-xs font-bold">1</span>
-                      <p className="text-sm font-bold text-stone-800">המרת הקובץ למבנה JSON</p>
+              {isAdmin && (
+                <div className="mt-5 flex flex-col gap-3 text-right">
+                  {/* Step 1: JSON Conversion */}
+                  <div className="bg-white p-4 rounded-2xl border border-stone-100 shadow-sm flex flex-col gap-3">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <span className="w-5 h-5 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center text-xs font-bold">1</span>
+                        <p className="text-sm font-bold text-stone-800">המרת הקובץ למבנה JSON</p>
+                      </div>
+                      <span className="text-xs font-bold text-emerald-600 bg-emerald-50 px-2.5 py-1 rounded-full flex items-center gap-1">
+                        הושלם בהצלחה
+                      </span>
                     </div>
-                    <span className="text-xs font-bold text-emerald-600 bg-emerald-50 px-2.5 py-1 rounded-full flex items-center gap-1">
-                      הושלם בהצלחה
-                    </span>
-                  </div>
-                  
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setShowJson(!showJson)}
-                      className="text-xs font-bold text-blue-600 hover:text-blue-700 bg-blue-50 hover:bg-blue-100/70 px-3 py-1.5 rounded-xl transition-colors flex items-center gap-1"
-                    >
-                      <FileText className="w-3.5 h-3.5" />
-                      {showJson ? "הסתר קובץ JSON שנוצר" : "הצג קובץ JSON שנוצר 📄"}
-                    </button>
                     
-                    {showJson && rawJson && (
+                    <div className="flex gap-2">
                       <button
                         type="button"
-                        onClick={() => {
-                          navigator.clipboard.writeText(JSON.stringify(rawJson, null, 2));
-                        }}
-                        className="text-[11px] font-semibold text-stone-500 hover:text-stone-700 bg-stone-100 hover:bg-stone-200/70 px-2.5 py-1.5 rounded-xl transition-colors"
+                        onClick={() => setShowJson(!showJson)}
+                        className="text-xs font-bold text-blue-600 hover:text-blue-700 bg-blue-50 hover:bg-blue-100/70 px-3 py-1.5 rounded-xl transition-colors flex items-center gap-1"
                       >
-                        העתק קוד
+                        <FileText className="w-3.5 h-3.5" />
+                        {showJson ? "הסתר קובץ JSON שנוצר" : "הצג קובץ JSON שנוצר 📄"}
                       </button>
-                    )}
-                  </div>
-
-                  {showJson && rawJson && (
-                    <div className="mt-2 text-left ltr">
-                      <pre className="bg-stone-900 text-emerald-400 p-4 rounded-xl text-xs font-mono max-h-56 overflow-y-auto overflow-x-auto whitespace-pre leading-relaxed border border-stone-850 shadow-inner">
-                        {JSON.stringify(rawJson, null, 2)}
-                      </pre>
-                    </div>
-                  )}
-                </div>
-
-                {/* Step 2: Mapping values */}
-                <div className="bg-white p-4 rounded-2xl border border-stone-100 shadow-sm flex flex-col gap-3">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <span className="w-5 h-5 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center text-xs font-bold">2</span>
-                      <p className="text-sm font-bold text-stone-800">מיפוי ערכים למבנה הרכיב במערכת</p>
-                    </div>
-                    {mapped ? (
-                      <span className="text-xs font-bold text-emerald-600 bg-emerald-50 px-2.5 py-1 rounded-full flex items-center gap-1">
-                        המיפוי הוחל בהצלחה
-                      </span>
-                    ) : (
-                      <span className="text-xs font-bold text-amber-600 bg-amber-50 px-2.5 py-1 rounded-full">
-                        ממתין להחלה
-                      </span>
-                    )}
-                  </div>
-
-                  <p className="text-xs text-stone-500 leading-relaxed font-medium">
-                    מבצע מיפוי חכם של הערכים התזונתיים, האלרגנים, המדדים המיקרוביולוגיים, תנאי האחסון וחיי המדף למבנה הרכיב במערכת כפי שהוגדר.
-                  </p>
-
-                  <div className="flex items-center gap-2 mt-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (normalizedData) {
-                          onParsed(normalizedData);
-                          setMapped(true);
-                        }
-                      }}
-                      disabled={mapped}
-                      className={`text-xs font-bold px-4 py-2 rounded-xl transition-all flex items-center gap-1.5 shadow-sm ${
-                        mapped
-                          ? "bg-emerald-500 text-white cursor-default"
-                          : "bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white active:scale-95 cursor-pointer"
-                      }`}
-                    >
-                      {mapped ? (
-                        <>
-                          <CheckCircle className="w-4 h-4" />
-                          המיפוי הוחל בטופס בהצלחה!
-                        </>
-                      ) : (
-                        <>
-                          ⚡ בצע מיפוי והחל ערכים בטופס
-                        </>
+                      
+                      {showJson && rawJson && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard.writeText(JSON.stringify(rawJson, null, 2));
+                          }}
+                          className="text-[11px] font-semibold text-stone-500 hover:text-stone-700 bg-stone-100 hover:bg-stone-200/70 px-2.5 py-1.5 rounded-xl transition-colors"
+                        >
+                          העתק קוד
+                        </button>
                       )}
-                    </button>
-                    
-                    {mapped && (
+                    </div>
+
+                    {showJson && rawJson && (
+                      <div className="mt-2 text-left ltr">
+                        <pre className="bg-stone-900 text-emerald-400 p-4 rounded-xl text-xs font-mono max-h-56 overflow-y-auto overflow-x-auto whitespace-pre leading-relaxed border border-stone-850 shadow-inner">
+                          {JSON.stringify(rawJson, null, 2)}
+                        </pre>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Step 2: Mapping values */}
+                  <div className="bg-white p-4 rounded-2xl border border-stone-100 shadow-sm flex flex-col gap-3">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <span className="w-5 h-5 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center text-xs font-bold">2</span>
+                        <p className="text-sm font-bold text-stone-800">מיפוי ערכים למבנה הרכיב במערכת</p>
+                      </div>
+                      {mapped ? (
+                        <span className="text-xs font-bold text-emerald-600 bg-emerald-50 px-2.5 py-1 rounded-full flex items-center gap-1">
+                          המיפוי הוחל בהצלחה
+                        </span>
+                      ) : (
+                        <span className="text-xs font-bold text-amber-600 bg-amber-50 px-2.5 py-1 rounded-full">
+                          ממתין להחלה
+                        </span>
+                      )}
+                    </div>
+
+                    <p className="text-xs text-stone-500 leading-relaxed font-medium">
+                      מבצע מיפוי חכם של הערכים התזונתיים, האלרגנים, המדדים המיקרוביולוגיים, תנאי האחסון וחיי המדף למבנה הרכיב במערכת כפי שהוגדר.
+                    </p>
+
+                    <div className="flex items-center gap-2 mt-1">
                       <button
                         type="button"
                         onClick={() => {
                           if (normalizedData) {
                             onParsed(normalizedData);
+                            setMapped(true);
                           }
                         }}
-                        className="text-xs font-bold text-stone-600 hover:text-stone-800 bg-stone-100 hover:bg-stone-200 px-3 py-2 rounded-xl transition-colors cursor-pointer"
+                        disabled={mapped}
+                        className={`text-xs font-bold px-4 py-2 rounded-xl transition-all flex items-center gap-1.5 shadow-sm ${
+                          mapped
+                            ? "bg-emerald-500 text-white cursor-default"
+                            : "bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white active:scale-95 cursor-pointer"
+                        }`}
                       >
-                        החל שוב
+                        {mapped ? (
+                          <>
+                            <CheckCircle className="w-4 h-4" />
+                            המיפוי הוחל בטופס בהצלחה!
+                          </>
+                        ) : (
+                          <>
+                            ⚡ בצע מיפוי והחל ערכים בטופס
+                          </>
+                        )}
                       </button>
-                    )}
+                      
+                      {mapped && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (normalizedData) {
+                              onParsed(normalizedData);
+                            }
+                          }}
+                          className="text-xs font-bold text-stone-600 hover:text-stone-800 bg-stone-100 hover:bg-stone-200 px-3 py-2 rounded-xl transition-colors cursor-pointer"
+                        >
+                          החל שוב
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
-              </div>
+              )}
               
               <div className="mt-5 pt-3 border-t border-stone-100 flex justify-center">
                 <button

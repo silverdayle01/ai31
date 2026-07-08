@@ -28,6 +28,8 @@ export interface SubIngredient {
   nameHe: string;
   weightPer100g: number;
   percentage?: number;
+  wastePercentage?: number;
+  netWeight?: number;
   QUIDString?: string;
   subIngredients?: SubIngredient[];
   isAdditive?: boolean;
@@ -36,6 +38,7 @@ export interface SubIngredient {
   showQidOnLabel?: boolean;
   showOnLabel?: boolean;
   weight?: number;
+  storageConditions?: string;
 }
 
 export interface Food {
@@ -109,6 +112,7 @@ export interface RecipeIngredient {
   useConversion?: boolean;
   previousManualWeight?: number;
   grossPercentage?: number;
+  isFromSpec?: boolean;
 }
 
 export interface Recipe {
@@ -218,7 +222,7 @@ export interface FoodCategory {
   evaporation_factor?: number; // Added for Water Loss calculation (0-1)
 }
 
-export type AppTab = 'dashboard' | 'recipes' | 'builder' | 'foods' | 'maintenance' | 'users' | 'settings' | 'help' | 'tickets';
+export type AppTab = 'dashboard' | 'recipes' | 'builder' | 'foods' | 'maintenance' | 'users' | 'settings' | 'help' | 'tickets' | 'quick-label';
 
 export type PermissionType = 'none' | 'read' | 'write';
 

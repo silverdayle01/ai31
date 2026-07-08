@@ -576,25 +576,20 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
             {((ing.containsAllergens && ing.containsAllergens.length > 0) ||
               (ing.mayContainAllergens && ing.mayContainAllergens.length > 0)) ? (
               <div className="flex flex-wrap gap-1 mt-0.5">
-                {ing.containsAllergens?.map((id: string) => {
+                {Array.from(new Set([
+                    ...(ing.containsAllergens || []),
+                    ...(ing.mayContainAllergens || []),
+                ])).map((id: string) => {
                   const resolved = expandedAllergens.find((a) => a.id === id) || allergens.find((a) => a.id === id);
+                  const isContains = ing.containsAllergens?.includes(id);
                   return (
                     <span
-                      key={`contains-${id}`}
-                      className="text-[8px] font-extrabold bg-red-50 text-red-750 px-1 py-0.5 rounded flex items-center gap-0.5 shrink-0 border border-red-100"
+                      key={id}
+                      className={`text-[8px] font-extrabold px-1 py-0.5 rounded flex items-center gap-0.5 shrink-0 border ${
+                        isContains ? "bg-red-50 text-red-700 border-red-100" : "bg-amber-50 text-amber-700 border-amber-100"
+                      }`}
                     >
-                      {resolved?.name_he || id} ⚠️
-                    </span>
-                  );
-                })}
-                {ing.mayContainAllergens?.map((id: string) => {
-                  const resolved = expandedAllergens.find((a) => a.id === id) || allergens.find((a) => a.id === id);
-                  return (
-                    <span
-                      key={`may-${id}`}
-                      className="text-[8px] font-bold bg-amber-50 text-amber-700 px-1 py-0.5 rounded flex items-center gap-0.5 shrink-0 border border-amber-100"
-                    >
-                      {resolved?.name_he || id}
+                      {resolved?.name_he || id} <span className="text-[8px] font-medium bg-white px-1 rounded ml-1">{isContains ? "מכיל" : "עלול"}</span>
                     </span>
                   );
                 })}
@@ -1189,25 +1184,20 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
           {((ing.containsAllergens && ing.containsAllergens.length > 0) ||
             (ing.mayContainAllergens && ing.mayContainAllergens.length > 0)) && (
             <div className="pt-2 border-t border-stone-100 flex flex-wrap gap-1">
-              {ing.containsAllergens?.map((id: string) => {
+              {Array.from(new Set([
+                    ...(ing.containsAllergens || []),
+                    ...(ing.mayContainAllergens || []),
+              ])).map((id: string) => {
                 const resolved = expandedAllergens.find((a) => a.id === id) || allergens.find((a) => a.id === id);
+                const isContains = ing.containsAllergens?.includes(id);
                 return (
                   <span
-                    key={`card-contains-${id}`}
-                    className="text-[8px] font-extrabold bg-red-50 text-red-750 px-1.5 py-0.5 rounded-md flex items-center gap-0.5 shrink-0 border border-red-100"
+                    key={id}
+                    className={`text-[8px] font-extrabold px-1.5 py-0.5 rounded-md flex items-center gap-0.5 shrink-0 border ${
+                      isContains ? "bg-red-50 text-red-700 border-red-100" : "bg-amber-50 text-amber-700 border-amber-100"
+                    }`}
                   >
-                    {resolved?.name_he || id} ⚠️
-                  </span>
-                );
-              })}
-              {ing.mayContainAllergens?.map((id: string) => {
-                const resolved = expandedAllergens.find((a) => a.id === id) || allergens.find((a) => a.id === id);
-                return (
-                  <span
-                    key={`card-may-${id}`}
-                    className="text-[8px] font-bold bg-amber-50 text-amber-700 px-1.5 py-0.5 rounded-md flex items-center gap-0.5 shrink-0 border border-amber-100"
-                  >
-                    {resolved?.name_he || id} ❓
+                    {resolved?.name_he || id} <span className="text-[8px] font-medium bg-white px-1 rounded ml-1">{isContains ? "מכיל" : "עלול"}</span>
                   </span>
                 );
               })}
@@ -3092,7 +3082,7 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
                         {false && (
                           filteredSelectedIngredients.map((ing, idx) => (
                             <tr
-                              key={`ing-row-${ing.instanceId || idx}-${idx}`}
+                              key={`ing-row-${ing.instanceId || ing.nameHe || idx}`}
                               className="group hover:bg-[#f8fafc] transition-colors duration-200 border-b border-stone-100"
                             >
                               {/* Order index cell */}
@@ -3208,7 +3198,7 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
                                               key={`contains-${id}`}
                                               className="text-[8px] font-extrabold bg-red-50 text-red-750 px-1.5 py-0.5 rounded-md flex items-center gap-0.5 shrink-0 border border-red-100"
                                             >
-                                              {resolved?.name_he || id} ⚠️
+                                              {resolved?.name_he || id} <span className="text-[8px] font-medium text-amber-600 bg-white px-1 rounded ml-1">עלול להכיל</span> <span className="text-[8px] font-medium text-red-600 bg-white px-1 rounded ml-1">מכיל</span> ⚠️
                                             </span>
                                           );
                                         },
@@ -3225,7 +3215,7 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
                                               key={`may-${id}`}
                                               className="text-[8px] font-bold bg-amber-50 text-amber-700 px-1.5 py-0.5 rounded-md flex items-center gap-0.5 shrink-0 border border-amber-100"
                                             >
-                                              {resolved?.name_he || id} ❓
+                                              {resolved?.name_he || id} <span className="text-[8px] font-medium text-amber-600 bg-white px-1 rounded ml-1">עלול להכיל</span> <span className="text-[8px] font-medium text-red-600 bg-white px-1 rounded ml-1">מכיל</span> ❓
                                             </span>
                                           );
                                         },
@@ -3642,31 +3632,28 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
                               (ing.mayContainAllergens &&
                                 ing.mayContainAllergens.length > 0)) && (
                               <div className="pt-2 border-t border-stone-100 flex flex-wrap gap-1">
-                                {ing.containsAllergens?.map((id: string) => {
+                                {Array.from(new Set([
+                                  ...(ing.containsAllergens || []),
+                                  ...(ing.mayContainAllergens || []),
+                                ])).map((id: string) => {
                                   const resolved =
                                     expandedAllergens.find(
                                       (a) => a.id === id,
                                     ) || allergens.find((a) => a.id === id);
+                                  const isContains = ing.containsAllergens?.includes(id);
                                   return (
                                     <span
-                                      key={`card-contains-${id}`}
-                                      className="text-[8px] font-extrabold bg-red-50 text-red-750 px-1.5 py-0.5 rounded-md flex items-center gap-0.5 shrink-0 border border-red-100"
+                                      key={id}
+                                      className={`text-[8px] font-extrabold px-1.5 py-0.5 rounded-md flex items-center gap-0.5 shrink-0 border ${
+                                        isContains
+                                          ? "bg-red-50 text-red-700 border-red-100"
+                                          : "bg-amber-50 text-amber-700 border-amber-100"
+                                      }`}
                                     >
-                                      {resolved?.name_he || id} ⚠️
-                                    </span>
-                                  );
-                                })}
-                                {ing.mayContainAllergens?.map((id: string) => {
-                                  const resolved =
-                                    expandedAllergens.find(
-                                      (a) => a.id === id,
-                                    ) || allergens.find((a) => a.id === id);
-                                  return (
-                                    <span
-                                      key={`card-may-${id}`}
-                                      className="text-[8px] font-bold bg-amber-50 text-amber-700 px-1.5 py-0.5 rounded-md flex items-center gap-0.5 shrink-0 border border-amber-100"
-                                    >
-                                      {resolved?.name_he || id} ❓
+                                      {resolved?.name_he || id}{" "}
+                                      <span className="text-[8px] font-medium bg-white px-1 rounded ml-1">
+                                        {isContains ? "מכיל" : "עלול"}
+                                      </span>
                                     </span>
                                   );
                                 })}
@@ -3982,7 +3969,7 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
                                       !!sub.technologicalRole;
                                     return (
                                       <div
-                                        key={sIdx}
+                                        key={sub.id || sIdx}
                                         className="flex items-center justify-between text-xs bg-white border border-amber-100 p-2.5 rounded-xl shadow-xs font-sans"
                                       >
                                         <div className="flex flex-col">
@@ -4019,70 +4006,84 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
                         (selectedDetailIngredient.mayContainAllergens &&
                           selectedDetailIngredient.mayContainAllergens.length >
                             0) ? (
-                          <div className="bg-rose-50/20 rounded-2xl p-5 border border-rose-100 space-y-3">
-                            <h4 className="text-xs font-black text-rose-800 uppercase tracking-widest flex items-center gap-1.5 font-sans">
-                              <CircleAlert className="w-4 h-4 text-rose-600" />
-                              הנחיות ואזהרות אלרגנים
-                            </h4>
+                            <div className="bg-rose-50/20 rounded-2xl p-5 border border-rose-100 space-y-3">
+                              <h4 className="text-xs font-black text-rose-800 uppercase tracking-widest flex items-center gap-1.5 font-sans">
+                                <CircleAlert className="w-4 h-4 text-rose-600" />
+                                הנחיות ואזהרות אלרגנים
+                              </h4>
 
-                            {selectedDetailIngredient.containsAllergens &&
-                              selectedDetailIngredient.containsAllergens
-                                .length > 0 && (
-                                <div className="space-y-1.5 font-sans">
-                                  <span className="block text-[10px] font-black text-red-700">
-                                    מכיל אלרגנים מאומתים:
-                                  </span>
-                                  <div className="flex flex-wrap gap-1.5">
-                                    {selectedDetailIngredient.containsAllergens.map(
-                                      (id) => {
-                                        const resolved =
-                                          expandedAllergens.find(
-                                            (a) => a.id === id,
-                                          ) ||
-                                          allergens.find((a) => a.id === id);
-                                        return (
-                                          <span
-                                            key={id}
-                                            className="text-[10px] font-black bg-red-100 text-red-800 border border-red-200 px-2.5 py-1 rounded-lg"
-                                          >
-                                            {resolved?.name_he || id}
-                                          </span>
-                                        );
-                                      },
-                                    )}
-                                  </div>
-                                </div>
-                              )}
+                              <div className="flex flex-wrap gap-1.5">
+                                {Array.from(
+                                  new Set([
+                                    ...(selectedDetailIngredient.containsAllergens || []),
+                                    ...(selectedDetailIngredient.mayContainAllergens || []),
+                                  ])
+                                ).map((id) => {
+                                  const resolved =
+                                    expandedAllergens.find((a) => a.id === id) ||
+                                    allergens.find((a) => a.id === id);
+                                  const isContains = selectedDetailIngredient.containsAllergens?.includes(id);
+                                  const isMayContain = selectedDetailIngredient.mayContainAllergens?.includes(id);
+                                  
+                                  const toggleAllergen = () => {
+                                    const currentContains = selectedDetailIngredient.containsAllergens || [];
+                                    const currentMayContain = selectedDetailIngredient.mayContainAllergens || [];
+                                    
+                                    let nextContains = [...currentContains];
+                                    let nextMayContain = [...currentMayContain];
+                                    
+                                    if (isContains) {
+                                        nextContains = nextContains.filter(a => a !== id);
+                                        nextMayContain = [...nextMayContain, id];
+                                    } else if (isMayContain) {
+                                        nextMayContain = nextMayContain.filter(a => a !== id);
+                                    } else {
+                                        nextContains = [...nextContains, id];
+                                    }
+                                    
+                                    setSelectedDetailIngredient({
+                                        ...selectedDetailIngredient,
+                                        containsAllergens: nextContains,
+                                        mayContainAllergens: nextMayContain,
+                                    });
+                                  };
 
-                            {selectedDetailIngredient.mayContainAllergens &&
-                              selectedDetailIngredient.mayContainAllergens
-                                .length > 0 && (
-                                <div className="space-y-1.5 pt-1.5 border-t border-rose-100/40 font-sans">
-                                  <span className="block text-[10px] font-black text-amber-700">
-                                    עלול להכיל עקבות:
-                                  </span>
-                                  <div className="flex flex-wrap gap-1.5">
-                                    {selectedDetailIngredient.mayContainAllergens.map(
-                                      (id) => {
-                                        const resolved =
-                                          expandedAllergens.find(
-                                            (a) => a.id === id,
-                                          ) ||
-                                          allergens.find((a) => a.id === id);
-                                        return (
-                                          <span
-                                            key={id}
-                                            className="text-[10px] font-black bg-amber-100 text-amber-800 border border-amber-200 px-2.5 py-1 rounded-lg"
-                                          >
-                                            {resolved?.name_he || id}
-                                          </span>
-                                        );
-                                      },
-                                    )}
-                                  </div>
-                                </div>
-                              )}
-                          </div>
+                                  return (
+                                    <button
+                                      key={id}
+                                      onClick={toggleAllergen}
+                                      className={`text-[10px] font-black border px-2 py-0.5 rounded-lg flex items-center gap-1.5 ${
+                                        isContains 
+                                          ? "bg-red-50 text-red-800 border-red-200" 
+                                          : "bg-amber-50 text-amber-800 border-amber-200"
+                                      }`}
+                                    >
+                                      {resolved?.name_he || id}
+                                      <span className={`text-[8px] font-bold px-1 rounded ${
+                                          isContains ? "bg-red-200 text-red-700" : "bg-amber-200 text-amber-700"
+                                      }`}>
+                                          {isContains ? "מכיל" : "עלול"}
+                                      </span>
+                                    </button>
+                                  );
+                                })}
+                                <button
+                                    onClick={() => {
+                                        // This will need a better UI, for now just a prompt
+                                        const newAllergenId = prompt("Enter allergen ID (e.g., milk, gluten):");
+                                        if (newAllergenId && !selectedDetailIngredient.containsAllergens?.includes(newAllergenId) && !selectedDetailIngredient.mayContainAllergens?.includes(newAllergenId)) {
+                                            setSelectedDetailIngredient({
+                                                ...selectedDetailIngredient,
+                                                containsAllergens: [...(selectedDetailIngredient.containsAllergens || []), newAllergenId],
+                                            });
+                                        }
+                                    }}
+                                    className="text-[10px] font-black bg-stone-100 text-stone-600 border border-stone-200 px-2 py-0.5 rounded-lg flex items-center gap-1.5 hover:bg-stone-200"
+                                >
+                                    + הוסף אלרגן
+                                </button>
+                              </div>
+                            </div>
                         ) : (
                           <div className="bg-[#f0fdf4] rounded-2xl p-4 border border-[#bbf7d0]/45 flex items-center gap-2.5 text-xs text-emerald-800 font-extrabold pr-5 font-sans">
                             <CircleCheck className="w-5 h-5 text-emerald-600 shrink-0" />
@@ -4380,7 +4381,7 @@ export const IngredientsSection: React.FC<IngredientsSectionProps> = ({
                                 `קטגוריית קוד ${lim.category_id}`;
                               return (
                                 <div
-                                  key={idx}
+                                  key={`cat-${lim.category_id || idx}`}
                                   className="grid grid-cols-12 gap-2 px-5 py-3 items-center text-xs hover:bg-stone-50/50"
                                 >
                                   <div className="col-span-8 font-black text-stone-750">

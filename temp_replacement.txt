@@ -1,0 +1,7 @@
+                                 foodDeclarations: [
+                                   ...(parsedData.foodDeclarations || prev.foodDeclarations || []),
+                                   parsedData.storageConditions ? `אחסון: ${parsedData.storageConditions}` : null,
+                                   parsedData.shelfLifeDuration && parsedData.shelfLifeUnit ? `חיי מדף: ${parsedData.shelfLifeDuration} ${parsedData.shelfLifeUnit}` : null
+                                 ].filter(Boolean) as string[],
+                                 subIngredients: parsedData.subIngredients || prev.subIngredients || [],
+                                 storageConditions: parsedData.storageConditions || prev.storageConditions,

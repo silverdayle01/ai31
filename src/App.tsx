@@ -165,6 +165,7 @@ import { FontMaintenance } from './components/FontMaintenance';
 import { MinimalMarkingMaintenance } from './components/MinimalMarkingMaintenance';
 import { SaaSSettings } from './components/SaaSSettings';
 import { PdfSpecUploader } from './components/PdfSpecUploader';
+import { QuickLabel } from './components/QuickLabel';
 import { ANNEX_II_ALLERGENS, INITIAL_ALLERGEN_KEYWORDS } from './constants/allergens';
 import { resolveLabelAllergenIds } from './components/NutritionLabel';
 import cookingFactorsJson from './constants/cooking_factors.json';
@@ -973,7 +974,7 @@ function StringListInput({
         <div className="flex flex-wrap gap-1.5 pt-1.5">
           {values.map((val, idx) => (
             <span
-              key={idx}
+              key={`${val}-${idx}`}
               className="inline-flex items-center gap-1 px-2.5 py-1 bg-stone-100 border border-stone-200 hover:border-stone-300 text-stone-700 text-xs font-black rounded-lg transition-all"
             >
               {val}
@@ -1201,11 +1202,17 @@ function App() {
       const trimmed = nameHe.trim();
       if (!trimmed) continue;
       
-      // Look for a case-insensitive match in existing allergens
-      const existing = updatedAllergensList.find(a => 
-        a.name_he.toLowerCase() === trimmed.toLowerCase() ||
-        (a.name_en && a.name_en.toLowerCase() === trimmed.toLowerCase())
-      );
+      // Look for a case-insensitive, robust match in existing allergens
+      const existing = updatedAllergensList.find(a => {
+        const normalizedAHe = a.name_he.toLowerCase().replace(/[^a-z0-9א-ת]/g, '');
+        const normalizedTrimmed = trimmed.toLowerCase().replace(/[^a-z0-9א-ת]/g, '');
+        const matchHe = normalizedAHe === normalizedTrimmed;
+        
+        const normalizedAEn = a.name_en ? a.name_en.toLowerCase().replace(/[^a-z0-9א-ת]/g, '') : '';
+        const matchEn = a.name_en && normalizedAEn === normalizedTrimmed;
+        
+        return matchHe || matchEn;
+      });
       
       if (existing) {
         if (existing.id) {
@@ -1578,16 +1585,28 @@ function App() {
   }, [recipes, foods]);
 
   const addSubIngredient = (food: any) => {
-    const newSub: SubIngredient = {
-      foodId: food.id,
-      nameHe: food.nameHe,
-      weightPer100g: 0,
-      percentage: 0,
-      QUIDString: '0% מתוך נטו'
-    };
+    const newSubs = [
+      ...formData.subIngredients,
+      {
+        foodId: food.id,
+        nameHe: food.nameHe,
+        weightPer100g: 0,
+        percentage: 0,
+        QUIDString: '0% מתוך נטו'
+      }
+    ];
+
+    const equalWeight = Math.min(100, 100 / newSubs.length);
+    const updatedSubs = newSubs.map(s => ({
+      ...s,
+      weightPer100g: equalWeight,
+      percentage: equalWeight,
+      QUIDString: `${Math.round(equalWeight)}% מתוך נטו`
+    }));
+
     setFormData(prev => ({
       ...prev,
-      subIngredients: [...prev.subIngredients, newSub]
+      subIngredients: updatedSubs
     }));
     setSubIngredientSearch('');
   };
@@ -1599,26 +1618,42 @@ function App() {
     }));
   };
 
-  const updateSubIngredient = (index: number, field: 'weightPer100g' | 'percentage', value: number) => {
+  const updateSubIngredient = (index: number, field: 'weightPer100g' | 'percentage' | 'wastePercentage' | 'netWeight', value: number) => {
     const newSubs = [...formData.subIngredients];
-    if (field === 'weightPer100g') {
-      newSubs[index].weightPer100g = value;
-      newSubs[index].percentage = value;
-    } else {
-      newSubs[index].percentage = value;
-      newSubs[index].weightPer100g = value;
-    }
     
-    // Update QUIDString AS IS for manual edits too
-    const rounded = Math.round(newSubs[index].percentage || 0);
-    if (rounded > 100) {
-      newSubs[index].QUIDString = `שימשו ${rounded} גרם ל-100 גרם מוצר`;
-      // Force percentage to undefined for concentrated ingredients per user request
-      newSubs[index].percentage = undefined;
-    } else if (rounded > 0) {
-      newSubs[index].QUIDString = `${rounded}% מתוך נטו`;
+    if (field === 'wastePercentage') {
+      newSubs[index].wastePercentage = value;
+    } else if (field === 'netWeight') {
+      newSubs[index].netWeight = value;
     } else {
-      newSubs[index].QUIDString = undefined;
+      // Calculate current sum excluding the ingredient being updated
+      const currentSum = newSubs.reduce((acc, sub, idx) => {
+        if (idx === index) return acc;
+        return acc + (Number(sub.percentage) || 0);
+      }, 0);
+
+      // Cap the value so total does not exceed 100
+      const constrainedValue = Math.min(value, Math.max(0, 100 - currentSum));
+      
+      if (field === 'weightPer100g') {
+        newSubs[index].weightPer100g = constrainedValue;
+        newSubs[index].percentage = constrainedValue;
+      } else {
+        newSubs[index].percentage = constrainedValue;
+        newSubs[index].weightPer100g = constrainedValue;
+      }
+      
+      // Update QUIDString AS IS for manual edits too
+      const rounded = Math.round(newSubs[index].percentage || 0);
+      if (rounded > 100) {
+        newSubs[index].QUIDString = `שימשו ${rounded} גרם ל-100 גרם מוצר`;
+        // Force percentage to undefined for concentrated ingredients per user request
+        newSubs[index].percentage = undefined;
+      } else if (rounded > 0) {
+        newSubs[index].QUIDString = `${rounded}% מתוך נטו`;
+      } else {
+        newSubs[index].QUIDString = undefined;
+      }
     }
     
     setFormData(prev => ({ ...prev, subIngredients: newSubs }));
@@ -2479,8 +2514,11 @@ function App() {
               });
             }
             console.log(`Successfully auto-synced recipe: ${recipe.name}`);
-          } catch (err) {
+          } catch (err: any) {
             console.error(`Failed to auto-sync recipe ${recipe.name}:`, err);
+            if (err.code === 'permission-denied') {
+              console.error(`Permission denied for user ${user?.email} on recipe ${recipe.id}`);
+            }
           }
         }
       }
@@ -2653,20 +2691,7 @@ function App() {
     }
 
     setIsLoading(true);
-    let q;
-    if (isAdmin) {
-      q = query(collection(db, 'foods'));
-    } else {
-      q = query(
-        collection(db, 'foods'),
-        or(
-          where('userId', '==', user.uid),
-          where('isPublic', '==', true),
-          where('sharedWith', 'array-contains', user.uid),
-          where('source', 'in', ['USDA', 'IL', 'ISR'])
-        )
-      );
-    }
+    const q = query(collection(db, 'foods'));
     
     const unsubscribe = onSnapshot(q, (snapshot) => {
       setQuotaError(null);
@@ -2696,7 +2721,6 @@ function App() {
             aliases: data.aliases && data.aliases.he ? data.aliases : (Array.isArray(data.aliases) ? { he: data.aliases } : { he: [] }),
             lastSyncedAt: data.lastSyncedAt || data.last_synced_at,
             recipeId: data.recipeId || data.recipe_id,
-            subIngredients: data.subIngredients || data.sub_ingredients || [],
             calculateNutrientsFromSubIngredients: data.calculateNutrientsFromSubIngredients || data.calculate_nutrients_from_sub_ingredients || false,
             nutrients: data.nutrients ? data.nutrients.map((n: any) => {
               const translation = translateNutrientId(n.code);
@@ -2733,7 +2757,13 @@ function App() {
             sharedWith: data.sharedWith || [],
             userId: data.userId || null,
             creatorName: data.creatorName || data.creator_name || null,
-            creatorEmail: data.creatorEmail || data.creator_email || null
+            creatorEmail: data.creatorEmail || data.creator_email || null,
+            countryOfOrigin: data.countryOfOrigin || data.country_of_origin || '',
+            foodDeclarations: data.foodDeclarations || data.food_declarations || [],
+            shelfLifeDuration: data.shelfLifeDuration || data.shelf_life_duration || null,
+            shelfLifeUnit: data.shelfLifeUnit || data.shelf_life_unit || 'days',
+            subIngredients: data.subIngredients || data.sub_ingredients || [],
+            foodCertifications: data.foodCertifications || data.food_certifications || []
           } as Food;
         });
         
@@ -5014,8 +5044,8 @@ function App() {
     
     // Pre-filter by category, source and optimistic deletion for performance
     const categoryAndSourceFilteredFoods = foods.filter(f => {
-      // If user is not admin, only show foods they created or were transferred/assigned to them
-      if (!isAdmin && f.userId !== user?.uid) {
+      // If user is not admin, only show foods they created, or USDA/ISR repository foods
+      if (!isAdmin && f.userId !== user?.uid && f.source !== 'USDA' && f.source !== 'ISR') {
         return false;
       }
       const categoryMatch = selectedCategory === 'הכל' || getCategoryHebrew(f.category) === getCategoryHebrew(selectedCategory);
@@ -5216,7 +5246,7 @@ function App() {
           { label: 'רכיבים במערכת', value: dashboardStats.totalFoods, icon: Database, textColor: 'text-purple-600', bgColor: 'bg-purple-600/15' },
           { label: 'תוויות שהופקו', value: dashboardStats.labelsGenerated, icon: FileText, textColor: 'text-amber-600', bgColor: 'bg-amber-600/15' },
         ].map((stat, i) => (
-          <div key={i} className="bg-white p-5 h-28 rounded-2xl border border-stone-100/85 shadow-sm hover:shadow-md transition-all duration-200 flex items-center justify-between group">
+          <div key={stat.label} className="bg-white p-5 h-28 rounded-2xl border border-stone-100/85 shadow-sm hover:shadow-md transition-all duration-200 flex items-center justify-between group">
             <div className="flex flex-col justify-center text-right">
               <p className="text-gray-500 text-sm font-semibold leading-tight">{stat.label}</p>
               <p className="text-2xl font-bold text-stone-900 mt-1.5 leading-none">{stat.value}</p>
@@ -5444,6 +5474,21 @@ function App() {
 
           </nav>
 
+          {/* Quick Label Button - moved here */}
+          <div className="px-4 pb-4">
+            <button
+              onClick={() => setActiveTab('quick-label')}
+              className={`w-full flex items-center gap-4 px-6 py-4 rounded-xl transition-all group border ${
+                activeTab === 'quick-label' 
+                  ? 'bg-amber-50 text-amber-700 border-amber-200 shadow-sm font-semibold' 
+                  : 'text-slate-600 hover:bg-stone-50 hover:text-stone-600 font-medium border-transparent'
+              }`}
+            >
+              <Sparkles className={`w-5 h-5 transition-colors ${activeTab === 'quick-label' ? 'text-amber-600' : 'text-slate-400 group-hover:text-stone-400'}`} />
+              <span className="text-[14px]">תווית מהירה</span>
+            </button>
+          </div>
+
           <div className="p-6 border-t border-stone-100 text-center text-[11px] font-bold text-stone-400">
             <span>NutriCalc Pro © {new Date().getFullYear()}</span>
           </div>
@@ -5630,6 +5675,7 @@ function App() {
 
         <div className="flex-1 overflow-y-auto p-4 sm:p-6 bg-[#F8FAFC]">
           {activeTab === 'dashboard' && renderDashboard()}
+          {activeTab === 'quick-label' && <QuickLabel allFoods={foods} onAddNewIngredient={(name) => openModal(undefined, name)} onSave={handleSaveRecipe} />}
           {activeTab === 'help' && (
             <div className="max-w-4xl mx-auto space-y-12 py-10" dir="rtl">
               <div className="text-center space-y-4">
@@ -6182,8 +6228,8 @@ function App() {
                               {food.containsAllergens && food.containsAllergens.length > 0 && (
                                 <div className="flex flex-wrap items-center gap-1">
                                   <span className="text-[10px] font-black text-red-700 shrink-0">מכיל:</span>
-                                  {food.containsAllergens.map(id => (
-                                    <span key={`card-contains-${id}`} className="px-2 py-0.5 bg-red-50 text-red-700 border border-red-100 rounded-md text-[9px] font-black leading-tight max-w-full truncate">
+                                  {food.containsAllergens.map((id, i) => (
+                                    <span key={`card-contains-${id}-${i}`} className="px-2 py-0.5 bg-red-50 text-red-700 border border-red-100 rounded-md text-[9px] font-black leading-tight max-w-full truncate">
                                       {getAllergenDisplayNameHe(id, allergens)}
                                     </span>
                                   ))}
@@ -6192,8 +6238,8 @@ function App() {
                               {food.mayContainAllergens && food.mayContainAllergens.length > 0 && (
                                 <div className="flex flex-wrap items-center gap-1">
                                   <span className="text-[10px] font-black text-amber-700 shrink-0">עלול להכיל:</span>
-                                  {food.mayContainAllergens.map(id => (
-                                    <span key={`card-may-${id}`} className="px-2 py-0.5 bg-amber-50 text-amber-700 border border-amber-100 rounded-md text-[9px] font-black leading-tight max-w-full truncate">
+                                  {food.mayContainAllergens.map((id, i) => (
+                                    <span key={`card-may-${id}-${i}`} className="px-2 py-0.5 bg-amber-50 text-amber-700 border border-amber-100 rounded-md text-[9px] font-black leading-tight max-w-full truncate">
                                       {getAllergenDisplayNameHe(id, allergens)}
                                     </span>
                                   ))}
@@ -8081,6 +8127,7 @@ function App() {
                           <h3 className="text-lg font-black text-stone-900">ייבוא מהיר ממפרט רכיב</h3>
                         </div>
                         <PdfSpecUploader 
+                          isAdmin={isAdmin}
                           onParsed={async (parsedData) => {
                             if (parsedData.aliases?.he) {
                               setAliasesText(parsedData.aliases.he.join(', '));
@@ -8089,8 +8136,8 @@ function App() {
                             }
                             
                             // Process unmatched contains and may contain allergens
-                            const newlyCreatedContainsIds = await processUnmatchedAllergens(parsedData.unmatchedContainsAllergens || []);
-                            const newlyCreatedMayContainIds = await processUnmatchedAllergens(parsedData.unmatchedMayContainAllergens || []);
+                            const newlyCreatedContainsIds = await processUnmatchedAllergens([...(parsedData.unmatchedContainsAllergens || []), ...(parsedData.allergens_info?.contains || [])]);
+                            const newlyCreatedMayContainIds = await processUnmatchedAllergens([...(parsedData.unmatchedMayContainAllergens || []), ...(parsedData.allergens_info?.may_contain || [])]);
                             
                             setFormData(prev => {
                               const updatedNutrients = { ...prev.nutrients };
@@ -8121,11 +8168,18 @@ function App() {
                                 description: parsedData.descriptionHe || prev.descriptionHe,
                                 ingredientsText: parsedData.ingredientsText || prev.ingredientsText,
                                 countryOfOrigin: parsedData.countryOfOrigin || prev.countryOfOrigin,
-                                shelfLifeDuration: parsedData.shelfLifeDuration || prev.shelfLifeDuration,
-                                shelfLifeUnit: parsedData.shelfLifeUnit || prev.shelfLifeUnit || 'days',
+                                shelfLifeDuration: parsedData.shelfLifeDuration || parsedData.shelf_life?.duration || prev.shelfLifeDuration,
+                                shelfLifeUnit: parsedData.shelfLifeUnit || parsedData.shelf_life?.unit || prev.shelfLifeUnit || 'days',
                                 containsAllergens: finalContains,
                                 mayContainAllergens: finalMayContain,
-                                foodDeclarations: parsedData.foodDeclarations || prev.foodDeclarations,
+
+                                 foodDeclarations: [
+                                   ...(parsedData.foodDeclarations || prev.foodDeclarations || []),
+                                   parsedData.storageConditions ? `אחסון: ${parsedData.storageConditions}` : null,
+                                   parsedData.shelfLifeDuration !== null && parsedData.shelfLifeDuration !== undefined && parsedData.shelfLifeUnit ? `חיי מדף: ${parsedData.shelfLifeDuration} ${parsedData.shelfLifeUnit}` : null
+                                 ].filter(Boolean) as string[],
+                                 subIngredients: (parsedData.subIngredients || parsedData.sub_ingredients || (Array.isArray(parsedData.ingredients) ? parsedData.ingredients.map(i => typeof i === 'string' ? {nameHe: i, foodId: `custom-${i}-${Date.now()}`, weightPer100g: 0, percentage: 0, showOnLabel: true} : i) : []) || prev.subIngredients || []),
+                                 storageConditions: parsedData.storageConditions || prev.storageConditions,
                                 manufacturerSupplier: parsedData.manufacturerSupplier || prev.manufacturerSupplier,
                                 manufacturerRawMaterialName: parsedData.manufacturerRawMaterialName || prev.manufacturerRawMaterialName,
                                 manufacturerSku: parsedData.manufacturerSku || prev.manufacturerSku,
@@ -8374,127 +8428,87 @@ function App() {
                       </div>
 
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-8 bg-stone-50 p-6 rounded-[2rem] border border-stone-100">
-                        {/* Contains */}
+                        {/* Combined Allergens List */}
                         <div className="space-y-4">
                           <div className="flex items-center gap-2 px-1">
-                            <AlertTriangle className="w-4 h-4 text-red-600" />
-                            <h4 className="text-sm font-black text-stone-700 uppercase tracking-widest">מכיל</h4>
+                            <AlertTriangle className="w-4 h-4 text-stone-600" />
+                            <h4 className="text-sm font-black text-stone-700 uppercase tracking-widest">בחירת אלרגנים</h4>
                           </div>
-                          <div style={{ direction: 'ltr' }} className="max-h-[300px] overflow-y-auto pl-2 pr-1">
-                            <div style={{ direction: 'rtl' }} className="grid grid-cols-1 gap-2">
-                              {(() => {
-                                const seenIds = new Set();
-                                return expandedAllergens.filter(a => {
-                                  if (!a.id || seenIds.has(a.id)) return false;
-                                  seenIds.add(a.id);
-                                  return true;
-                                });
-                              })().map((allergen, index) => (
-                                <label 
-                                  key={`contains-${allergen.id || index}`}
-                                  className={`flex items-center gap-3 p-3 rounded-xl border-2 transition-all cursor-pointer ${
-                                    formData.containsAllergens.includes(allergen.id!)
-                                      ? 'bg-red-50 border-red-200'
-                                      : 'bg-white border-transparent hover:border-stone-200'
-                                  }`}
-                                >
-                                  <input
-                                    type="checkbox"
-                                    checked={formData.containsAllergens.includes(allergen.id!)}
-                                    onChange={() => {
-                                      const nextContains = [...formData.containsAllergens];
-                                      let nextMayContain = [...formData.mayContainAllergens];
-                                      
-                                      if (nextContains.includes(allergen.id!)) {
-                                        nextContains.splice(nextContains.indexOf(allergen.id!), 1);
-                                      } else {
-                                        nextContains.push(allergen.id!);
-                                        // Remove from May Contain if it exists there
-                                        nextMayContain = nextMayContain.filter(id => id !== allergen.id);
-                                      }
-                                      
-                                      setFormData(prev => ({ 
-                                        ...prev, 
-                                        containsAllergens: nextContains,
-                                        mayContainAllergens: nextMayContain 
-                                      }));
-                                    }}
-                                    className="w-5 h-5 rounded border-stone-300 text-red-600 focus:ring-red-500"
-                                  />
-                                  <div className="flex flex-col">
-                                    <span className="text-sm font-bold text-stone-900 leading-none">{allergen.name_he}</span>
-                                    <span className="text-[10px] text-stone-400 font-bold uppercase mt-1">{allergen.name_en}</span>
-                                    {allergen.id && allergen.id.startsWith('custom-allergen-') && (
-                                      <span className="text-[8px] bg-red-100 text-red-800 font-black px-1.5 py-0.5 rounded-md mt-1 w-max">אלרגן מותאם</span>
-                                    )}
-                                  </div>
-                                </label>
-                              ))}
-                            </div>
-                          </div>
-                        </div>
+                          <div className="grid grid-cols-1 gap-2">
+                            {(() => {
+                              const seenIds = new Set();
+                              return expandedAllergens.filter(a => {
+                                if (!a.id || seenIds.has(a.id)) return false;
+                                seenIds.add(a.id);
+                                return true;
+                              });
+                            })().map((allergen, index) => {
+                              const isContains = formData.containsAllergens.includes(allergen.id!);
+                              const isMayContain = formData.mayContainAllergens.includes(allergen.id!);
+                              const status = isContains ? 'contains' : isMayContain ? 'mayContain' : 'none';
 
-                        {/* May Contain */}
-                        <div className="space-y-4">
-                          <div className="flex items-center gap-2 px-1">
-                            <AlertCircle className="w-4 h-4 text-amber-600" />
-                            <h4 className="text-sm font-black text-stone-700 uppercase tracking-widest">עלול להכיל</h4>
-                          </div>
-                          <div style={{ direction: 'ltr' }} className="max-h-[300px] overflow-y-auto pl-2 pr-1">
-                            <div style={{ direction: 'rtl' }} className="grid grid-cols-1 gap-2">
-                              {(() => {
-                                const seenIds = new Set();
-                                return expandedAllergens.filter(a => {
-                                  if (!a.id || seenIds.has(a.id)) return false;
-                                  seenIds.add(a.id);
-                                  return true;
-                                });
-                              })().map((allergen, index) => (
-                                <label 
-                                  key={`may-${allergen.id || index}`}
-                                  className={`flex items-center gap-3 p-3 rounded-xl border-2 transition-all cursor-pointer ${
-                                    formData.mayContainAllergens.includes(allergen.id!)
-                                      ? 'bg-amber-50 border-amber-200'
-                                      : 'bg-white border-transparent hover:border-stone-200'
-                                  }`}
+                              const setStatus = (targetStatus: 'contains' | 'mayContain' | 'none') => {
+                                  let nextContains = formData.containsAllergens.filter(id => id !== allergen.id);
+                                  let nextMayContain = formData.mayContainAllergens.filter(id => id !== allergen.id);
+                                  
+                                  if (targetStatus === 'contains') {
+                                      nextContains.push(allergen.id!);
+                                  } else if (targetStatus === 'mayContain') {
+                                      nextMayContain.push(allergen.id!);
+                                  }
+                                  
+                                  setFormData(prev => ({ 
+                                      ...prev, 
+                                      containsAllergens: nextContains,
+                                      mayContainAllergens: nextMayContain 
+                                  }));
+                              };
+
+                              return (
+                                <div 
+                                  key={`allergen-edit-${allergen.id || index}`}
+                                  className="flex items-center justify-between p-3 rounded-xl border border-stone-200 bg-white"
                                 >
-                                  <input
-                                    type="checkbox"
-                                    checked={formData.mayContainAllergens.includes(allergen.id!)}
-                                    onChange={() => {
-                                      const nextMayContain = [...formData.mayContainAllergens];
-                                      let nextContains = [...formData.containsAllergens];
-                                      
-                                      if (nextMayContain.includes(allergen.id!)) {
-                                        nextMayContain.splice(nextMayContain.indexOf(allergen.id!), 1);
-                                      } else {
-                                        if (nextContains.includes(allergen.id!)) {
-                                          alert(`האלרגן "${allergen.name_he}" כבר קיים ברשימת מכיל, לכן לא ניתן לסמן אותו גם בעלול להכיל.`);
-                                          return;
-                                        }
-                                        nextMayContain.push(allergen.id!);
-                                        // Remove from Contains if it exists there
-                                        nextContains = nextContains.filter(id => id !== allergen.id);
-                                      }
-                                      
-                                      setFormData(prev => ({ 
-                                        ...prev, 
-                                        containsAllergens: nextContains,
-                                        mayContainAllergens: nextMayContain 
-                                      }));
-                                    }}
-                                    className="w-5 h-5 rounded border-stone-300 text-amber-600 focus:ring-amber-500"
-                                  />
-                                  <div className="flex flex-col">
-                                    <span className="text-sm font-bold text-stone-900 leading-none">{allergen.name_he}</span>
-                                    <span className="text-[10px] text-stone-400 font-bold uppercase mt-1">{allergen.name_en}</span>
-                                    {allergen.id && allergen.id.startsWith('custom-allergen-') && (
-                                      <span className="text-[8px] bg-amber-100 text-amber-800 font-black px-1.5 py-0.5 rounded-md mt-1 w-max">אלרגן מותאם</span>
-                                    )}
-                                  </div>
-                                </label>
-                              ))}
-                            </div>
+                                    <div className="flex flex-col">
+                                      <span className="text-sm font-bold text-stone-900 leading-none">{allergen.name_he}</span>
+                                      <span className="text-[10px] text-stone-400 font-bold uppercase mt-1">{allergen.name_en}</span>
+                                      {allergen.id && allergen.id.startsWith('custom-allergen-') && (
+                                        <span className="text-[8px] bg-stone-100 text-stone-600 font-black px-1.5 py-0.5 rounded-md mt-1 w-max">אלרגן מותאם</span>
+                                      )}
+                                    </div>
+                                    
+                                    <div className="flex gap-1.5">
+                                        <button 
+                                            type="button"
+                                            onClick={() => setStatus('contains')}
+                                            className={`text-[10px] font-black px-3 py-1.5 rounded-lg transition-all ${
+                                                status === 'contains' ? 'bg-red-600 text-white' : 'bg-stone-100 text-stone-600 hover:bg-stone-200'
+                                            }`}
+                                        >
+                                            מכיל
+                                        </button>
+                                        <button 
+                                            type="button"
+                                            onClick={() => setStatus('mayContain')}
+                                            className={`text-[10px] font-black px-3 py-1.5 rounded-lg transition-all ${
+                                                status === 'mayContain' ? 'bg-amber-500 text-white' : 'bg-stone-100 text-stone-600 hover:bg-stone-200'
+                                            }`}
+                                        >
+                                            עלול
+                                        </button>
+                                        <button 
+                                            type="button"
+                                            onClick={() => setStatus('none')}
+                                            className={`text-[10px] font-black px-3 py-1.5 rounded-lg transition-all ${
+                                                status === 'none' ? 'bg-emerald-600 text-white' : 'bg-stone-100 text-stone-600 hover:bg-stone-200'
+                                            }`}
+                                        >
+                                            ללא
+                                        </button>
+                                    </div>
+                                </div>
+                              );
+                            })}
                           </div>
                         </div>
                       </div>
@@ -8863,7 +8877,7 @@ function App() {
 
                       <div className="space-y-3">
                         {formData.subIngredients.map((sub, idx) => (
-                          <div key={`form-sub-${idx}-${sub.id || sub.foodId || 'new'}`} className="flex items-center gap-4 p-4 bg-stone-50 rounded-2xl border border-stone-100">
+                          <div key={`main-form-sub-${idx}-${sub.id || sub.foodId || 'new'}`} className="flex items-center gap-4 p-4 bg-stone-50 rounded-2xl border border-stone-100">
                             <div className="flex-1">
                               <p className="font-bold text-stone-900">{sub.nameHe}</p>
                               <p className="text-[10px] text-stone-400 font-semibold">תת-רכיב</p>
@@ -8966,6 +8980,7 @@ function App() {
                               יצרן: {editingFood.brand}
                             </span>
                           )}
+                          {console.log('editingFood countryOfOrigin:', editingFood?.countryOfOrigin)}
                           {editingFood?.countryOfOrigin?.trim() && (
                             <span className="px-4 py-2 bg-orange-50 text-orange-700 rounded-xl text-xs font-black uppercase tracking-widest border border-orange-100 flex items-center gap-1.5">
                               <Globe className="w-3.5 h-3.5 text-orange-500" />
@@ -9116,7 +9131,7 @@ function App() {
                                   </span>
                                   <div className="flex flex-wrap gap-1">
                                     {editingFood.foodDeclarations.map((val, idx) => (
-                                      <span key={idx} className="px-2 py-1 bg-blue-50 border border-blue-150/50 rounded-lg font-black text-blue-800">
+                                      <span key={`declaration-${val}-${idx}`} className="px-2 py-1 bg-blue-50 border border-blue-150/50 rounded-lg font-black text-blue-800">
                                         {val}
                                       </span>
                                     ))}
@@ -9472,6 +9487,7 @@ function App() {
                           <h3 className="text-lg font-black text-stone-900 text-right">ייבוא מהיר ממפרט רכיב</h3>
                         </div>
                         <PdfSpecUploader 
+                          isAdmin={isAdmin}
                           onParsed={async (parsedData) => {
                             if (parsedData.aliases?.he) {
                               setAliasesText(parsedData.aliases.he.join(', '));
@@ -9480,8 +9496,8 @@ function App() {
                             }
                             
                             // Process unmatched contains and may contain allergens
-                            const newlyCreatedContainsIds = await processUnmatchedAllergens(parsedData.unmatchedContainsAllergens || []);
-                            const newlyCreatedMayContainIds = await processUnmatchedAllergens(parsedData.unmatchedMayContainAllergens || []);
+                            const newlyCreatedContainsIds = await processUnmatchedAllergens([...(parsedData.unmatchedContainsAllergens || []), ...(parsedData.allergens_info?.contains || [])]);
+                            const newlyCreatedMayContainIds = await processUnmatchedAllergens([...(parsedData.unmatchedMayContainAllergens || []), ...(parsedData.allergens_info?.may_contain || [])]);
                             
                             setFormData(prev => {
                               const updatedNutrients = { ...prev.nutrients };
@@ -9512,11 +9528,18 @@ function App() {
                                 description: parsedData.descriptionHe || prev.descriptionHe,
                                 ingredientsText: parsedData.ingredientsText || prev.ingredientsText,
                                 countryOfOrigin: parsedData.countryOfOrigin || prev.countryOfOrigin,
-                                shelfLifeDuration: parsedData.shelfLifeDuration || prev.shelfLifeDuration,
-                                shelfLifeUnit: parsedData.shelfLifeUnit || prev.shelfLifeUnit || 'days',
+                                shelfLifeDuration: parsedData.shelfLifeDuration || parsedData.shelf_life?.duration || prev.shelfLifeDuration,
+                                shelfLifeUnit: parsedData.shelfLifeUnit || parsedData.shelf_life?.unit || prev.shelfLifeUnit || 'days',
                                 containsAllergens: finalContains,
                                 mayContainAllergens: finalMayContain,
-                                foodDeclarations: parsedData.foodDeclarations || prev.foodDeclarations,
+
+                                 foodDeclarations: [
+                                   ...(parsedData.foodDeclarations || prev.foodDeclarations || []),
+                                   parsedData.storageConditions ? `אחסון: ${parsedData.storageConditions}` : null,
+                                   parsedData.shelfLifeDuration !== null && parsedData.shelfLifeDuration !== undefined && parsedData.shelfLifeUnit ? `חיי מדף: ${parsedData.shelfLifeDuration} ${parsedData.shelfLifeUnit}` : null
+                                 ].filter(Boolean) as string[],
+                                 subIngredients: (parsedData.subIngredients || parsedData.sub_ingredients || (Array.isArray(parsedData.ingredients) ? parsedData.ingredients.map(i => typeof i === 'string' ? {nameHe: i, foodId: `custom-${i}-${Date.now()}`, weightPer100g: 0, percentage: 0, showOnLabel: true} : i) : []) || prev.subIngredients || []),
+                                 storageConditions: parsedData.storageConditions || prev.storageConditions,
                                 manufacturerSupplier: parsedData.manufacturerSupplier || prev.manufacturerSupplier,
                                 manufacturerRawMaterialName: parsedData.manufacturerRawMaterialName || prev.manufacturerRawMaterialName,
                                 manufacturerSku: parsedData.manufacturerSku || prev.manufacturerSku,
@@ -9765,129 +9788,90 @@ function App() {
                       </div>
 
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-8 bg-stone-50 p-6 rounded-[2rem] border border-stone-100">
-                        {/* Contains */}
+                        {/* Combined Allergens List */}
                         <div className="space-y-4">
                           <div className="flex items-center gap-2 px-1">
-                            <AlertTriangle className="w-4 h-4 text-red-600" />
-                            <h4 className="text-sm font-black text-stone-700 uppercase tracking-widest">מכיל</h4>
+                            <AlertTriangle className="w-4 h-4 text-stone-600" />
+                            <h4 className="text-sm font-black text-stone-700 uppercase tracking-widest">בחירת אלרגנים</h4>
                           </div>
-                          <div style={{ direction: 'ltr' }} className="max-h-[300px] overflow-y-auto pl-2 pr-1">
-                            <div style={{ direction: 'rtl' }} className="grid grid-cols-1 gap-2">
-                              {(() => {
-                                const seenIds = new Set();
-                                return expandedAllergens.filter(a => {
-                                  if (!a.id || seenIds.has(a.id)) return false;
-                                  seenIds.add(a.id);
-                                  return true;
-                                });
-                              })().map((allergen, index) => (
-                                <label 
-                                  key={`contains-${allergen.id || index}`}
-                                  className={`flex items-center gap-3 p-3 rounded-xl border-2 transition-all cursor-pointer ${
-                                    formData.containsAllergens.includes(allergen.id!)
-                                      ? 'bg-red-50 border-red-200'
-                                      : 'bg-white border-transparent hover:border-stone-200'
-                                  }`}
+                          <div className="grid grid-cols-1 gap-2">
+                            {(() => {
+                              const seenIds = new Set();
+                              return expandedAllergens.filter(a => {
+                                if (!a.id || seenIds.has(a.id)) return false;
+                                seenIds.add(a.id);
+                                return true;
+                              });
+                            })().map((allergen, index) => {
+                              const isContains = formData.containsAllergens.includes(allergen.id!);
+                              const isMayContain = formData.mayContainAllergens.includes(allergen.id!);
+                              const status = isContains ? 'contains' : isMayContain ? 'mayContain' : 'none';
+
+                              const setStatus = (targetStatus: 'contains' | 'mayContain' | 'none') => {
+                                  let nextContains = formData.containsAllergens.filter(id => id !== allergen.id);
+                                  let nextMayContain = formData.mayContainAllergens.filter(id => id !== allergen.id);
+                                  
+                                  if (targetStatus === 'contains') {
+                                      nextContains.push(allergen.id!);
+                                  } else if (targetStatus === 'mayContain') {
+                                      nextMayContain.push(allergen.id!);
+                                  }
+                                  
+                                  setFormData(prev => ({ 
+                                      ...prev, 
+                                      containsAllergens: nextContains,
+                                      mayContainAllergens: nextMayContain 
+                                  }));
+                              };
+
+                              return (
+                                <div 
+                                  key={`allergen-edit-${allergen.id || index}`}
+                                  className="flex items-center justify-between p-3 rounded-xl border border-stone-200 bg-white"
                                 >
-                                  <input
-                                    type="checkbox"
-                                    checked={formData.containsAllergens.includes(allergen.id!)}
-                                    onChange={() => {
-                                      const nextContains = [...formData.containsAllergens];
-                                      let nextMayContain = [...formData.mayContainAllergens];
-                                      
-                                      if (nextContains.includes(allergen.id!)) {
-                                        nextContains.splice(nextContains.indexOf(allergen.id!), 1);
-                                      } else {
-                                        nextContains.push(allergen.id!);
-                                        // Remove from May Contain if it exists there
-                                        nextMayContain = nextMayContain.filter(id => id !== allergen.id);
-                                      }
-                                      
-                                      setFormData(prev => ({ 
-                                        ...prev, 
-                                        containsAllergens: nextContains,
-                                        mayContainAllergens: nextMayContain 
-                                      }));
-                                    }}
-                                    className="w-5 h-5 rounded border-stone-300 text-red-600 focus:ring-red-500"
-                                  />
-                                  <div className="flex flex-col">
-                                    <span className="text-sm font-bold text-stone-900 leading-none">{allergen.name_he}</span>
-                                    <span className="text-[10px] text-stone-400 font-bold uppercase mt-1">{allergen.name_en}</span>
-                                    {allergen.id && allergen.id.startsWith('custom-allergen-') && (
-                                      <span className="text-[8px] bg-red-100 text-red-800 font-black px-1.5 py-0.5 rounded-md mt-1 w-max">אלרגן מותאם</span>
-                                    )}
-                                  </div>
-                                </label>
-                              ))}
-                            </div>
+                                    <div className="flex flex-col">
+                                      <span className="text-sm font-bold text-stone-900 leading-none">{allergen.name_he}</span>
+                                      <span className="text-[10px] text-stone-400 font-bold uppercase mt-1">{allergen.name_en}</span>
+                                      {allergen.id && allergen.id.startsWith('custom-allergen-') && (
+                                        <span className="text-[8px] bg-stone-100 text-stone-600 font-black px-1.5 py-0.5 rounded-md mt-1 w-max">אלרגן מותאם</span>
+                                      )}
+                                    </div>
+                                    
+                                    <div className="flex gap-1.5">
+                                        <button 
+                                            type="button"
+                                            onClick={() => setStatus('contains')}
+                                            className={`text-[10px] font-black px-3 py-1.5 rounded-lg transition-all ${
+                                                status === 'contains' ? 'bg-red-600 text-white' : 'bg-stone-100 text-stone-600 hover:bg-stone-200'
+                                            }`}
+                                        >
+                                            מכיל
+                                        </button>
+                                        <button 
+                                            type="button"
+                                            onClick={() => setStatus('mayContain')}
+                                            className={`text-[10px] font-black px-3 py-1.5 rounded-lg transition-all ${
+                                                status === 'mayContain' ? 'bg-amber-500 text-white' : 'bg-stone-100 text-stone-600 hover:bg-stone-200'
+                                            }`}
+                                        >
+                                            עלול
+                                        </button>
+                                        <button 
+                                            type="button"
+                                            onClick={() => setStatus('none')}
+                                            className={`text-[10px] font-black px-3 py-1.5 rounded-lg transition-all ${
+                                                status === 'none' ? 'bg-emerald-600 text-white' : 'bg-stone-100 text-stone-600 hover:bg-stone-200'
+                                            }`}
+                                        >
+                                            ללא
+                                        </button>
+                                    </div>
+                                </div>
+                              );
+                            })}
                           </div>
                         </div>
 
-                        {/* May Contain */}
-                        <div className="space-y-4">
-                          <div className="flex items-center gap-2 px-1">
-                            <AlertCircle className="w-4 h-4 text-amber-600" />
-                            <h4 className="text-sm font-black text-stone-700 uppercase tracking-widest">עלול להכיל</h4>
-                          </div>
-                          <div style={{ direction: 'ltr' }} className="max-h-[300px] overflow-y-auto pl-2 pr-1">
-                            <div style={{ direction: 'rtl' }} className="grid grid-cols-1 gap-2">
-                              {(() => {
-                                const seenIds = new Set();
-                                return expandedAllergens.filter(a => {
-                                  if (!a.id || seenIds.has(a.id)) return false;
-                                  seenIds.add(a.id);
-                                  return true;
-                                });
-                              })().map((allergen, index) => (
-                                <label 
-                                  key={`may-${allergen.id || index}`}
-                                  className={`flex items-center gap-3 p-3 rounded-xl border-2 transition-all cursor-pointer ${
-                                    formData.mayContainAllergens.includes(allergen.id!)
-                                      ? 'bg-amber-50 border-amber-200'
-                                      : 'bg-white border-transparent hover:border-stone-200'
-                                  }`}
-                                >
-                                  <input
-                                    type="checkbox"
-                                    checked={formData.mayContainAllergens.includes(allergen.id!)}
-                                    onChange={() => {
-                                      const nextMayContain = [...formData.mayContainAllergens];
-                                      let nextContains = [...formData.containsAllergens];
-                                      
-                                      if (nextMayContain.includes(allergen.id!)) {
-                                        nextMayContain.splice(nextMayContain.indexOf(allergen.id!), 1);
-                                      } else {
-                                        if (nextContains.includes(allergen.id!)) {
-                                          alert(`האלרגן "${allergen.name_he}" כבר קיים ברשימת מכיל, לכן לא ניתן לסמן אותו גם בעלול להכיל.`);
-                                          return;
-                                        }
-                                        nextMayContain.push(allergen.id!);
-                                        // Remove from Contains if it exists there
-                                        nextContains = nextContains.filter(id => id !== allergen.id);
-                                      }
-                                      
-                                      setFormData(prev => ({ 
-                                        ...prev, 
-                                        containsAllergens: nextContains,
-                                        mayContainAllergens: nextMayContain 
-                                      }));
-                                    }}
-                                    className="w-5 h-5 rounded border-stone-300 text-amber-600 focus:ring-amber-500"
-                                  />
-                                  <div className="flex flex-col">
-                                    <span className="text-sm font-bold text-stone-900 leading-none">{allergen.name_he}</span>
-                                    <span className="text-[10px] text-stone-400 font-bold uppercase mt-1">{allergen.name_en}</span>
-                                    {allergen.id && allergen.id.startsWith('custom-allergen-') && (
-                                      <span className="text-[8px] bg-amber-100 text-amber-800 font-black px-1.5 py-0.5 rounded-md mt-1 w-max">אלרגן מותאם</span>
-                                    )}
-                                  </div>
-                                </label>
-                              ))}
-                            </div>
-                          </div>
-                        </div>
                       </div>
 
                       {/* Add missing allergen under the checkboxes */}
@@ -10254,7 +10238,7 @@ function App() {
 
                       <div className="space-y-3">
                         {formData.subIngredients.map((sub, idx) => (
-                          <div key={`form-sub-${idx}-${sub.id || sub.foodId || 'new'}`} className="flex items-center gap-4 p-4 bg-stone-50 rounded-2xl border border-stone-100">
+                          <div key={`edit-form-sub-${idx}-${sub.id || sub.foodId || 'new'}`} className="flex items-center gap-4 p-4 bg-stone-50 rounded-2xl border border-stone-100">
                             <div className="flex-1">
                               <p className="font-bold text-stone-900">{sub.nameHe}</p>
                               <p className="text-[10px] text-stone-400">תת-רכיב</p>
@@ -10507,7 +10491,7 @@ function App() {
                                   </span>
                                   <div className="flex flex-wrap gap-1">
                                     {editingFood.foodDeclarations.map((val, idx) => (
-                                      <span key={idx} className="px-2 py-1 bg-blue-50 border border-blue-150/50 rounded-lg font-black text-blue-800">
+                                      <span key={`declaration-${val}-${idx}`} className="px-2 py-1 bg-blue-50 border border-blue-150/50 rounded-lg font-black text-blue-800">
                                         {val}
                                       </span>
                                     ))}
