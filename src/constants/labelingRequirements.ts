@@ -1,5 +1,6 @@
 export interface LabelRequirement {
   priority: number;
+  code: string;
   item_he: string;
   item_en: string;
   unit: string;
@@ -23,6 +24,7 @@ export interface LabelRequirement {
 export const NUTRITION_LABELING_REQUIREMENTS: LabelRequirement[] = [
   {
     "priority": 1,
+    "code": "energy_kcal",
     "item_he": "אנרגיה",
     "item_en": "Energy (Calories)",
     "unit": "kcal",
@@ -44,6 +46,7 @@ export const NUTRITION_LABELING_REQUIREMENTS: LabelRequirement[] = [
   },
   {
     "priority": 2,
+    "code": "fat_g",
     "item_he": "סך השומנים",
     "item_en": "Total Fat",
     "unit": "g",
@@ -65,6 +68,7 @@ export const NUTRITION_LABELING_REQUIREMENTS: LabelRequirement[] = [
   },
   {
     "priority": 3,
+    "code": "saturated_fat_g",
     "item_he": "חומצות שומן רוויות",
     "item_en": "Saturated Fatty Acids",
     "unit": "g",
@@ -86,6 +90,7 @@ export const NUTRITION_LABELING_REQUIREMENTS: LabelRequirement[] = [
   },
   {
     "priority": 4,
+    "code": "trans_fat_g",
     "item_he": "חומצות שומן טראנס",
     "item_en": "Trans Fatty Acids",
     "unit": "g",
@@ -107,6 +112,7 @@ export const NUTRITION_LABELING_REQUIREMENTS: LabelRequirement[] = [
   },
   {
     "priority": 5,
+    "code": "cholesterol_mg",
     "item_he": "כולסטרול",
     "item_en": "Cholesterol",
     "unit": "mg",
@@ -128,6 +134,7 @@ export const NUTRITION_LABELING_REQUIREMENTS: LabelRequirement[] = [
   },
   {
     "priority": 6,
+    "code": "sodium_mg",
     "item_he": "נתרן",
     "item_en": "Sodium",
     "unit": "mg",
@@ -149,6 +156,7 @@ export const NUTRITION_LABELING_REQUIREMENTS: LabelRequirement[] = [
   },
   {
     "priority": 7,
+    "code": "carbs_g",
     "item_he": "סך הפחמימות",
     "item_en": "Total Carbohydrates",
     "unit": "g",
@@ -170,6 +178,7 @@ export const NUTRITION_LABELING_REQUIREMENTS: LabelRequirement[] = [
   },
   {
     "priority": 8,
+    "code": "sugars_g",
     "item_he": "סוכרים",
     "item_en": "Sugars",
     "unit": "g",
@@ -191,6 +200,7 @@ export const NUTRITION_LABELING_REQUIREMENTS: LabelRequirement[] = [
   },
   {
     "priority": 9,
+    "code": "sugar_teaspoons",
     "item_he": "כפיות סוכר",
     "item_en": "Teaspoons of Sugar",
     "unit": "teaspoons",
@@ -212,6 +222,7 @@ export const NUTRITION_LABELING_REQUIREMENTS: LabelRequirement[] = [
   },
   {
     "priority": 10,
+    "code": "sugar_alcohols_g",
     "item_he": "רב-כהליים",
     "item_en": "Polyols",
     "unit": "g",
@@ -233,6 +244,7 @@ export const NUTRITION_LABELING_REQUIREMENTS: LabelRequirement[] = [
   },
   {
     "priority": 11,
+    "code": "starch_g",
     "item_he": "עמילנים",
     "item_en": "Starches",
     "unit": "g",
@@ -254,6 +266,7 @@ export const NUTRITION_LABELING_REQUIREMENTS: LabelRequirement[] = [
   },
   {
     "priority": 12,
+    "code": "fiber_g",
     "item_he": "סיבים תזונתיים",
     "item_en": "Dietary Fiber",
     "unit": "g",
@@ -275,6 +288,7 @@ export const NUTRITION_LABELING_REQUIREMENTS: LabelRequirement[] = [
   },
   {
     "priority": 13,
+    "code": "protein_g",
     "item_he": "חלבונים",
     "item_en": "Proteins",
     "unit": "g",
@@ -296,6 +310,7 @@ export const NUTRITION_LABELING_REQUIREMENTS: LabelRequirement[] = [
   },
   {
     "priority": 14,
+    "code": "vitamins_minerals",
     "item_he": "ויטמינים ומינרלים",
     "item_en": "Vitamins and Minerals",
     "unit": "various",

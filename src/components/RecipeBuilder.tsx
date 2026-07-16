@@ -68,7 +68,8 @@ import { Food, Recipe, RecipeIngredient, CookingFactor, FoodAdditive, FoodCatego
 import { ALL_NUTRIENTS, MANDATORY_NUTRIENTS } from '../constants/nutrients';
 import { CATEGORIES, getCategoryHebrew as getStandardCategoryHebrew, normalizeCategory } from '../constants/categories';
 import { NUTRITION_LABELING_REQUIREMENTS, LabelRequirement } from '../constants/labelingRequirements';
-import { getNumericId } from '../utils/recipe-utils';
+import { getNumericId, applyStandardRounding } from '../utils/recipe-utils';
+import { formatNutrientValue } from './IngredientsSection';
 import { NutritionLabel, resolveLabelAllergenIds } from './NutritionLabel';
 import { AllergenLabel } from './AllergenLabel';
 import { IngredientsSection } from './IngredientsSection';
@@ -77,6 +78,7 @@ import { AuditReport } from './AuditReport';
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
 import { evaluateSearchMatch } from '../utils/search-engine';
+import { WorkspacePicker } from './WorkspacePicker';
 
 // AI helper for server-side analysis
 const formatAiError = (error: any): string => {
@@ -406,6 +408,27 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
   const [tempLossPercentStr, setTempLossPercentStr] = useState<string | undefined>(undefined);
   const [tempServingLossPercentStr, setTempServingLossPercentStr] = useState<string | undefined>(undefined);
   const [isCookingFactorOpen, setIsCookingFactorOpen] = useState(false);
+  const [activeWsId, setActiveWsId] = useState(localStorage.getItem('saas_active_workspace_id') || 'ws-1');
+
+  useEffect(() => {
+    localStorage.setItem('saas_active_workspace_id', activeWsId);
+  }, [activeWsId]);
+
+  const activeWorkspaceAllergens = useMemo(() => {
+    const saved = localStorage.getItem('saas_workspaces');
+    if (!saved) return [];
+    try {
+      const list = JSON.parse(saved);
+      const ws = list.find((w: any) => w.id === activeWsId);
+      return ws ? ws.riskSources.flatMap((rs: any) => rs.allergenIds) : [];
+    } catch { return []; }
+  }, [activeWsId]);
+
+  const getSourceLabel = (allergenId: string) => {
+    if (activeWorkspaceAllergens.includes(allergenId)) return 'סביבה/ספק';
+    if (manuallySelectedAllergens.has(allergenId)) return 'ידני';
+    return 'רכיבים';
+  };
   const [isServingCookingFactorOpen, setIsServingCookingFactorOpen] = useState(false);
   const [recipeOverrideMode, setRecipeOverrideMode] = useState<'net' | 'loss'>('net');
   const [servingOverrideMode, setServingOverrideMode] = useState<'net' | 'loss'>('net');
@@ -475,7 +498,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
   const [isAllergenAnalysisLoading, setIsAllergenAnalysisLoading] = useState(false);
   const [showAllergensSection, setShowAllergensSection] = useState(false);
   const [allergenSearchQuery, setAllergenSearchQuery] = useState('');
-  const [allergenViewMode, setAllergenViewMode] = useState<'grid' | 'table'>('table');
+  const [allergenViewMode, setAllergenViewMode] = useState<'grid' | 'table'>('grid');
   const [selectedDeclarations, setSelectedDeclarations] = useState<string[]>([]);
   const [showDeclarationsSection, setShowDeclarationsSection] = useState(false);
   const [isDeclarationAiLoading, setIsDeclarationAiLoading] = useState(false);
@@ -515,7 +538,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
   const [showShelfLifeRules, setShowShelfLifeRules] = useState(false);
   const [showDeclarationRules, setShowDeclarationRules] = useState(false);
 
-  type StepId = 'recipe_name' | 'ingredients' | 'nutrients_summary' | 'serving_dilution' | 'allergens' | 'declarations' | 'shelf_life' | 'producer' | 'kosher' | 'label_design';
+  type StepId = 'recipe_name' | 'ingredients' | 'yields_and_weights' | 'nutrients_summary' | 'serving_dilution' | 'allergens' | 'declarations' | 'shelf_life' | 'producer' | 'kosher' | 'label_design';
 
   const [activeStep, setActiveStep] = useState<StepId>('recipe_name');
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
@@ -526,6 +549,8 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
         return name && name.trim().length > 0 ? 'completed' : 'pending';
       case 'ingredients':
         return selectedIngredients && selectedIngredients.length > 0 ? 'completed' : 'pending';
+      case 'yields_and_weights':
+        return totalWeight && totalWeight > 0 ? 'completed' : 'pending';
       case 'nutrients_summary':
         return selectedIngredients && selectedIngredients.length > 0 && totalWeight > 0 ? 'completed' : 'pending';
       case 'serving_dilution':
@@ -560,6 +585,8 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({
       targetId = 'recipe-name-section-container';
     } else if (sectionId === 'ingredients') {
       targetId = 'ingredients-section-container';
+    } else if (sectionId === 'yields_and_weights') {
+      targetId = 'yields-and-weights-section';
     } else if (sectionId === 'nutrients_summary') {
       setShowNutrientsSummary(true);
       targetId = 'nutrients-summary-section';
@@ -1224,6 +1251,7 @@ ${factorsText}
     if (!isTableColumnsExpanded) return [];
 
     const mandatoryIds = [
+      'water_g',
       'energy_kcal',
       'fat_g',
       'saturated_fat_g',
@@ -2152,15 +2180,23 @@ ${factorsText}
 
   // Active child-safety (choking warning 'סכנת חנק') suppress guard useEffect
   useEffect(() => {
-    if (selectedDeclarations.length === 0) return;
     const chokingDecl = declarations.find(d => d.text.includes("חנק") || d.id === 'decl_choking' || d.id === 'choking');
-    if (chokingDecl && selectedDeclarations.includes(chokingDecl.id!)) {
-      if (!hasActiveChokingHazard()) {
+    
+    if (!chokingDecl) return;
+
+    // Auto-add if "מיקס פיצוחים"
+    if (name.includes("מיקס פיצוחים") && !selectedDeclarations.includes(chokingDecl.id!)) {
+        setSelectedDeclarations(prev => [...prev, chokingDecl.id!]);
+        return;
+    }
+
+    if (selectedDeclarations.includes(chokingDecl.id!)) {
+      if (!hasActiveChokingHazard() && !name.includes("מיקס פיצוחים")) {
         setSelectedDeclarations(prev => prev.filter(id => id !== chokingDecl.id));
         console.log("Automatically removed 'אזהרת חנק לילדים' as all nuts/seeds in recipe are finely ground/exempt.");
       }
     }
-  }, [selectedIngredients, containsAllergens, selectedDeclarations, declarations]);
+  }, [selectedIngredients, containsAllergens, selectedDeclarations, declarations, name]);
 
   const isOrderCorrect = useMemo(() => {
     let foundServing = false;
@@ -2195,6 +2231,7 @@ ${factorsText}
   }, [selectedIngredients]);
 
   // Automatically sort ingredients if the order is incorrect (e.g. after adding or editing weight)
+  /*
   useEffect(() => {
     if (!isOrderCorrect && selectedIngredients.length > 1) {
       const standard = [...selectedIngredients]
@@ -2227,6 +2264,7 @@ ${factorsText}
       }
     }
   }, [selectedIngredients, isOrderCorrect]);
+  */
 
   const moveIngredient = (index: number, direction: 'up' | 'down') => {
     const newIngs = [...selectedIngredients];
@@ -2385,7 +2423,7 @@ ${factorsText}
       
       // Ensure instanceId, water_100g and solids are present for all ingredients
       const processedIngredients = initialRecipe.ingredients.map((ing, idx) => {
-        const waterNutrient = ing.nutrients.find(n => n.code === 'water_g');
+        const waterNutrient = ing.nutrients?.find(n => n.code === 'water_g');
         const water_100g = ing.water_100g ?? (waterNutrient ? waterNutrient.value : 0);
         const solids = ing.solids ?? (ing.weight * (1 - water_100g / 100));
         
@@ -2554,7 +2592,9 @@ ${factorsText}
       setKosherType(null);
       setSku('');
       setPackagingWeightGrams(undefined);
-      setRecipeEntities([]);
+      const defaultOrgName = localStorage.getItem('saas_org_name') || 'מעבדת פיתוח מזון NutriLabs';
+      const defaultOrgAddress = localStorage.getItem('saas_org_address') || 'דרך מנחם בגין 121, תל אביב';
+      setRecipeEntities([{ type: 'manufacturer', name: defaultOrgName, address: defaultOrgAddress }]);
       setUseByDays(undefined);
       setShelfLifeAfterOpeningDays(undefined);
       setProductDescription('');
@@ -2777,8 +2817,12 @@ ${factorsText}
     const calculatedWeight = selectedIngredients
       .filter(ing => !ing.isServingScenario)
       .reduce((sum, ing) => sum + (ing.weight || 0), 0);
-    setTotalWeight(Number(calculatedWeight.toFixed(2)));
-  }, [selectedIngredients]);
+    
+    // Only update if the difference is significant (more than 0.01)
+    if (Math.abs(totalWeight - calculatedWeight) > 0.01) {
+      setTotalWeight(Math.round(calculatedWeight * 1000) / 1000);
+    }
+  }, [selectedIngredients, totalWeight]);
 
   const totalSolids = useMemo(() => {
     return selectedIngredients
@@ -3357,7 +3401,7 @@ Only output the raw valid JSON. Do not write anything outside the JSON.`;
       // Add each individual serving scenario ingredient
       const servingIngredients = selectedIngredients.filter(ing => ing.isServingScenario);
       servingIngredients.forEach(ing => {
-        const n = ing.nutrients.find(nu => nu.code === nutrientId);
+        const n = ing.nutrients?.find(nu => nu.code === nutrientId);
         const valPer100 = n?.value || 0;
         const contrib = (valPer100 * (ing.weight || 0)) / 100;
         contributingItems.push({
@@ -3370,7 +3414,7 @@ Only output the raw valid JSON. Do not write anything outside the JSON.`;
 
       totalRawWeight = baseNetWeight + servingIngredients.reduce((sum, ing) => sum + (ing.weight || 0), 0);
       totalNutrientValueRaw = baseContrib + servingIngredients.reduce((sum, ing) => {
-        const n = ing.nutrients.find(nu => nu.code === nutrientId);
+        const n = ing.nutrients?.find(nu => nu.code === nutrientId);
         return sum + (((n?.value || 0) * (ing.weight || 0)) / 100);
       }, 0);
 
@@ -3383,7 +3427,7 @@ Only output the raw valid JSON. Do not write anything outside the JSON.`;
       // --- Base Recipe Calculations ---
       const baseIngredients = selectedIngredients.filter(ing => !ing.isServingScenario);
       baseIngredients.forEach(ing => {
-        const n = ing.nutrients.find(nu => nu.code === nutrientId);
+        const n = ing.nutrients?.find(nu => nu.code === nutrientId);
         const valPer100 = n?.value || 0;
         const contrib = (valPer100 * (ing.weight || 0)) / 100;
         contributingItems.push({
@@ -3396,7 +3440,7 @@ Only output the raw valid JSON. Do not write anything outside the JSON.`;
 
       totalRawWeight = baseIngredients.reduce((sum, ing) => sum + (ing.weight || 0), 0);
       totalNutrientValueRaw = baseIngredients.reduce((sum, ing) => {
-        const n = ing.nutrients.find(nu => nu.code === nutrientId);
+        const n = ing.nutrients?.find(nu => nu.code === nutrientId);
         return sum + (((n?.value || 0) * (ing.weight || 0)) / 100);
       }, 0);
 
@@ -3446,7 +3490,7 @@ Only output the raw valid JSON. Do not write anything outside the JSON.`;
         const servingIngredientsNutrientRaw = selectedIngredients
           .filter(ing => ing.isServingScenario)
           .reduce((sum, ing) => {
-            const n = ing.nutrients.find(nu => nu.code === nutId);
+            const n = ing.nutrients?.find(nu => nu.code === nutId);
             return sum + (n ? (n.value * ing.weight / 100) : 0);
           }, 0);
 
@@ -3489,7 +3533,7 @@ Only output the raw valid JSON. Do not write anything outside the JSON.`;
         const servingIngredientsNutrientRaw = selectedIngredients
           .filter(ing => ing.isServingScenario)
           .reduce((sum, ing) => {
-            const n = ing.nutrients.find(nu => nu.code === nutId);
+            const n = ing.nutrients?.find(nu => nu.code === nutId);
             return sum + (n ? (n.value * ing.weight / 100) : 0);
           }, 0);
 
@@ -3603,14 +3647,14 @@ Only output the raw valid JSON. Do not write anything outside the JSON.`;
                   {isServing ? "תרומת רכיבים בתרחיש מנה (כולל מתכון הבסיס)" : "תרומת חומרי גלם (לפני הכנה)"}
                 </h4>
               </div>
-              <div className="bg-stone-50 rounded-[2rem] border border-stone-200 overflow-hidden shadow-sm">
+              <div className="bg-stone-50 rounded-[2rem] border border-stone-200 overflow-x-auto shadow-sm">
                 <table className="w-full text-right text-sm border-collapse font-sans">
                   <thead>
                     <tr className="bg-stone-100 border-b border-stone-200 font-sans">
-                      <th className="p-4 font-black text-stone-600 text-right font-sans">רכיב</th>
-                      <th className="p-4 font-black text-stone-600 text-center font-sans">משקל (גרם)</th>
-                      <th className="p-4 font-black text-stone-600 text-center font-sans">ערך ל-100ג'</th>
-                      <th className="p-4 font-black text-stone-600 text-center font-sans">סה"כ תרומה</th>
+                      <th className="p-4 font-black text-stone-600 text-right font-sans sticky top-0 right-0 z-20 bg-stone-100">רכיב</th>
+                      <th className="p-4 font-black text-stone-600 text-center font-sans sticky top-0 right-[56px] z-20 bg-stone-100">משקל (גרם)</th>
+                      <th className="p-4 font-black text-stone-600 text-center font-sans sticky top-0 z-10 bg-stone-100">ערך ל-100ג'</th>
+                      <th className="p-4 font-black text-stone-600 text-center font-sans sticky top-0 z-10 bg-stone-100">סה"כ תרומה</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-stone-100 font-sans">
@@ -3626,9 +3670,9 @@ Only output the raw valid JSON. Do not write anything outside the JSON.`;
                             )}
                           </td>
                           <td className="p-4 text-center font-mono text-stone-400 font-bold">{item.weight.toFixed(1)}</td>
-                          <td className="p-4 text-center font-mono text-stone-400">{item.valuePer100g.toFixed(1)}</td>
+                          <td className="p-4 text-center font-mono text-stone-400">{formatNutrientValue(item.valuePer100g)}</td>
                           <td className="p-4 text-center font-black text-emerald-600 font-mono">
-                            {item.contrib.toFixed(2)}
+                            {formatNutrientValue(item.contrib, showCalculationDetails.code)}
                           </td>
                         </tr>
                       );
@@ -3644,10 +3688,10 @@ Only output the raw valid JSON. Do not write anything outside the JSON.`;
                             : `(${baseIngredientsCount} רכיבי בסיס)`}
                         </div>
                       </td>
-                      <td className="p-4 text-center text-emerald-900 font-mono font-bold">{totalRawWeight.toFixed(1)}</td>
+                      <td className="p-4 text-center text-emerald-900 font-mono font-bold">{formatNutrientValue(totalRawWeight)}</td>
                       <td className="p-4 text-center text-stone-300 font-bold">-</td>
                       <td className="p-4 text-center text-emerald-700 bg-emerald-100/50 font-mono font-black">
-                        {totalNutrientValueRaw.toFixed(2)} {showCalculationDetails.unit}
+                        {formatNutrientValue(totalNutrientValueRaw, showCalculationDetails.code)} {showCalculationDetails.unit}
                       </td>
                     </tr>
                   </tfoot>
@@ -3665,14 +3709,14 @@ Only output the raw valid JSON. Do not write anything outside the JSON.`;
                 <div className="p-6 bg-stone-50 rounded-[2rem] border border-stone-200 flex flex-col items-center justify-center space-y-2">
                   <p className="text-[10px] font-black text-stone-400 uppercase tracking-widest">{labelBefore}</p>
                   <div className="flex items-end gap-1">
-                    <span className="text-2xl font-black text-stone-700">{formatNutrientValue(displayRawValue100)}</span>
+                    <span className="text-2xl font-black text-stone-700">{formatNutrientValue(displayRawValue100, nutrientId)}</span>
                     <span className="text-xs font-bold text-stone-400 mb-1">{showCalculationDetails.unit}</span>
                   </div>
                 </div>
                 <div className="p-6 bg-blue-50/50 rounded-[2rem] border border-blue-250 flex flex-col items-center justify-center space-y-2 relative overflow-hidden">
                   <p className="text-[10px] font-black text-blue-400 uppercase tracking-widest">{labelAfter}</p>
                   <div className="flex items-end gap-1">
-                    <span className="text-2xl font-black text-blue-700 drop-shadow-sm">{formatNutrientValue(displayValue100)}</span>
+                    <span className="text-2xl font-black text-blue-700 drop-shadow-sm">{formatNutrientValue(displayValue100, nutrientId)}</span>
                     <span className="text-xs font-bold text-blue-400 mb-1">{showCalculationDetails.unit}</span>
                   </div>
                 </div>
@@ -3681,7 +3725,7 @@ Only output the raw valid JSON. Do not write anything outside the JSON.`;
                     <div className="absolute top-0 right-0 px-2.5 py-0.5 bg-indigo-600 text-white text-[9px] font-black uppercase tracking-tighter rounded-bl-xl shadow-md">פעיל בסימון</div>
                     <p className="text-[10px] font-black text-indigo-400 uppercase tracking-widest">{labelOverride}</p>
                     <div className="flex items-end gap-1">
-                      <span className="text-2xl font-black text-indigo-700 drop-shadow-sm">{(isLiquid ? modalLabValue * densityFactor : modalLabValue).toFixed(1)}</span>
+                      <span className="text-2xl font-black text-indigo-700 drop-shadow-sm">{formatNutrientValue(isLiquid ? modalLabValue * densityFactor : modalLabValue, nutrientId)}</span>
                       <span className="text-xs font-bold text-indigo-400 mb-1">{showCalculationDetails.unit}</span>
                     </div>
                   </div>
@@ -3691,7 +3735,7 @@ Only output the raw valid JSON. Do not write anything outside the JSON.`;
                       <div className="absolute top-0 right-0 px-3 py-1 bg-emerald-600 text-white text-[9px] font-black uppercase tracking-tighter rounded-bl-xl shadow-md">מנה נבחרת</div>
                       <p className="text-[10px] font-black text-emerald-400 uppercase tracking-widest">ערך במנה ({targetWeight}{isLiquid ? 'מ"ל' : "ג'"})</p>
                       <div className="flex items-end gap-1">
-                        <span className="text-2xl font-black text-emerald-700 drop-shadow-sm">{formatNutrientValue(finalValueInTarget)}</span>
+                        <span className="text-2xl font-black text-emerald-700 drop-shadow-sm">{formatNutrientValue(finalValueInTarget, nutrientId)}</span>
                         <span className="text-xs font-bold text-emerald-400 mb-1">{showCalculationDetails.unit}</span>
                       </div>
                     </div>
@@ -3708,7 +3752,7 @@ Only output the raw valid JSON. Do not write anything outside the JSON.`;
                     </p>
                     <div className="flex items-end gap-1">
                       <span className="text-2xl font-black text-amber-700 drop-shadow-sm">
-                        {formatNutrientValue((actualFormulatedEnergy * densityFactor * currentServingInput) / 100)}
+                        {formatNutrientValue((actualFormulatedEnergy * densityFactor * currentServingInput) / 100, nutrientId)}
                       </span>
                       <span className="text-xs font-bold text-amber-400 mb-1">{showCalculationDetails.unit}</span>
                     </div>
@@ -3723,7 +3767,7 @@ Only output the raw valid JSON. Do not write anything outside the JSON.`;
                       ? `ערך משוקלל במנה מוגמרת (${targetWeight} ${isLiquid ? 'מ"ל' : 'גרם'}) המבוסס על נתוני מעבדה לתרחיש:`
                       : `ערך משוקלל במנה מוגמרת (${targetWeight} ${isLiquid ? 'מ"ל' : 'גרם'}) המבוסס על נתוני מעבדה:`}
                   </span>
-                  <span className="font-black text-emerald-700 bg-white px-2.5 py-1 rounded border border-emerald-100 shadow-sm">{finalValueInTarget.toFixed(1)} {showCalculationDetails.unit}</span>
+                  <span className="font-black text-emerald-700 bg-white px-2.5 py-1 rounded border border-emerald-100 shadow-sm">{formatNutrientValue(finalValueInTarget, nutrientId)} {showCalculationDetails.unit}</span>
                 </div>
               )}
 
@@ -4691,7 +4735,7 @@ Only output the raw valid JSON. Do not write anything outside the JSON.`;
       if (i !== index) {
         let newPct = ing.grossPercentage;
         if (newPct !== undefined && newTotalWeight > 0) {
-          newPct = Number((((ing.weight || 0) / newTotalWeight) * 100).toFixed(2));
+          newPct = Number((((ing.weight || 0) / newTotalWeight) * 100).toFixed(3));
         }
         return {
           ...ing,
@@ -4699,7 +4743,7 @@ Only output the raw valid JSON. Do not write anything outside the JSON.`;
         };
       }
       const solids = finalWeight * (1 - (ing.water_100g || 0) / 100);
-      const newPct = newTotalWeight > 0 ? Number(((finalWeight / newTotalWeight) * 100).toFixed(2)) : undefined;
+      const newPct = newTotalWeight > 0 ? Number(((finalWeight / newTotalWeight) * 100).toFixed(3)) : undefined;
       return {
         ...ing,
         weight: finalWeight,
@@ -4732,7 +4776,7 @@ Only output the raw valid JSON. Do not write anything outside the JSON.`;
     // Clamp finalPct between 0 and 100
     finalPct = Math.max(0, Math.min(100, finalPct));
 
-    let currentTotal = Number(totalWeight.toFixed(2));
+    let currentTotal = Number(totalWeight.toFixed(3));
     if (currentTotal <= 0 || !currentTotal || isNaN(currentTotal)) {
       currentTotal = 100;
     }
@@ -4768,14 +4812,14 @@ Only output the raw valid JSON. Do not write anything outside the JSON.`;
       if (ing.isServingScenario) return ing;
 
       if (i === index) {
-        const targetWeight = Number(((finalPct / 100) * currentTotal).toFixed(2));
+        const targetWeight = Number(((finalPct / 100) * currentTotal).toFixed(3));
         accumulatedWeightSum += targetWeight;
         accumulatedPctSum += finalPct;
         return {
           ...ing,
           weight: targetWeight,
           solids: targetWeight * (1 - (ing.water_100g || 0) / 100),
-          grossPercentage: Number(finalPct.toFixed(2))
+          grossPercentage: Number(finalPct.toFixed(3))
         };
       }
 
@@ -4787,16 +4831,16 @@ Only output the raw valid JSON. Do not write anything outside the JSON.`;
         newPct = remainingPct / otherIngredients.length;
       }
       
-      newPct = Number(newPct.toFixed(2));
-      let newWeight = Number(((newPct / 100) * currentTotal).toFixed(2));
+      newPct = Number(newPct.toFixed(3));
+      let newWeight = Number(((newPct / 100) * currentTotal).toFixed(3));
 
       // If it is the last other standard ingredient, adjust for rounding so total percent is exactly 100% and total weight is exactly currentTotal
       if (i === lastOtherStandardIdx) {
         const expectedPct = Math.max(0, 100 - accumulatedPctSum);
-        newPct = Number(expectedPct.toFixed(2));
+        newPct = Number(expectedPct.toFixed(3));
         
         const expectedWeight = Math.max(0, currentTotal - accumulatedWeightSum);
-        newWeight = Number(expectedWeight.toFixed(2));
+        newWeight = Number(expectedWeight.toFixed(3));
       } else {
         accumulatedWeightSum += newWeight;
         accumulatedPctSum += newPct;
@@ -4811,14 +4855,14 @@ Only output the raw valid JSON. Do not write anything outside the JSON.`;
     });
 
     setSelectedIngredients(nextIngredients);
-    setTotalWeight(currentTotal);
+    setTotalWeight(Math.round(currentTotal * 1000) / 1000);
     setError(null);
   };
 
   const updateTotalWeight = (newTotalWeight: number) => {
-    let finalTotalWeight = Number(newTotalWeight.toFixed(2));
+    let finalTotalWeight = Math.abs(newTotalWeight - 100) < 0.00001 ? 100 : newTotalWeight;
     if (finalTotalWeight === undefined || isNaN(finalTotalWeight) || finalTotalWeight <= 0) {
-      finalTotalWeight = 100;
+      return;
     }
 
     const standardIngs = selectedIngredients.filter(ing => !ing.isServingScenario);
@@ -4829,14 +4873,14 @@ Only output the raw valid JSON. Do not write anything outside the JSON.`;
       
       let newWeight = ing.weight;
       if (currentSum > 0) {
-        newWeight = Number((ing.weight * (finalTotalWeight / currentSum)).toFixed(2));
+        newWeight = ing.weight * (finalTotalWeight / currentSum);
       } else if (standardIngs.length > 0) {
-        newWeight = Number((finalTotalWeight / standardIngs.length).toFixed(2));
+        newWeight = finalTotalWeight / standardIngs.length;
       } else {
         newWeight = 0;
       }
 
-      const pct = finalTotalWeight > 0 ? Number(((newWeight / finalTotalWeight) * 100).toFixed(2)) : undefined;
+      const pct = finalTotalWeight > 0 ? Number(((newWeight / finalTotalWeight) * 100).toFixed(3)) : undefined;
 
       return {
         ...ing,
@@ -4846,7 +4890,7 @@ Only output the raw valid JSON. Do not write anything outside the JSON.`;
       };
     });
 
-    setTotalWeight(finalTotalWeight);
+    setTotalWeight(Math.round(finalTotalWeight * 1000) / 1000);
     setSelectedIngredients(nextIngredients);
     setError(null);
   };
@@ -5032,7 +5076,7 @@ Only output the raw valid JSON. Do not write anything outside the JSON.`;
     selectedIngredients
       .filter(ing => !ing.isServingScenario)
       .forEach(ing => {
-        ing.nutrients.forEach(n => {
+        ing.nutrients?.forEach(n => {
           summary[n.code] = (summary[n.code] || 0) + (n.value * ing.weight / 100);
         });
       });
@@ -5044,7 +5088,7 @@ Only output the raw valid JSON. Do not write anything outside the JSON.`;
     selectedIngredients
       .filter(ing => !ing.isServingScenario)
       .forEach(ing => {
-        ing.nutrients.forEach(n => {
+        ing.nutrients?.forEach(n => {
           summary[n.code] = (summary[n.code] || 0) + (n.value * ing.weight / 100);
         });
       });
@@ -5413,7 +5457,7 @@ Only output the raw valid JSON. Do not write anything outside the JSON.`;
     const servingIngredientsContrib = selectedIngredients
       .filter(ing => ing.isServingScenario)
       .reduce((sum, ing) => {
-        const n = ing.nutrients.find(nu => nu.code === nutrientId);
+        const n = ing.nutrients?.find(nu => nu.code === nutrientId);
         return sum + (n ? (n.value * (ing.weight || 0) / 100) : 0);
       }, 0);
 
@@ -5448,7 +5492,7 @@ Only output the raw valid JSON. Do not write anything outside the JSON.`;
     const servingIngredientsContrib = selectedIngredients
       .filter(ing => ing.isServingScenario)
       .reduce((sum, ing) => {
-        const n = ing.nutrients.find(nu => nu.code === 'energy_kcal');
+        const n = ing.nutrients?.find(nu => nu.code === 'energy_kcal');
         return sum + (n ? (n.value * (ing.weight || 0) / 100) : 0);
       }, 0);
 
@@ -5576,17 +5620,6 @@ Only output the raw valid JSON. Do not write anything outside the JSON.`;
     }
 
     // Standard Rounding Rules from Point 3
-    const applyStandardRounding = (val: number, itemHe: string) => {
-      // Zero thresholds from JSON
-      if (['חלבונים', 'סך הפחמימות', 'סך השומנים', 'סוכרים'].includes(itemHe) && val < 0.5) return "0";
-      if (itemHe === 'נתרן' && val < 5) return "0";
-      if (itemHe === 'כולסטרול' && val <= 2.5) return "0";
-
-      if (val > 10) return Math.round(val).toString();
-      if (val >= 0.5) return val.toFixed(1);
-      return "0";
-    };
-
     if (req.rounding_rule === 'round_to_nearest_whole_calorie') {
       return Math.round(rawValue).toString();
     }
@@ -5786,9 +5819,34 @@ Only output the raw valid JSON. Do not write anything outside the JSON.`;
       }
     }
 
+    // Re-check order here to ensure it uses latest state
+    const checkOrderCorrect = (ingredients: any[]) => {
+      let foundServing = false;
+      for (const ing of ingredients) {
+        if (ing.isServingScenario) {
+          foundServing = true;
+        } else if (foundServing) {
+          return false;
+        }
+      }
+
+      const standardIngs = ingredients.filter(ing => !ing.isServingScenario);
+      for (let i = 0; i < standardIngs.length - 1; i++) {
+        if (standardIngs[i].weight < standardIngs[i + 1].weight) {
+          return false;
+        }
+      }
+      return true;
+    };
+
+    const isOrderCorrect = checkOrderCorrect(selectedIngredients);
+    let validationWarning = null;
     if (!isOrderCorrect) {
-      setError('שים לב: סדר הרכיבים אינו יורד לפי משקל. יש לסדר את הרכיבים מהכמות הגדולה לקטנה לפני השמירה.');
-      return;
+      validationWarning = 'שים לב: סדר הרכיבים אינו יורד לפי משקל. יש לסדר את הרכיבים מהכמות הגדולה לקטנה לפני השמירה.';
+      if (developmentStatus !== 'draft') {
+        setError(validationWarning);
+        return;
+      }
     }
 
     setIsSaving(true);
@@ -5917,6 +5975,16 @@ Only output the raw valid JSON. Do not write anything outside the JSON.`;
       
       if (savedRecipeId) {
         setCurrentRecipeId(savedRecipeId);
+        
+        let msg = 'המתכון נשמר בהצלחה.';
+        if (developmentStatus === 'draft' && validationWarning) {
+          msg += `\n\nאזהרה: ${validationWarning}`;
+        }
+        setSuccessMessage(msg);
+        setTimeout(() => {
+          setSuccessMessage(null);
+        }, 3000); // Increased timeout slightly for longer messages
+
         if (isCompositeIngredient) {
           const recipeToSync = { ...recipe, id: savedRecipeId };
           const foodId = await syncRecipeToFoodItem(savedRecipeId, recipeToSync);
@@ -5943,11 +6011,6 @@ Only output the raw valid JSON. Do not write anything outside the JSON.`;
         }
       }
       
-      setSuccessMessage('המתכון נשמר בהצלחה!');
-      setTimeout(() => {
-        setSuccessMessage(null);
-      }, 1500);
-
     } catch (err: any) {
       console.error('Save failed:', err);
       setError('חלה שגיאה בשמירת המתכון: ' + err.message);
@@ -6016,7 +6079,7 @@ Only output the raw valid JSON.`;
       <AnimatePresence>
         {!isMinimized && (
           <div 
-            className="fixed inset-0 z-[50000] flex items-center justify-center p-4 bg-stone-900/40 backdrop-blur-sm pointer-events-auto" 
+            className={`fixed inset-0 z-[50000] flex items-center justify-center ${isMaximized ? 'p-0' : 'p-4'} bg-stone-900/40 backdrop-blur-sm pointer-events-auto`} 
             dir="rtl"
             style={{ zIndex }}
           >
@@ -6024,14 +6087,14 @@ Only output the raw valid JSON.`;
               initial={{ opacity: 0, scale: 0.95, y: 10 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 10 }}
-              className={`relative bg-stone-50 flex flex-col overflow-hidden border border-stone-100 transition-all duration-300 w-full ${
+              className={`relative bg-stone-50 flex flex-col h-full border border-stone-100 transition-all duration-300 w-full ${
                 isMaximized 
-                  ? 'max-w-full h-full rounded-none m-0 shadow-none' 
+                  ? 'max-w-full h-screen rounded-none m-0 shadow-none' 
                   : 'max-w-6xl h-[90vh] rounded-[2.5rem] shadow-2xl'
               }`}
             >
               {/* Header */}
-              <div className="bg-stone-900 px-6 py-5 text-white flex flex-col lg:flex-row lg:items-center justify-between gap-4 shrink-0 border-b border-stone-800">
+              <div className={`sticky top-0 z-50 bg-stone-900 px-6 py-5 text-white flex ${isMaximized ? 'flex-row items-center' : 'flex-col lg:flex-row lg:items-center'} justify-between gap-4 shrink-0 border-b border-stone-800`}>
                 <div className="flex items-center gap-4 text-right">
                   <div className="w-12 h-12 bg-emerald-600 rounded-2xl flex items-center justify-center shadow-lg shadow-emerald-950/40 shrink-0">
                     <ChefHat className="w-6 h-6 text-white" />
@@ -6047,7 +6110,7 @@ Only output the raw valid JSON.`;
                 </div>
                 
                 {/* Control Panel / Toolbar */}
-                <div className="flex flex-wrap items-center gap-3 w-full lg:w-auto justify-start lg:justify-end">
+                <div className={`flex items-center gap-3 ${isMaximized ? 'w-auto justify-end' : 'flex-wrap w-full lg:w-auto justify-start lg:justify-end'}`}>
                   
                   {/* שלב פיתוח - Stage Selection */}
                   <div className="flex items-center gap-2 bg-stone-850 px-3 py-1.5 rounded-xl border border-stone-800 shrink-0">
@@ -6133,27 +6196,50 @@ Only output the raw valid JSON.`;
               </div>
 
 
-          {/* Sticky Success Notification */}
+          {/* Sticky Success/Error Notification */}
           <AnimatePresence>
             {successMessage && (
               <motion.div
-                initial={{ height: 0, opacity: 0 }}
-                animate={{ height: 'auto', opacity: 1 }}
-                exit={{ height: 0, opacity: 0 }}
-                className="bg-emerald-50 border-b border-emerald-200 overflow-hidden shrink-0"
+                initial={{ opacity: 0, x: 20 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: 20 }}
+                className="fixed top-20 right-4 z-[100] w-80 bg-emerald-50 border border-emerald-200 shadow-xl rounded-xl overflow-hidden"
               >
-                <div className="px-8 py-3 flex items-center justify-between gap-4">
+                <div className="px-4 py-3 flex items-center justify-between gap-4">
                   <div className="flex items-center gap-3 text-emerald-800 font-bold">
-                    <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 animate-bounce" />
+                    <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
                     <p className="text-sm">
                       {successMessage}
                     </p>
                   </div>
                   <button 
                     onClick={() => setSuccessMessage(null)}
-                    className="p-1.5 hover:bg-emerald-100 rounded-full transition-colors cursor-pointer"
+                    className="p-1 hover:bg-emerald-100 rounded-full transition-colors cursor-pointer"
                   >
                     <X className="w-4 h-4 text-emerald-600" />
+                  </button>
+                </div>
+              </motion.div>
+            )}
+            {error && (
+              <motion.div
+                initial={{ opacity: 0, x: 20 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: 20 }}
+                className="fixed top-20 right-4 z-[100] w-80 bg-rose-50 border border-rose-200 shadow-xl rounded-xl overflow-hidden"
+              >
+                <div className="px-4 py-3 flex items-center justify-between gap-4">
+                  <div className="flex items-center gap-3 text-rose-800 font-bold">
+                    <AlertCircle className="w-5 h-5 text-rose-600 shrink-0" />
+                    <p className="text-sm">
+                      {error}
+                    </p>
+                  </div>
+                  <button 
+                    onClick={() => setError(null)}
+                    className="p-1 hover:bg-rose-100 rounded-full transition-colors cursor-pointer"
+                  >
+                    <X className="w-4 h-4 text-rose-600" />
                   </button>
                 </div>
               </motion.div>
@@ -6199,8 +6285,8 @@ Only output the raw valid JSON.`;
                       { id: 'ingredients', num: 2, label: 'רשימת רכיבי המתכון', icon: Layers, desc: 'חומרי גלם, QUID, משקלים והוראות שימוש' },
                       { id: 'nutrients_summary', num: 3, label: 'סיכום ערכים תזונתיים', icon: Calculator, desc: 'לפני ואחרי בישול ואפיה' },
                       { id: 'serving_dilution', num: 4, label: 'חישוב מנות ודילול', icon: Scale, desc: 'דילול, מנות ואחוזי לחות' },
-                      { id: 'allergens', num: 5, label: 'קביעת אלרגנים למתכון', icon: AlertTriangle, desc: 'אלרגניים והנחיות סימון' },
-                      { id: 'declarations', num: 6, label: 'קביעת הצהרות למתכון', icon: FileText, desc: 'הצהרות רגולטוריות ותנאים' },
+                      { id: 'allergens', num: 5, label: 'אלרגנים למתכון', icon: AlertTriangle, desc: 'אלרגניים והנחיות סימון' },
+                      { id: 'declarations', num: 6, label: 'הצהרות למתכון', icon: FileText, desc: 'הצהרות רגולטוריות ותנאים' },
                       { id: 'shelf_life', num: 7, label: 'מידע ותאריכי תפוקה', icon: Calendar, desc: 'תאריכי ייצור, פג תוקף וחיי מדף' },
                       { id: 'producer', num: 8, label: 'פריטי יצרן', icon: Building2, desc: 'יצרן, משווק וארץ ייצור' },
                       { id: 'kosher', num: 9, label: 'כשרות', icon: CheckCircle2, desc: 'סוג כשרות והשגחה' },
@@ -6391,7 +6477,7 @@ Only output the raw valid JSON.`;
                               {/* שם המתכון המסחרי */}
                               <div className="md:col-span-9 flex flex-col gap-2">
                                 <div className="flex items-center gap-2 px-1">
-                                  <Sparkles className="w-3.5 h-3.5 text-emerald-500" />
+                                  <ChefHat className="w-3.5 h-3.5 text-emerald-500" />
                                   <label className="block text-xs sm:text-[13px] font-semibold text-slate-600 uppercase tracking-wide">שם המתכון המסחרי</label>
                                 </div>
                                 <div className="relative group">
@@ -6583,21 +6669,14 @@ Only output the raw valid JSON.`;
                           activeStep === 'recipe_name' ? 'bg-emerald-50/10 border-emerald-100' : 'bg-stone-50/40 border-stone-100'
                         }`}>
                           <span className="text-xs font-bold text-stone-500">סוף שלב 1: שם המתכון ופרטי פרויקט</span>
-                          <button
-                            type="button"
-                            onClick={() => scrollToSection('ingredients')}
-                            className="flex items-center gap-1.5 px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black transition-all shadow-md shadow-emerald-100 hover:-translate-y-0.5 cursor-pointer"
-                          >
-                            <span>המשך לשלב הבא: רשימת רכיבי המתכון</span>
-                            <ChevronLeft className="w-4 h-4" />
-                          </button>
+
                         </div>
                       </div> {/* Close Step 1 outer container */}
 
                       {/* STEP 2: Ingredients List */}
                       <div 
                         id="ingredients-section-container" 
-                        className={`rounded-[2.5rem] border-2 transition-all duration-500 overflow-hidden bg-white mb-6 ${
+                        className={`rounded-[2.5rem] border-2 transition-all duration-500 bg-white mb-6 ${
                           activeStep === 'ingredients' 
                             ? 'border-emerald-500 shadow-[0_10px_30px_rgba(16,185,129,0.08)] ring-4 ring-emerald-500/10' 
                             : 'border-stone-200/80 shadow-md'
@@ -6698,6 +6777,7 @@ Only output the raw valid JSON.`;
                           servingNetWeight={servingNetWeight}
                         />
                       </div>
+
 
                       {/* Row 3: Buttons for preparation and label instructions modals */}
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-2 pt-3 border-t border-stone-150">
@@ -6806,7 +6886,7 @@ Only output the raw valid JSON.`;
                                     {Math.round((1 - (cookingFactors.find(f => f.id === selectedCookingFactorId)?.yield_factor || 1)) * 100)}% פחת
                                   </span>)
                                 </>
-                              ) : activeLossPercentage > 0 ? (
+                              ) : recipeOverrideMode === 'loss' ? (
                                 <>
                                   התאמה ידנית (
                                   <span className="text-amber-600 font-extrabold">{activeLossPercentage}% פחת</span>)
@@ -6828,15 +6908,12 @@ Only output the raw valid JSON.`;
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    if (selectedCookingFactorId) {
-                                      setIsCookingFactorOpen(false);
-                                      return;
-                                    }
                                     setSelectedCookingFactorId('');
+                                    setRecipeOverrideMode('net');
                                     setIsCookingFactorOpen(false);
                                   }}
                                   className={`w-full text-right px-3 py-2 text-xs rounded-lg font-bold transition-all ${
-                                    !selectedCookingFactorId && activeLossPercentage === 0
+                                    !selectedCookingFactorId && recipeOverrideMode === 'net'
                                       ? 'bg-emerald-50 text-emerald-800'
                                       : 'text-stone-700 hover:bg-stone-50'
                                   }`}
@@ -6942,7 +7019,7 @@ Only output the raw valid JSON.`;
                             <label className="text-xs font-bold text-[#0f5132]">ערך צפיפות</label>
                             <div className="relative">
                               <input
-                                type="number"
+                                type="number" dir="rtl"
                                 step="0.01"
                                 min="0.1"
                                 max="5"
@@ -7041,32 +7118,30 @@ Only output the raw valid JSON.`;
                         <div className="flex flex-col gap-1 my-1.5 min-h-[44px]">
                           <div className="flex items-center gap-1.5 bg-white/90 hover:bg-white focus-within:bg-white focus-within:ring-2 focus-within:ring-slate-500/10 px-2.5 py-1.5 rounded-xl border border-stone-200 focus-within:border-slate-500 transition-all shadow-inner">
                             <input 
-                              type="number" 
+                              type="number" dir="rtl" 
+                              disabled={false}
                               value={
                                 tempGrossWeightStr !== undefined
                                   ? tempGrossWeightStr
-                                  : isLiquid
-                                    ? (totalWeight ? Math.round(totalWeight / (recipeDensity || 1)).toString() : '')
-                                    : (totalWeight ? totalWeight.toString() : '')
+                                  : (totalWeight !== undefined && totalWeight !== null ? Number(totalWeight.toFixed(3)).toString() : "")
+                              }
+                              placeholder={
+                                isLiquid
+                                  ? (totalWeight ? (Math.round((totalWeight / (recipeDensity || 1)) * 1000) / 1000).toString() : '')
+                                  : (totalWeight ? (Math.round(totalWeight * 1000) / 1000).toString() : '')
                               }
                               onChange={(e) => {
                                 setTempGrossWeightStr(e.target.value);
                               }}
                               onBlur={() => {
-                                if (tempGrossWeightStr === "" || tempGrossWeightStr === undefined) {
-                                  updateTotalWeight(100);
-                                } else {
-                                  const parsed = parseFloat(parseFloat(tempGrossWeightStr).toFixed(2));
+                                let valToUpdate = 100;
+                                if (tempGrossWeightStr !== "" && tempGrossWeightStr !== undefined) {
+                                  const parsed = parseFloat(tempGrossWeightStr);
                                   if (!isNaN(parsed) && parsed >= 0) {
-                                    if (isLiquid) {
-                                      updateTotalWeight(parsed * (recipeDensity || 1));
-                                    } else {
-                                      updateTotalWeight(parsed);
-                                    }
-                                  } else {
-                                    updateTotalWeight(100);
+                                    valToUpdate = isLiquid ? parsed * (recipeDensity || 1) : parsed;
                                   }
                                 }
+                                updateTotalWeight(Math.round(valToUpdate * 1000) / 1000);
                                 setTempGrossWeightStr(undefined);
                               }}
                               onKeyDown={(e) => {
@@ -7074,14 +7149,14 @@ Only output the raw valid JSON.`;
                                   e.currentTarget.blur();
                                 }
                               }}
-                              className="bg-transparent text-lg font-bold text-slate-950 w-full outline-none border-none p-0 focus:ring-0 placeholder:text-slate-300/60 tabular-nums tracking-tight [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none [appearance:textfield]"
+                              className="bg-transparent text-lg font-bold text-slate-950 w-full outline-none border-none p-0 focus:ring-0 placeholder:text-slate-300/60 tabular-nums tracking-tight [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none [appearance:textfield] cursor-not-allowed"
                               placeholder={isLiquid ? Math.round(100 / (recipeDensity || 1)).toString() : "100"}
                             />
                             <span className="text-[10px] font-black text-slate-400 uppercase shrink-0">{isLiquid ? 'מ"ל' : "ג'"}</span>
                           </div>
                           {isLiquid && (
                             <div className="text-[11px] text-stone-500 font-extrabold font-sans leading-none mt-0.5">
-                              משקל: <span className="tabular-nums font-extrabold">{totalWeight} ג'</span>
+                              משקל: <span className="tabular-nums font-extrabold">{Number(totalWeight.toFixed(3))} ג'</span>
                             </div>
                           )}
                         </div>
@@ -7131,62 +7206,64 @@ Only output the raw valid JSON.`;
                           </div>
                           <span className="w-5 h-5 bg-emerald-100 text-emerald-700 rounded flex items-center justify-center text-[9px] font-black border border-emerald-250/20 shrink-0">N</span>
                         </div>
-                        <div className="flex flex-col gap-1 my-1.5 min-h-[44px]">
-                          <div className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border transition-all shadow-inner ${
-                            (recipeOverrideMode === 'loss') || (!!selectedCookingFactorId && cookingFactors.find(f => f.id === selectedCookingFactorId)?.yield_factor !== 1)
-                              ? 'bg-stone-100/50 border-stone-200'
-                              : 'bg-white/90 hover:bg-white focus-within:bg-white focus-within:ring-2 focus-within:ring-emerald-500/10 border-emerald-200 focus-within:border-emerald-500'
-                          }`}>
-                            <input 
-                              type="number" 
-                              value={
-                                tempNetWeightStr !== undefined
-                                  ? tempNetWeightStr
-                                  : isLiquid
-                                    ? (netWeight ? Math.round(netWeight / (recipeDensity || 1)).toString() : '')
-                                    : (netWeight ? netWeight.toString() : '')
-                              }
-                              onChange={(e) => {
-                                setTempNetWeightStr(e.target.value);
-                              }}
-                              onBlur={() => {
-                                if (tempNetWeightStr === "" || tempNetWeightStr === undefined) {
-                                  setNetWeight(undefined);
-                                } else {
-                                  const parsed = parseFloat(parseFloat(tempNetWeightStr).toFixed(2));
-                                  if (!isNaN(parsed) && parsed >= 0) {
-                                    if (isLiquid) {
-                                      setNetWeight(parsed * (recipeDensity || 1));
-                                    } else {
-                                      setNetWeight(parsed);
-                                    }
-                                  } else {
+                        {recipeOverrideMode !== 'loss' && (
+                          <div className="flex flex-col gap-1 my-1.5 min-h-[44px]">
+                            <div className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border transition-all shadow-inner ${
+                              (recipeOverrideMode === 'loss') || (!!selectedCookingFactorId && cookingFactors.find(f => f.id === selectedCookingFactorId)?.yield_factor !== 1)
+                                ? 'bg-stone-100/50 border-stone-200'
+                                : 'bg-white/90 hover:bg-white focus-within:bg-white focus-within:ring-2 focus-within:ring-emerald-500/10 border-emerald-200 focus-within:border-emerald-500'
+                            }`}>
+                              <input 
+                                type="number" dir="rtl" 
+                                value={
+                                  tempNetWeightStr !== undefined
+                                    ? tempNetWeightStr
+                                    : isLiquid
+                                      ? (netWeight ? Math.round(netWeight / (recipeDensity || 1)).toString() : '')
+                                      : (netWeight ? netWeight.toString() : '')
+                                }
+                                onChange={(e) => {
+                                  setTempNetWeightStr(e.target.value);
+                                }}
+                                onBlur={() => {
+                                  if (tempNetWeightStr === "" || tempNetWeightStr === undefined) {
                                     setNetWeight(undefined);
+                                  } else {
+                                    const parsed = parseFloat(tempNetWeightStr);
+                                    if (!isNaN(parsed) && parsed >= 0) {
+                                      if (isLiquid) {
+                                        setNetWeight(parsed * (recipeDensity || 1));
+                                      } else {
+                                        setNetWeight(parsed);
+                                      }
+                                    } else {
+                                      setNetWeight(undefined);
+                                    }
                                   }
-                                }
-                                setTempNetWeightStr(undefined);
-                              }}
-                              onKeyDown={(e) => {
-                                if (e.key === "Enter") {
-                                  e.currentTarget.blur();
-                                }
-                              }}
-                              disabled={(recipeOverrideMode === 'loss') || (!!selectedCookingFactorId && cookingFactors.find(f => f.id === selectedCookingFactorId)?.yield_factor !== 1)}
-                              className={`bg-transparent text-lg font-bold w-full outline-none border-none p-0 focus:ring-0 placeholder:text-stone-300/60 tabular-nums tracking-tight [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none [appearance:textfield] ${
-                                (recipeOverrideMode === 'loss') || (!!selectedCookingFactorId && cookingFactors.find(f => f.id === selectedCookingFactorId)?.yield_factor !== 1)
-                                  ? 'text-stone-400 cursor-not-allowed opacity-60'
-                                  : 'text-emerald-950 font-bold'
-                              }`}
-                              placeholder={isLiquid ? Math.round(totalWeight / (recipeDensity || 1)).toString() : totalWeight.toString()}
-                            />
-                            <span className="text-[10px] font-black text-emerald-600 uppercase shrink-0">{isLiquid ? 'מ"ל' : "ג'"}</span>
-                          </div>
-                          {isLiquid && (
-                            <div className="text-[11px] font-black text-emerald-700 bg-emerald-50/60 px-2 py-0.5 rounded-lg border border-emerald-100/50 inline-block font-sans text-right self-start mt-0.5">
-                              משקל: <span className="tabular-nums font-extrabold">{netWeight !== undefined ? Math.round(netWeight) : Math.round(totalWeight)} ג'</span>
+                                  setTempNetWeightStr(undefined);
+                                }}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter") {
+                                    e.currentTarget.blur();
+                                  }
+                                }}
+                                disabled={(recipeOverrideMode === 'loss') || (!!selectedCookingFactorId && cookingFactors.find(f => f.id === selectedCookingFactorId)?.yield_factor !== 1)}
+                                className={`bg-transparent text-lg font-bold w-full outline-none border-none p-0 focus:ring-0 placeholder:text-stone-300/60 tabular-nums tracking-tight [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none [appearance:textfield] ${
+                                  (recipeOverrideMode === 'loss') || (!!selectedCookingFactorId && cookingFactors.find(f => f.id === selectedCookingFactorId)?.yield_factor !== 1)
+                                    ? 'text-stone-400 cursor-not-allowed opacity-60'
+                                    : 'text-emerald-950 font-bold'
+                                }`}
+                                placeholder={isLiquid ? Math.round(totalWeight / (recipeDensity || 1)).toString() : totalWeight.toString()}
+                              />
+                              <span className="text-[10px] font-black text-emerald-600 uppercase shrink-0">{isLiquid ? 'מ"ל' : "ג'"}</span>
                             </div>
-                          )}
-                        </div>
+                            {isLiquid && (
+                              <div className="text-[11px] font-black text-emerald-700 bg-emerald-50/60 px-2 py-0.5 rounded-lg border border-emerald-100/50 inline-block font-sans text-right self-start mt-0.5">
+                                משקל: <span className="tabular-nums font-extrabold">{netWeight !== undefined ? Number(netWeight.toFixed(3)) : Number(totalWeight.toFixed(3))} ג'</span>
+                              </div>
+                            )}
+                          </div>
+                        )}
                         <div className="text-[9px] font-bold mt-1.5 border-t border-stone-200/30 pt-1.5 leading-tight text-stone-400 font-sans">
                           {selectedCookingFactorId && cookingFactors.find(f => f.id === selectedCookingFactorId)?.yield_factor !== 1
                             ? 'מחושב ע"פ פקטור'
@@ -7203,6 +7280,11 @@ Only output the raw valid JSON.`;
                           : 'bg-[#fffbeb] border-amber-150 hover:border-amber-350 hover:bg-[#fef3c7] hover:shadow-lg'
                       }`}>
                         <div className="flex items-center justify-between mb-2">
+                          {recipeOverrideMode === 'loss' && (
+                            <div className="text-[11px] font-black text-amber-700 bg-amber-50 px-2 py-0.5 rounded-lg border border-amber-100 inline-block font-sans text-right">
+                              משקל נטו: <span className="tabular-nums font-extrabold">{netWeight !== undefined ? Math.round(netWeight) : Math.round(totalWeight)} ג'</span>
+                            </div>
+                          )}
                           <div className="relative flex items-center gap-1">
                             <span className={`text-[10px] font-bold font-rubik leading-tight ${
                               (recipeOverrideMode === 'net') || (!!selectedCookingFactorId && cookingFactors.find(f => f.id === selectedCookingFactorId)?.yield_factor !== 1)
@@ -7235,7 +7317,7 @@ Only output the raw valid JSON.`;
                                   <p className="mt-1.5 bg-slate-800 p-2 rounded text-[9.5px] font-mono border border-slate-750 leading-normal text-left" dir="ltr">
                                     % loss = [ (Gross - Net) / Gross ] × 100
                                   </p>
-                                  <p className="mt-1.5 leading-normal">הפרש המשקל כאן הוא <strong className="text-amber-300 font-bold">{netWeight ? Math.abs(Math.round(totalWeight - netWeight)) : 0} ג'</strong> מתוך סה"כ משקל גולמי ({totalWeight} ג').</p>
+                                  <p className="mt-1.5 leading-normal">הפרש המשקל כאן הוא <strong className="text-amber-300 font-bold">{netWeight ? Number(Math.abs(totalWeight - netWeight).toFixed(3)) : 0} ג'</strong> מתוך סה"כ משקל גולמי ({Number(totalWeight.toFixed(3))} ג').</p>
                                   <div className="absolute bottom-[-4px] right-3 w-2 h-2 bg-slate-950 rotate-45 border-r border-b border-slate-800"></div>
                                 </motion.div>
                               )}
@@ -7250,7 +7332,7 @@ Only output the raw valid JSON.`;
                               : 'bg-white/90 hover:bg-white focus-within:bg-white focus-within:ring-2 focus-within:ring-amber-500/10 border-amber-200 focus-within:border-amber-500'
                           }`}>
                             <input 
-                              type="number" 
+                              type="number" dir="rtl" 
                               value={
                                 tempLossPercentStr !== undefined
                                   ? tempLossPercentStr
@@ -7266,7 +7348,7 @@ Only output the raw valid JSON.`;
                                   setNetWeight(undefined);
                                   setSelectedCookingFactorId('');
                                 } else {
-                                  const parsed = parseFloat(parseFloat(tempLossPercentStr).toFixed(2));
+                                  const parsed = parseFloat(tempLossPercentStr);
                                   if (!isNaN(parsed) && parsed >= 0 && parsed <= 100) {
                                     handleLossPercentageChange(parsed);
                                   }
@@ -7310,7 +7392,7 @@ Only output the raw valid JSON.`;
                         </div>
                         <div className="flex items-center gap-1.5 my-1.5 bg-white/90 hover:bg-white focus-within:bg-white focus-within:ring-2 focus-within:ring-sky-500/10 px-2.5 py-1.5 rounded-xl border border-sky-200 focus-within:border-sky-500 transition-all shadow-inner">
                           <input 
-                            type="number" 
+                            type="number" dir="rtl" 
                             value={
                               tempPackagingWeightStr !== undefined
                                 ? tempPackagingWeightStr
@@ -7325,7 +7407,7 @@ Only output the raw valid JSON.`;
                               if (tempPackagingWeightStr === "" || tempPackagingWeightStr === undefined) {
                                 setPackagingWeightGrams(undefined);
                               } else {
-                                const parsed = parseFloat(parseFloat(tempPackagingWeightStr).toFixed(2));
+                                const parsed = parseFloat(tempPackagingWeightStr);
                                 if (!isNaN(parsed) && parsed >= 0) {
                                   setPackagingWeightGrams(parsed);
                                 } else {
@@ -7380,91 +7462,6 @@ Only output the raw valid JSON.`;
                             חישוב המערכת
                           </div>
                           <span className="text-[9px] text-emerald-400 font-bold leading-none">כולל אריזה</span>
-                        </div>
-                      </div>
-
-                      {/* Shrinkage Display */}
-                      <div className="bg-[#fffbeb] rounded-xl p-3.5 border border-amber-150 hover:border-amber-350 hover:bg-[#fef3c7] hover:shadow-lg transition-all duration-200 flex flex-col justify-between relative shadow-sm">
-                        <div className="flex items-center justify-between mb-2">
-                          <div className="relative flex items-center gap-1">
-                            <span className="text-[10px] font-bold text-amber-900 font-rubik leading-tight">פחת תהליכי (Loss %)</span>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setShowLossTooltip(!showLossTooltip);
-                                setShowNetTooltip(false);
-                              }}
-                              onBlur={() => setTimeout(() => setShowLossTooltip(false), 300)}
-                              className="text-amber-600 hover:text-amber-800 p-0.5 outline-none cursor-pointer"
-                              title="לחץ להסבר"
-                            >
-                              <Info className="w-3.5 h-3.5 shrink-0" />
-                            </button>
-
-                            <AnimatePresence>
-                              {showLossTooltip && (
-                                <motion.div 
-                                  initial={{ opacity: 0, scale: 0.9, y: 5 }}
-                                  animate={{ opacity: 1, scale: 1, y: 0 }}
-                                  exit={{ opacity: 0, scale: 0.9, y: 5 }}
-                                  className="absolute bottom-full right-0 mb-3 w-64 p-3 bg-slate-950 text-white text-[10px] rounded-xl z-50 shadow-2xl leading-relaxed text-right font-sans border border-slate-800 pointer-events-auto"
-                                >
-                                  <p className="font-extrabold mb-1 font-rubik text-amber-400 text-xs">כיצד מחושב אחוז הפחת?</p>
-                                  <p>אחוז הפחת מייצג את איבוד המשקל בתהליך הייצור (בישול, אפייה, אידוי וכו').</p>
-                                  <p className="mt-1.5 bg-slate-800 p-2 rounded text-[9.5px] font-mono border border-slate-750 leading-normal text-left" dir="ltr">
-                                    % loss = [ (Gross - Net) / Gross ] × 100
-                                  </p>
-                                  <p className="mt-1.5 leading-normal">הפרש המשקל כאן הוא <strong className="text-amber-300 font-bold">{netWeight ? Math.abs(Math.round(totalWeight - netWeight)) : 0} ג'</strong> מתוך סה"כ משקל גולמי ({totalWeight} ג').</p>
-                                  <div className="absolute bottom-[-4px] right-3 w-2 h-2 bg-slate-950 rotate-45 border-r border-b border-slate-800"></div>
-                                </motion.div>
-                              )}
-                            </AnimatePresence>
-                          </div>
-                        </div>
-
-                        <div className="flex flex-col gap-1 my-1.5 min-h-[44px]">
-                          <div className="flex items-center gap-1.5 bg-white/90 hover:bg-white focus-within:bg-white focus-within:ring-2 focus-within:ring-amber-500/10 px-2.5 py-1.5 rounded-xl border border-amber-200 focus-within:border-amber-500 transition-all shadow-inner">
-                            <input 
-                              type="number" 
-                              value={
-                                tempLossPercentStr !== undefined
-                                  ? tempLossPercentStr
-                                  : calculatedLossPercentage > 0
-                                    ? calculatedLossPercentage.toString()
-                                    : ''
-                              }
-                              onChange={(e) => {
-                                setTempLossPercentStr(e.target.value);
-                              }}
-                              onBlur={() => {
-                                if (tempLossPercentStr === "" || tempLossPercentStr === undefined) {
-                                  setNetWeight(undefined);
-                                  setSelectedCookingFactorId('');
-                                } else {
-                                  const parsed = parseFloat(parseFloat(tempLossPercentStr).toFixed(2));
-                                  if (!isNaN(parsed) && parsed >= 0 && parsed <= 100) {
-                                    handleLossPercentageChange(parsed);
-                                  }
-                                }
-                                setTempLossPercentStr(undefined);
-                              }}
-                              onKeyDown={(e) => {
-                                if (e.key === "Enter") {
-                                  e.currentTarget.blur();
-                                }
-                              }}
-                              placeholder="0"
-                              className="bg-transparent text-lg font-bold text-amber-950 w-full outline-none border-none p-0 focus:ring-0 placeholder:text-amber-300/60 tabular-nums tracking-tight [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none [appearance:textfield]"
-                            />
-                            <span className="text-[10px] font-black text-amber-600 uppercase shrink-0">% פחת</span>
-                          </div>
-                          <div className="text-[11px] font-black text-amber-700 bg-amber-50 px-2 py-0.5 rounded-lg border border-amber-100 inline-block font-sans text-right self-start mt-0.5">
-                            איבוד: <span className="tabular-nums font-extrabold">{netWeight ? Math.abs(Math.round(totalWeight - netWeight)) : 0} ג'</span>
-                          </div>
-                        </div>
-
-                        <div className="text-[9px] text-[#78350f]/80 font-bold mt-1.5 border-t border-amber-200/30 pt-1.5 leading-tight">
-                          ניתן להזין פחת באחוזים ישירות
                         </div>
                       </div>
                     </div>
@@ -7547,6 +7544,7 @@ Only output the raw valid JSON.`;
                                       type="button"
                                       onClick={() => {
                                         setServingCookingFactorId('');
+                                        setServingOverrideMode('net');
                                         setIsServingCookingFactorOpen(false);
                                       }}
                                       className={`w-full text-right px-3 py-2 text-xs rounded-lg font-bold transition-all ${
@@ -7653,7 +7651,7 @@ Only output the raw valid JSON.`;
                                 <label className="text-xs font-bold text-stone-600">ערך צפיפות</label>
                                 <div className="relative">
                                   <input
-                                    type="number"
+                                    type="number" dir="rtl"
                                     step="0.01"
                                     min="0.1"
                                     max="5"
@@ -7743,7 +7741,7 @@ Only output the raw valid JSON.`;
                             <div className="flex flex-col gap-1 my-1.5 min-h-[44px]">
                               <div className="flex items-center gap-1.5 bg-white/90 hover:bg-white focus-within:bg-white focus-within:ring-2 focus-within:ring-emerald-500/10 px-2.5 py-1.5 rounded-xl border border-emerald-200 focus-within:border-emerald-500 transition-all shadow-inner">
                                 <input 
-                                  type="number" 
+                                  type="number" dir="rtl" 
                                   value={isServingLiquid ? (servingNetWeight !== undefined ? Math.round(servingNetWeight / (servingDensity || 1)) : '') : (servingNetWeight !== undefined ? servingNetWeight : '')}
                                   onChange={(e) => {
                                     const val = e.target.value ? Number(e.target.value) : undefined;
@@ -7779,7 +7777,7 @@ Only output the raw valid JSON.`;
                               <div className="flex flex-col gap-1 my-1.5 min-h-[44px]">
                                 <div className="flex items-center gap-1.5 bg-white/90 hover:bg-white focus-within:bg-white focus-within:ring-2 focus-within:ring-amber-500/10 px-2.5 py-1.5 rounded-xl border border-amber-200 focus-within:border-amber-500 transition-all shadow-inner">
                                   <input 
-                                    type="number" 
+                                    type="number" dir="rtl" 
                                     value={
                                       tempServingLossPercentStr !== undefined
                                         ? tempServingLossPercentStr
@@ -7795,7 +7793,7 @@ Only output the raw valid JSON.`;
                                         setServingNetWeight(undefined);
                                         setServingCookingFactorId('');
                                       } else {
-                                        const parsed = parseFloat(parseFloat(tempServingLossPercentStr).toFixed(2));
+                                        const parsed = parseFloat(tempServingLossPercentStr);
                                         if (!isNaN(parsed) && parsed >= 0 && parsed <= 100) {
                                           handleServingLossPercentageChange(parsed);
                                         }
@@ -7832,14 +7830,7 @@ Only output the raw valid JSON.`;
                           activeStep === 'ingredients' ? 'bg-emerald-50/10 border-emerald-100' : 'bg-stone-50/40 border-stone-100'
                         }`}>
                           <span className="text-xs font-bold text-stone-500">סוף שלב 2: רשימת רכיבי המתכון</span>
-                          <button
-                            type="button"
-                            onClick={() => scrollToSection('nutrients_summary')}
-                            className="flex items-center gap-1.5 px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black transition-all shadow-md shadow-emerald-100 hover:-translate-y-0.5 cursor-pointer"
-                          >
-                            <span>המשך לשלב הבא: סיכום ערכים תזונתיים</span>
-                            <ChevronLeft className="w-4 h-4" />
-                          </button>
+
                         </div>
                       </div>
 
@@ -7923,7 +7914,7 @@ Only output the raw valid JSON.`;
                             const servingIngredientsNutrientRaw = selectedIngredients
                               .filter(ing => ing.isServingScenario)
                               .reduce((sum, ing) => {
-                                const n = ing.nutrients.find(nu => nu.code === nutrient.id);
+                                const n = ing.nutrients?.find(nu => nu.code === nutrient.id);
                                 return sum + (n ? (n.value * ing.weight / 100) : 0);
                               }, 0);
 
@@ -7992,7 +7983,7 @@ Only output the raw valid JSON.`;
                                 {/* Rows */}
                                 <div className="p-3 space-y-3 flex-grow">
                                   {/* Total Row */}
-                                  <div>
+                                  <div className="border-b border-stone-100 pb-2">
                                     <p className="text-[9px] text-stone-400 font-bold uppercase">סה"כ במתכון</p>
                                     <p className="text-sm font-black text-stone-700">
                                       {formatNutrientValue(totalInRecipe)}
@@ -8000,86 +7991,44 @@ Only output the raw valid JSON.`;
                                     </p>
                                   </div>
 
-                                  {/* Before/After Comparison Row */}
-                                  <div className="pt-2 border-t border-stone-50">
-                                    <p className="text-[9px] text-stone-400 font-bold uppercase mb-1">ריכוז ל-100 גרם</p>
-                                    <div className="flex items-center justify-between">
-                                      <div className="space-y-1">
-                                        <div className="flex items-center gap-1.5">
-                                          <span className="w-1.5 h-1.5 rounded-full bg-stone-300"></span>
-                                          <span className="text-[10px] text-stone-400 line-through">{formatNutrientValue(beforeVal)}</span>
-                                        </div>
-                                        <div className="flex items-center gap-1.5">
-                                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-                                          <span className={`text-sm font-black ${useLabValues[nutrient.id] ? 'text-indigo-650 bg-indigo-50 border border-indigo-100 px-1.5 py-0.5 rounded-md' : 'text-emerald-700'}`}>
-                                            {formatNutrientValue(afterValForDisplay)}
-                                          </span>
-                                        </div>
+                                  {/* Table Layout */}
+                                  <div className="grid grid-cols-[auto_1fr] gap-x-4 items-center mt-2" style={{ gridAutoRows: '24px' }}>
+                                      {/* Before Waste Row */}
+                                      <div className="font-bold text-stone-400">לפני פחת</div>
+                                      <div className="text-center font-rubik text-stone-500">{formatNutrientValue(beforeVal)}</div>
+                                      
+                                      {/* After Waste Row */}
+                                      <div className="font-bold text-stone-400">אחרי פחת</div>
+                                      <div className="text-center font-rubik text-stone-800 font-bold">{formatNutrientValue(afterVal)}</div>
+                                      
+                                      {/* Lab Row */}
+                                      <div className="font-bold text-stone-400">מעבדה</div>
+                                      <div className="flex justify-center items-center gap-2">
+                                          <input
+                                            type="checkbox"
+                                            checked={useLabValues[nutrient.id] || false}
+                                            onChange={(e) => {
+                                                const checked = e.target.checked;
+                                                setUseLabValues(prev => ({...prev, [nutrient.id]: checked}));
+                                                if (checked && labValues[nutrient.id] === undefined) {
+                                                    setLabValues(prev => ({...prev, [nutrient.id]: Number(afterVal.toFixed(2))}));
+                                                }
+                                            }}
+                                            className="w-3.5 h-3.5 rounded text-emerald-600 border-stone-300 cursor-pointer"
+                                          />
+                                          {useLabValues[nutrient.id] && (
+                                              <input
+                                                  type="number"
+                                                  value={labValues[nutrient.id] !== undefined ? labValues[nutrient.id] : ''}
+                                                  onChange={(e) => setLabValues(prev => ({...prev, [nutrient.id]: Number(e.target.value)}))}
+                                                  className="w-16 px-1 text-center font-black text-indigo-900 border border-indigo-200 rounded-lg outline-none focus:ring-1 focus:ring-emerald-500"
+                                              />
+                                          )}
                                       </div>
                                       
-                                      {Math.abs(percentChange) > 0.1 && (
-                                        <div className={`text-[10px] font-black px-2 py-1 rounded-lg border ${
-                                          percentChange > 0 
-                                            ? 'text-orange-600 bg-orange-50 border-orange-100' 
-                                            : 'text-blue-600 bg-blue-50 border-blue-100'
-                                        }`}>
-                                          {percentChange > 0 ? '↑' : '↓'} {Math.abs(percentChange).toFixed(0)}%
-                                        </div>
-                                      )}
-                                    </div>
-                                  </div>
-
-                                  {/* labValues section */}
-                                  <div className="pt-2 border-t border-stone-100 mt-2 bg-slate-50/50 p-2 rounded-xl border border-slate-100">
-                                    <div className="flex items-center justify-between">
-                                      <label className="flex items-center gap-1.5 cursor-pointer group text-[10px] text-indigo-950 font-bold select-none">
-                                        <input
-                                          type="checkbox"
-                                          checked={useLabValues[nutrient.id] || false}
-                                          onChange={(e) => {
-                                            const checked = e.target.checked;
-                                            setUseLabValues(prev => ({
-                                              ...prev,
-                                              [nutrient.id]: checked
-                                            }));
-                                            if (checked && labValues[nutrient.id] === undefined) {
-                                              setLabValues(prev => ({
-                                                ...prev,
-                                                [nutrient.id]: Number(afterVal.toFixed(2))
-                                              }));
-                                            }
-                                          }}
-                                          className="w-3.5 h-3.5 rounded text-indigo-600 border-stone-300 focus:ring-indigo-500 cursor-pointer"
-                                        />
-                                        <span>הזן ערך מעבדה</span>
-                                      </label>
-                                      {useLabValues[nutrient.id] && (
-                                        <span className="text-[9px] text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded-md font-extrabold shrink-0">
-                                          פעיל
-                                        </span>
-                                      )}
-                                    </div>
-
-                                    {useLabValues[nutrient.id] && (
-                                      <div className="mt-2 flex items-center gap-1.5">
-                                        <input
-                                          type="number"
-                                          step="any"
-                                          min="0"
-                                          value={labValues[nutrient.id] !== undefined ? labValues[nutrient.id] : ''}
-                                          onChange={(e) => {
-                                            const val = e.target.value === '' ? 0 : Number(e.target.value);
-                                            setLabValues(prev => ({
-                                              ...prev,
-                                              [nutrient.id]: val
-                                            }));
-                                          }}
-                                          className="w-full px-2 py-1 text-xs bg-white border border-indigo-200 rounded-lg text-center font-black text-indigo-900 outline-none focus:ring-2 focus:ring-indigo-500"
-                                          placeholder={formatNutrientValue(afterVal)}
-                                        />
-                                        <span className="text-[10px] font-bold text-stone-500 shrink-0">{nutrient.unitHe}</span>
-                                      </div>
-                                    )}
+                                      {/* Final Value Row */}
+                                      <div className="font-bold text-emerald-800">ערך סופי</div>
+                                      <div className="text-center font-rubik text-emerald-900 font-black">{formatNutrientValue(useLabValues[nutrient.id] ? (labValues[nutrient.id] || 0) : afterValForDisplay)}</div>
                                   </div>
 
                                   {nutrient.id === 'energy_kcal' && (
@@ -8204,7 +8153,7 @@ Only output the raw valid JSON.`;
                                         {useServingLabValues[nutrient.id] && (
                                           <div className="mt-2 flex items-center gap-1.5">
                                             <input
-                                              type="number"
+                                              type="number" dir="rtl"
                                               step="any"
                                               min="0"
                                               value={servingLabValues[nutrient.id] !== undefined ? servingLabValues[nutrient.id] : ''}
@@ -8268,14 +8217,7 @@ Only output the raw valid JSON.`;
                   activeStep === 'nutrients_summary' ? 'bg-emerald-50/10 border-emerald-100' : 'bg-stone-50/40 border-stone-100'
                 }`}>
                   <span className="text-xs font-bold text-stone-500">סוף שלב 3: סיכום ערכים תזונתיים</span>
-                  <button
-                    type="button"
-                    onClick={() => scrollToSection('serving_dilution')}
-                    className="flex items-center gap-1.5 px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black transition-all shadow-md shadow-emerald-100 hover:-translate-y-0.5 cursor-pointer"
-                  >
-                    <span>המשך לשלב הבא: חישוב מנות ודילול</span>
-                    <ChevronLeft className="w-4 h-4" />
-                  </button>
+
                 </div>
               </div>
 
@@ -8347,14 +8289,7 @@ Only output the raw valid JSON.`;
                 activeStep === 'serving_dilution' ? 'bg-emerald-50/10 border-emerald-100' : 'bg-stone-50/40 border-stone-100'
               }`}>
                 <span className="text-xs font-bold text-stone-500">סוף שלב 4: חישוב מנות ודילול תווית</span>
-                <button
-                  type="button"
-                  onClick={() => scrollToSection('allergens')}
-                  className="flex items-center gap-1.5 px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black transition-all shadow-md shadow-emerald-100 hover:-translate-y-0.5 cursor-pointer"
-                >
-                  <span>המשך לשלב הבא: קביעת אלרגנים למתכון</span>
-                  <ChevronLeft className="w-4 h-4" />
-                </button>
+
               </div>
             </div>
           </>) : null}
@@ -8380,7 +8315,7 @@ Only output the raw valid JSON.`;
                   </div>
                   <div>
                     <span className="text-[10px] font-black uppercase tracking-widest text-stone-400 block text-right">שלב 5 מתוך 10</span>
-                    <h3 className="text-base font-black text-stone-800 text-right">קביעת רשימת אלרגניים למתכון</h3>
+                    <h3 className="text-base font-black text-stone-800 text-right">רשימת אלרגניים למתכון</h3>
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
@@ -8401,7 +8336,7 @@ Only output the raw valid JSON.`;
                     <div className="w-10 h-10 bg-red-50 text-red-600 rounded-2xl flex items-center justify-center border border-red-100 shrink-0">
                       <AlertTriangle className="w-5 h-5" />
                     </div>
-                    <h3 className="text-lg font-black text-stone-900">קביעת רשימת אלרגניים למתכון</h3>
+                    <h3 className="text-lg font-black text-stone-900">רשימת אלרגניים למתכון</h3>
                     <span className="text-[10px] font-black bg-red-100 text-red-700 px-3 py-1 rounded-full whitespace-nowrap leading-tight">רגולציה - סימון מזון</span>
                   </div>
                   <div className="flex items-center gap-2 bg-white px-3 py-1.5 rounded-xl text-stone-500 group-hover:text-stone-900 border border-stone-200/50 transition-colors">
@@ -8479,7 +8414,7 @@ Only output the raw valid JSON.`;
                             <div className="bg-emerald-50/40 border border-emerald-100/60 p-4 rounded-2xl text-right">
                               <h6 className="text-[11px] font-black text-emerald-800 mb-2 flex items-center gap-1.5">
                                 <Eye className="w-3.5 h-3.5" />
-                                שלבי הניתוח המפורטים של ה-AI לקביעת רשימת אלרגנים במתכון:
+                                שלבי הניתוח המפורטים של ה-AI לרשימת אלרגנים במתכון:
                               </h6>
                               <ul className="text-[10px] text-emerald-700/90 leading-relaxed font-semibold list-decimal list-inside space-y-2">
                                 <li>
@@ -8605,7 +8540,39 @@ Only output the raw valid JSON.`;
                     {(() => {
                       try {
                         const savedWorkspaces = localStorage.getItem('saas_workspaces');
-                        const activeWsId = localStorage.getItem('saas_active_workspace_id') || 'ws-1';
+                        const DEFAULT_SEED_WORKSPACES = [
+                          {
+                            id: 'ws-1',
+                            name: 'סביבת ייצור אומנותית (שוקולד וחלב)',
+                            riskSources: [
+                              { id: 'rs-1-1', type: 'production_env', description: 'סביבת ייצור משותפת - קו חלבי', allergenIds: ['7', '8'] },
+                              { id: 'rs-1-2', type: 'supplier', description: 'ספק חיצוני ללציטין סויה', allergenIds: ['6'] }
+                            ]
+                          },
+                          {
+                            id: 'ws-2',
+                            name: 'קו מאפים ב\' (ללא גלוטן)',
+                            riskSources: [
+                              { id: 'rs-2-1', type: 'production_line', description: 'תנור שומשום קהה', allergenIds: ['11'] }
+                            ]
+                          }
+                        ];
+                        const workspacesList = savedWorkspaces ? JSON.parse(savedWorkspaces) : DEFAULT_SEED_WORKSPACES;
+                        return (
+                          <div className="mb-4">
+                            <WorkspacePicker 
+                              workspaces={workspacesList} 
+                              activeId={activeWsId}
+                              onSelect={(w) => setActiveWsId(w.id)}
+                            />
+                          </div>
+                        );
+                      } catch (e) { return null; }
+                    })()}
+                    {/* Existing IIFE */}
+                    {(() => {
+                      try {
+                        const savedWorkspaces = localStorage.getItem('saas_workspaces');
                         
                         // Seed data for rendering if user hasn't opened settings yet. This ensures absolute seamless operation out-of-the-box!
                         const DEFAULT_SEED_WORKSPACES = [
@@ -8712,6 +8679,9 @@ Only output the raw valid JSON.`;
                                 >
                                   <span className="w-1.5 h-1.5 bg-red-500 rounded-full" />
                                   <span className="font-bold">מכיל:</span> {allergen.name_he}
+                                  <span className="text-[10px] opacity-70 font-normal mr-1 border-r border-red-300 pr-1.5">
+                                    {getSourceLabel(allergen.id!)}
+                                  </span>
                                   {(() => {
                                     const chokingStatus = checkIfAllergenExemptFromChoking(allergen.id!, allergen.name_he);
                                     if (chokingStatus.isProne && chokingStatus.isExempt) {
@@ -8756,6 +8726,9 @@ Only output the raw valid JSON.`;
                                 >
                                   <span className="w-1.5 h-1.5 bg-amber-500 rounded-full" />
                                   <span className="font-bold">עלול להכיל:</span> {allergen.name_he}
+                                  <span className="text-[10px] opacity-70 font-normal mr-1 border-r border-amber-300 pr-1.5">
+                                    {getSourceLabel(allergen.id!)}
+                                  </span>
                                   {(() => {
                                     const chokingStatus = checkIfAllergenExemptFromChoking(allergen.id!, allergen.name_he);
                                     if (chokingStatus.isProne && chokingStatus.isExempt) {
@@ -9349,15 +9322,8 @@ Only output the raw valid JSON.`;
             <div className={`p-6 border-t flex flex-col sm:flex-row items-center justify-between gap-4 transition-all duration-500 ${
               activeStep === 'allergens' ? 'bg-emerald-50/10 border-emerald-100' : 'bg-stone-50/40 border-stone-100'
             }`}>
-              <span className="text-xs font-bold text-stone-500">סוף שלב 5: קביעת רשימת אלרגניים</span>
-              <button
-                type="button"
-                onClick={() => scrollToSection('declarations')}
-                className="flex items-center gap-1.5 px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black transition-all shadow-md shadow-emerald-100 hover:-translate-y-0.5 cursor-pointer"
-              >
-                <span>המשך לשלב הבא: קביעת הצהרות למתכון</span>
-                <ChevronLeft className="w-4 h-4" />
-              </button>
+              <span className="text-xs font-bold text-stone-500">סוף שלב 5: רשימת אלרגניים</span>
+
             </div>
           </div>
 
@@ -9382,7 +9348,7 @@ Only output the raw valid JSON.`;
                 </div>
                 <div>
                   <span className="text-[10px] font-black uppercase tracking-widest text-stone-400 block text-right">שלב 6 מתוך 10</span>
-                  <h3 className="text-base font-black text-stone-800 text-right">קביעת הצהרות למתכון</h3>
+                  <h3 className="text-base font-black text-stone-800 text-right">הצהרות למתכון</h3>
                 </div>
               </div>
               <div className="flex items-center gap-2">
@@ -9403,7 +9369,7 @@ Only output the raw valid JSON.`;
                   <div className="w-10 h-10 bg-blue-50 text-blue-600 rounded-2xl flex items-center justify-center border border-blue-100 shrink-0">
                     <FileText className="w-5 h-5" />
                   </div>
-                  <h3 className="text-lg font-black text-stone-900">קביעת הצהרות למתכון</h3>
+                  <h3 className="text-lg font-black text-stone-900">הצהרות למתכון</h3>
                   <span className="text-[10px] font-black bg-blue-100 text-blue-700 px-3 py-1 rounded-full whitespace-nowrap leading-tight">רגולציה - הצהרות וסימונים</span>
                 </div>
                 <div className="flex items-center gap-2 bg-white px-3 py-1.5 rounded-xl text-stone-500 group-hover:text-stone-900 border border-stone-200/50 transition-colors">
@@ -9629,15 +9595,8 @@ Only output the raw valid JSON.`;
             <div className={`p-6 border-t flex flex-col sm:flex-row items-center justify-between gap-4 transition-all duration-500 ${
               activeStep === 'declarations' ? 'bg-emerald-50/10 border-emerald-100' : 'bg-stone-50/40 border-stone-100'
             }`}>
-              <span className="text-xs font-bold text-stone-500">סוף שלב 6: קביעת הצהרות למתכון</span>
-              <button
-                type="button"
-                onClick={() => scrollToSection('shelf_life')}
-                className="flex items-center gap-1.5 px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black transition-all shadow-md shadow-emerald-100 hover:-translate-y-0.5 cursor-pointer"
-              >
-                <span>המשך לשלב הבא: קביעת תאריכים וחיי מדף</span>
-                <ChevronLeft className="w-4 h-4" />
-              </button>
+              <span className="text-xs font-bold text-stone-500">סוף שלב 6: הצהרות למתכון</span>
+
             </div>
           </div>
 
@@ -9921,7 +9880,7 @@ Only output the raw valid JSON.`;
                 </div>
                 <div className="relative group">
                   <input 
-                    type="number"
+                    type="number" dir="rtl"
                     value={bestBeforeDays || ''}
                     onChange={(e) => {
                       const val = e.target.value ? Number(e.target.value) : undefined;
@@ -10011,7 +9970,7 @@ Only output the raw valid JSON.`;
                 </div>
                 <div className="relative group">
                   <input 
-                    type="number"
+                    type="number" dir="rtl"
                     value={useByDays || ''}
                     onChange={(e) => {
                       const val = e.target.value ? Number(e.target.value) : undefined;
@@ -10046,7 +10005,7 @@ Only output the raw valid JSON.`;
                 </div>
                 <div className="relative group">
                   <input 
-                    type="number"
+                    type="number" dir="rtl"
                     value={shelfLifeAfterOpeningDays || ''}
                     onChange={(e) => {
                       const val = e.target.value ? Number(e.target.value) : undefined;
@@ -10097,14 +10056,7 @@ Only output the raw valid JSON.`;
             activeStep === 'shelf_life' ? 'bg-emerald-50/10 border-emerald-100' : 'bg-stone-50/40 border-stone-100'
           }`}>
             <span className="text-xs font-bold text-stone-500">סוף שלב 7: מידע ותאריכי תפוגה</span>
-            <button
-              type="button"
-              onClick={() => scrollToSection('producer')}
-              className="flex items-center gap-1.5 px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black transition-all shadow-md shadow-emerald-100 hover:-translate-y-0.5 cursor-pointer"
-            >
-              <span>המשך לשלב הבא: פרטי יצרן/משווק</span>
-              <ChevronLeft className="w-4 h-4" />
-            </button>
+
           </div>
         </div>
 
@@ -10239,14 +10191,7 @@ Only output the raw valid JSON.`;
             activeStep === 'producer' ? 'bg-emerald-50/10 border-emerald-100' : 'bg-stone-50/40 border-stone-100'
           }`}>
             <span className="text-xs font-bold text-stone-500">סוף שלב 8: פרטי יצרן / משווק / יבואן</span>
-            <button
-              type="button"
-              onClick={() => scrollToSection('kosher')}
-              className="flex items-center gap-1.5 px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black transition-all shadow-md shadow-emerald-100 hover:-translate-y-0.5 cursor-pointer"
-            >
-              <span>המשך לשלב הבא: הגדרות כשרות</span>
-              <ChevronLeft className="w-4 h-4" />
-            </button>
+
           </div>
         </div>
 
@@ -10399,14 +10344,7 @@ Only output the raw valid JSON.`;
             activeStep === 'kosher' ? 'bg-emerald-50/10 border-emerald-100' : 'bg-stone-50/40 border-stone-100'
           }`}>
             <span className="text-xs font-bold text-stone-500">סוף שלב 9: הגדרות כשרות</span>
-            <button
-              type="button"
-              onClick={() => scrollToSection('label_design')}
-              className="flex items-center gap-1.5 px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black transition-all shadow-md shadow-emerald-100 hover:-translate-y-0.5 cursor-pointer"
-            >
-              <span>המשך לשלב הבא: ניהול בניית תווית</span>
-              <ChevronLeft className="w-4 h-4" />
-            </button>
+
           </div>
         </div>
 
@@ -10757,7 +10695,7 @@ Only output the raw valid JSON.`;
                       const unitHe = translateUnit(req.unit);
                       
                       return (
-                        <React.Fragment key={req.item_he}>
+                        <React.Fragment key={`${req.item_he}-${idx}`}>
                           <div style={{ padding: '0.3mm 0.5mm', borderBottom: '0.1mm solid #ddd', borderLeft: '0.1mm solid #ddd' }}>
                             <div style={{ display: 'flex', flexDirection: 'column' }}>
                               {(() => {

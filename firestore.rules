@@ -108,5 +108,22 @@ service cloud.firestore {
       allow read: if isSignedIn();
       allow write: if isEmailVerified() && isGlobalAdmin();
     }
+    match /recipe_lab_tests/{testId} {
+      allow get: if isSignedIn() && (isGlobalAdmin() || get(/databases/$(database)/documents/recipes/$(resource.data.recipe_id)).data.userId == request.auth.uid);
+      allow list: if isSignedIn();
+      allow create: if isEmailVerified() && (isGlobalAdmin() || get(/databases/$(database)/documents/recipes/$(request.resource.data.recipe_id)).data.userId == request.auth.uid);
+      allow update: if isEmailVerified() && (isGlobalAdmin() || get(/databases/$(database)/documents/recipes/$(resource.data.recipe_id)).data.userId == request.auth.uid);
+      allow delete: if isEmailVerified() && (isGlobalAdmin() || get(/databases/$(database)/documents/recipes/$(resource.data.recipe_id)).data.userId == request.auth.uid);
+      match /analyses/{analysisId} {
+        allow get: if isSignedIn() && (isGlobalAdmin() || get(/databases/$(database)/documents/recipes/$(get(/databases/$(database)/documents/recipe_lab_tests/$(testId)).data.recipe_id)).data.userId == request.auth.uid);
+        allow list: if isSignedIn();
+        allow create: if isEmailVerified() && (isGlobalAdmin() || get(/databases/$(database)/documents/recipes/$(get(/databases/$(database)/documents/recipe_lab_tests/$(testId)).data.recipe_id)).data.userId == request.auth.uid);
+        allow update: if isEmailVerified() && (isGlobalAdmin() || get(/databases/$(database)/documents/recipes/$(get(/databases/$(database)/documents/recipe_lab_tests/$(testId)).data.recipe_id)).data.userId == request.auth.uid);
+        allow delete: if isEmailVerified() && (isGlobalAdmin() || get(/databases/$(database)/documents/recipes/$(get(/databases/$(database)/documents/recipe_lab_tests/$(testId)).data.recipe_id)).data.userId == request.auth.uid);
+        match /nutrients/{nutrientId} {
+            allow read, write: if isSignedIn() && (isGlobalAdmin() || get(/databases/$(database)/documents/recipes/$(get(/databases/$(database)/documents/recipe_lab_tests/$(testId)).data.recipe_id)).data.userId == request.auth.uid);
+        }
+      }
+    }
   }
 }

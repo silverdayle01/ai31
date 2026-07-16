@@ -1166,6 +1166,8 @@ function App() {
   const [bulkSuccess, setBulkSuccess] = useState<number | null>(null);
   const [showJsonTemplate, setShowJsonTemplate] = useState(false);
   const [editingFood, setEditingFood] = useState<Food | null>(null);
+  const [lastAddedFood, setLastAddedFood] = useState<Food | null>(null);
+  const [builtRecipesHistory, setBuiltRecipesHistory] = useState<Recipe[]>([]);
   const [isEditMode, setIsEditMode] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [foodToDelete, setFoodToDelete] = useState<Food | null>(null);
@@ -2013,6 +2015,14 @@ function App() {
 
   const handleLogout = () => signOut(auth);
 
+  const handleNavigateToRecipe = (recipeId: string) => {
+    setActiveTab('recipes');
+    const recipe = recipes.find(r => r.id === recipeId);
+    if (recipe) {
+      openRecipeEditor(recipe);
+    }
+  };
+
   const handleShareRecipe = async (recipe: Recipe, targetUserId: string) => {
     if (!isAdmin) return;
     setIsSharing(true);
@@ -2109,6 +2119,7 @@ function App() {
       
       if (id) {
         await updateDoc(doc(db, 'recipes', id), { ...cleanedData, updatedAt: serverTimestamp() });
+        setRecipes(prev => prev.map(r => r.id === id ? { ...r, ...cleanedData, updatedAt: new Date() } : r));
         return id;
       } else {
         if (!isAdmin && currentUserProfile && currentUserProfile.recipeCreationLimit !== null && currentUserProfile.recipeCreationLimit !== undefined) {
@@ -2120,6 +2131,7 @@ function App() {
           }
         }
         const docRef = await addDoc(collection(db, 'recipes'), { ...cleanedData, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
+        setRecipes(prev => [...prev, { id: docRef.id, ...cleanedData, createdAt: new Date() } as Recipe]);
         return docRef.id;
       }
     } catch (error) {
@@ -3548,6 +3560,8 @@ function App() {
             foodDeclarations: foodData.foodDeclarations
           };
           setNewlyCreatedFoodForRecipe(newFood);
+          console.log("App.tsx: Setting lastAddedFood to:", newFood);
+          setLastAddedFood(newFood);
         }
 
         // We NO LONGER delete from food_servings or food_nutrients here
@@ -5594,7 +5608,7 @@ function App() {
             </button>
             <div className="hidden sm:flex items-center text-sm font-semibold">
               <span className="text-slate-800 font-black text-base">
-                {navItems.find(item => item.id === activeTab)?.label || 'לוח בקרה'}
+                {activeTab === 'quick-label' ? 'תווית מהירה' : (navItems.find(item => item.id === activeTab)?.label || 'לוח בקרה')}
               </span>
             </div>
           </div>
@@ -5675,7 +5689,7 @@ function App() {
 
         <div className="flex-1 overflow-y-auto p-4 sm:p-6 bg-[#F8FAFC]">
           {activeTab === 'dashboard' && renderDashboard()}
-          {activeTab === 'quick-label' && <QuickLabel allFoods={foods} onAddNewIngredient={(name) => openModal(undefined, name)} onSave={handleSaveRecipe} />}
+          {activeTab === 'quick-label' && <QuickLabel userId={user?.uid} allFoods={foods} onAddNewIngredient={(name) => openModal(undefined, name)} onSave={handleSaveRecipe} lastAddedFood={lastAddedFood} onClearLastAddedFood={() => setLastAddedFood(null)} onViewRecipe={handleNavigateToRecipe} />}
           {activeTab === 'help' && (
             <div className="max-w-4xl mx-auto space-y-12 py-10" dir="rtl">
               <div className="text-center space-y-4">
@@ -8228,7 +8242,7 @@ function App() {
                         </div>
 
                         <div className="sm:col-span-2 group text-right" dir="rtl">
-                          <label className="block text-xs font-black text-stone-400 uppercase tracking-widest mb-2 px-1 text-right">שם מקורי (שם מהמאגר/רכיב מקורי)</label>
+                          <label className="block text-xs font-black text-stone-400 uppercase tracking-widest mb-2 px-1 text-right">שם תקני (שם מהמאגר/רכיב מקורי)</label>
                           <input
                             type="text"
                             value={formData.originalName || ''}
@@ -8960,7 +8974,7 @@ function App() {
                           )}
                           {editingFood?.originalName?.trim() && (
                             <div className="mt-4 p-4 bg-amber-50/40 border border-amber-100/60 rounded-2xl text-right" dir="rtl">
-                              <p className="text-[10px] font-black text-stone-400 uppercase tracking-widest mb-1.5">שם מקורי (שם מהמאגר/רכיב מקורי)</p>
+                              <p className="text-[10px] font-black text-stone-400 uppercase tracking-widest mb-1.5">שם תקני (שם מהמאגר/רכיב מקורי)</p>
                               <p className="text-sm font-black text-stone-800 leading-relaxed font-sans">{editingFood.originalName}</p>
                             </div>
                           )}
@@ -9209,10 +9223,20 @@ function App() {
                             .filter(n => (n.value || 0) > 0 || n.code === 'water_g')
                             .map(nutrient => (
                               <div key={nutrient.code} className="p-4 bg-stone-50 rounded-2xl border border-stone-100 hover:bg-white hover:shadow-md transition-all">
-                                <p className="text-[10px] text-stone-450 uppercase font-black tracking-widest mb-1 truncate">{nutrient.name_he || nutrient.name_en || nutrient.code}</p>
+                                <p className="text-[10px] text-stone-450 uppercase font-black tracking-widest mb-1 truncate">
+                                  {(() => {
+                                    const info = translateNutrientId(nutrient.code);
+                                    return info.isTranslated ? info.label : (nutrient.name_he || nutrient.name_en || nutrient.code);
+                                  })()}
+                                </p>
                                 <p className="text-lg font-black text-stone-900">
                                   {nutrient.value || 0}
-                                  <span className="text-[10px] font-bold text-stone-400 mr-2">{nutrient.unit_he}</span>
+                                  <span className="text-[10px] font-bold text-stone-400 mr-2">
+                                    {(() => {
+                                      const info = translateNutrientId(nutrient.code);
+                                      return info.isTranslated ? info.unit : (nutrient.unit_he || '');
+                                    })()}
+                                  </span>
                                 </p>
                               </div>
                             ))
@@ -9588,7 +9612,7 @@ function App() {
                         </div>
 
                         <div className="sm:col-span-2 group text-right" dir="rtl">
-                          <label className="block text-xs font-black text-stone-400 uppercase tracking-widest mb-2 px-1 text-right">שם מקורי (שם מהמאגר/רכיב מקורי)</label>
+                          <label className="block text-xs font-black text-stone-400 uppercase tracking-widest mb-2 px-1 text-right">שם תקני (שם מהמאגר/רכיב מקורי)</label>
                           <input
                             type="text"
                             value={formData.originalName || ''}
@@ -10321,7 +10345,7 @@ function App() {
                           )}
                           {editingFood?.originalName?.trim() && (
                             <div className="mt-4 p-4 bg-amber-50/40 border border-amber-100/60 rounded-2xl text-right" dir="rtl">
-                              <p className="text-[10px] font-black text-stone-400 uppercase tracking-widest mb-1.5">שם מקורי (שם מהמאגר/רכיב מקורי)</p>
+                              <p className="text-[10px] font-black text-stone-400 uppercase tracking-widest mb-1.5">שם תקני (שם מהמאגר/רכיב מקורי)</p>
                               <p className="text-sm font-black text-stone-800 leading-relaxed font-sans">{editingFood.originalName}</p>
                             </div>
                           )}

@@ -644,7 +644,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
   onFocusSection,
   activeStep,
 }) => {
-  const [isInternalExpanded, setIsInternalExpanded] = useState(false);
+  const [isInternalExpanded, setIsInternalExpanded] = useState(true);
 
   const nutrientsSummary = useMemo(() => {
     const summary: Record<string, number> = {};
@@ -8774,10 +8774,11 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                                                           isScenario || isServingCol ? 'serving' : 'base'
                                                         );
                                                       }}
-                                                      className="text-center whitespace-nowrap hover:bg-emerald-50/70 hover:text-emerald-700 cursor-pointer group/cell transition-colors"
+                                                      className="text-center whitespace-normal break-words text-xs hover:bg-emerald-50/70 hover:text-emerald-700 cursor-pointer group/cell transition-colors"
                                                       style={{
-                                                        padding: `${10 * zoomLevel}px ${16 * zoomLevel}px`,
+                                                        padding: `${8 * zoomLevel}px ${12 * zoomLevel}px`,
                                                         borderLeft: `${1 * zoomLevel}px solid rgba(0,0,0,0.05)`,
+                                                        minWidth: `${80 * zoomLevel}px`,
                                                         fontWeight:
                                                           item.size === 100 &&
                                                           item.isAutomatic

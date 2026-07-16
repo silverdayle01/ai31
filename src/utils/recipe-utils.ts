@@ -4,6 +4,19 @@ import { RecipeIngredient, SubIngredient } from "../types";
  * Helper utility to consistently map any alphanumeric Firestore string ID
  * to a clean, stable numbers-only internal ID for the recipe.
  */
+export function applyStandardRounding(val: number, itemHe: string) {
+  if (itemHe === 'אנרגיה (קלוריות)' || itemHe === 'אנרגיה') return Math.round(val).toString();
+
+  // Zero thresholds from JSON
+  if (['חלבונים', 'סך הפחמימות', 'סך השומנים', 'סוכרים'].includes(itemHe) && val < 0.5) return "0";
+  if (itemHe === 'נתרן' && val < 5) return "0";
+  if (itemHe === 'כולסטרול' && val <= 2.5) return "0";
+
+  if (val > 10) return Math.round(val).toString();
+  if (val >= 0.5) return val.toFixed(1);
+  return "0";
+}
+
 export function getNumericId(id?: string): string {
   if (!id) return '';
   let hash = 0;
