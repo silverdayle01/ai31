@@ -41,9 +41,129 @@
         "updated_at": { "type": "string", "format": "date-time" }
       },
       "required": ["analysis_id", "nutrient_id", "value_per_100g"]
+    },
+    "Group": {
+      "title": "User Group",
+      "description": "Work group defining access and collaboration boundaries for recipes and ingredients",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "isDefault": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name"]
+    },
+    "GroupSettings": {
+      "title": "Group Settings",
+      "description": "Shared group settings for allergen workspaces, regulatory defaults, and business brand profile",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string" },
+        "groupName": { "type": "string" },
+        "orgName": { "type": "string" },
+        "orgEmail": { "type": "string" },
+        "orgPhone": { "type": "string" },
+        "orgId": { "type": "string" },
+        "orgAddress": { "type": "string" },
+        "regulatoryStandard": { "type": "string" },
+        "allowManualRuleChecks": { "type": "boolean" },
+        "defaultUnit": { "type": "string" },
+        "lossMethod": { "type": "string" },
+        "defaultLang": { "type": "string" },
+        "aiOnLoad": { "type": "boolean" },
+        "pdfHeader": { "type": "string" },
+        "workspaces": { "type": "array" },
+        "activeWorkspaceId": { "type": "string" },
+        "updatedBy": { "type": "string" },
+        "updatedByName": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["groupName"]
+    },
+    "LabelInspection": {
+      "title": "Label Inspection",
+      "description": "Saved label inspection record containing source image/file, product information, and standard 1169 nutrition results",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "userEmail": { "type": "string" },
+        "group": { "type": "string" },
+        "groupId": { "type": "string" },
+        "productName": { "type": "string" },
+        "productNameEn": { "type": "string" },
+        "sourceLabelImage": { "type": "string" },
+        "sourceFileName": { "type": "string" },
+        "inspectionResult": { "type": "object" },
+        "status": { "type": "string" },
+        "importerMode": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["productName", "createdAt"]
+    },
+    "GroupMaintenanceItem": {
+      "title": "Group Maintenance Item",
+      "description": "Group-specific addition or override for maintenance tables (cooking factors, additives, categories, allergens, declarations)",
+      "type": "object",
+      "properties": {
+        "module": { "type": "string" },
+        "group": { "type": "string" },
+        "groupId": { "type": "string" },
+        "overridesSystemId": { "type": "string" },
+        "payload": { "type": "object" },
+        "createdByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["module", "group", "groupId", "payload"]
+    },
+    "UserCredential": {
+      "title": "User Credential",
+      "description": "Isolated Admin-only salted scrypt password hash record for username/password accounts (plaintext passwords are never stored)",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "username": { "type": "string", "minLength": 3, "maxLength": 32 },
+        "authEmail": { "type": "string" },
+        "displayName": { "type": "string" },
+        "group": { "type": "string" },
+        "groupId": { "type": "string" },
+        "passwordHash": { "type": "string", "minLength": 64, "maxLength": 256 },
+        "passwordSalt": { "type": "string", "minLength": 16, "maxLength": 128 },
+        "hashAlgorithm": { "type": "string", "maxLength": 64 },
+        "createdByAdminUid": { "type": "string" },
+        "createdByAdminEmail": { "type": "string" },
+        "updatedByAdminUid": { "type": "string" },
+        "updatedByAdminEmail": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "passwordUpdatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "passwordHash", "passwordSalt", "hashAlgorithm"]
     }
   },
   "firestore": {
+    "/group_maintenance/{itemId}": {
+      "schema": { "$ref": "GroupMaintenanceItem" },
+      "description": "Group-isolated maintenance additions and overrides"
+    },
+    "/user_credentials/{credUid}": {
+      "schema": { "$ref": "UserCredential" },
+      "description": "Isolated Admin-only salted scrypt password hashes for username/password accounts"
+    },
+    "/label_inspections/{inspectionId}": {
+      "schema": { "$ref": "LabelInspection" },
+      "description": "Saved label inspection records and 1169 results"
+    },
+    "/groups/{groupId}": {
+      "schema": { "$ref": "Group" },
+      "description": "User work groups"
+    },
+    "/group_settings/{groupId}": {
+      "schema": { "$ref": "GroupSettings" },
+      "description": "Shared group settings"
+    },
     "/recipe_lab_tests/{testId}": {
       "schema": { "$ref": "LabTest" },
       "description": "Lab tests"

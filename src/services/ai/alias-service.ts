@@ -1,3 +1,4 @@
+import { authFetch } from '../../utils/authFetch';
 
 export class AliasAiService {
   constructor() {}
@@ -54,7 +55,7 @@ Required Output (JSON format):
 ]
 `;
 
-        const response = await fetch('/api/ai/analyze', {
+        const response = await authFetch('/api/ai/analyze', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json'

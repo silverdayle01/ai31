@@ -1,5 +1,34 @@
 import { AllergenMaster, AllergenKeyword } from '../types';
 
+export interface SubAllergen {
+  id: string;
+  parentId: string;
+  name_he: string;
+  name_en: string;
+  eu_ref_code: string;
+}
+
+export const ALLERGEN_SUB_ITEMS: Record<string, SubAllergen[]> = {
+  '1': [
+    { id: '1_wheat', parentId: '1', name_he: 'חיטה (גלוטן)', name_en: 'Wheat (gluten)', eu_ref_code: 'Annex II 1a' },
+    { id: '1_spelt', parentId: '1', name_he: 'כוסמין (גלוטן)', name_en: 'Spelt (gluten)', eu_ref_code: 'Annex II 1b' },
+    { id: '1_kamut', parentId: '1', name_he: 'קמוט (גלוטן)', name_en: 'Kamut (gluten)', eu_ref_code: 'Annex II 1c' },
+    { id: '1_rye', parentId: '1', name_he: 'שיפון (גלוטן)', name_en: 'Rye (gluten)', eu_ref_code: 'Annex II 1d' },
+    { id: '1_barley', parentId: '1', name_he: 'שעורה (גלוטן)', name_en: 'Barley (gluten)', eu_ref_code: 'Annex II 1e' },
+    { id: '1_oats', parentId: '1', name_he: 'שיבולת שועל (גלוטן)', name_en: 'Oats (gluten)', eu_ref_code: 'Annex II 1f' }
+  ],
+  '8': [
+    { id: '8_almond', parentId: '8', name_he: 'שקד', name_en: 'Almond', eu_ref_code: 'Annex II 8a' },
+    { id: '8_hazelnut', parentId: '8', name_he: 'אגוז לוז', name_en: 'Hazelnut', eu_ref_code: 'Annex II 8b' },
+    { id: '8_walnut', parentId: '8', name_he: 'אגוז מלך', name_en: 'Walnut', eu_ref_code: 'Annex II 8c' },
+    { id: '8_cashew', parentId: '8', name_he: 'אגוז קשיו', name_en: 'Cashew', eu_ref_code: 'Annex II 8d' },
+    { id: '8_pecan', parentId: '8', name_he: 'אגוז פקאן', name_en: 'Pecan', eu_ref_code: 'Annex II 8e' },
+    { id: '8_brazil', parentId: '8', name_he: 'אגוז ברזיל', name_en: 'Brazil nut', eu_ref_code: 'Annex II 8f' },
+    { id: '8_pistachio', parentId: '8', name_he: 'פיסטוק', name_en: 'Pistachio', eu_ref_code: 'Annex II 8g' },
+    { id: '8_macadamia', parentId: '8', name_he: 'אגוז מקדמיה', name_en: 'Macadamia', eu_ref_code: 'Annex II 8h' }
+  ]
+};
+
 export const ANNEX_II_ALLERGENS: (Omit<AllergenMaster, 'id'> & { id: string })[] = [
   { id: '1', name_he: 'דגנים המכילים גלוטן', name_en: 'Cereals containing gluten', eu_ref_code: 'Annex II 1', is_active: true },
   { id: '2', name_he: 'סרטנים', name_en: 'Crustaceans', eu_ref_code: 'Annex II 2', is_active: true },
@@ -53,6 +82,11 @@ export const INITIAL_ALLERGEN_KEYWORDS: Record<string, Omit<AllergenKeyword, 'al
   ],
   '6': [
     { keyword: 'סויה', is_exemption: false, notes: 'אלרגן בסיס' },
+    { keyword: 'חלב סויה', is_exemption: false, notes: 'משקה/חלב סויה' },
+    { keyword: 'משקה סויה', is_exemption: false, notes: 'משקה סויה' },
+    { keyword: 'טופו', is_exemption: false, notes: 'מופק מסויה' },
+    { keyword: 'מעדן סויה', is_exemption: false, notes: 'מעדן סויה' },
+    { keyword: 'רוטב סויה', is_exemption: false, notes: 'רוטב סויה' },
     { keyword: 'שמן סויה מזוקק במלואו', is_exemption: true, notes: 'החרגה: שמן מזוקק מלא פטור מסימון' },
     { keyword: 'טוקופרול ממקור סויה', is_exemption: true, notes: 'החרגה: ויטמין E ממקור סויה פטור' },
     { keyword: 'פיטוסטרולים ממקור סויה', is_exemption: true, notes: 'החרגה רגולטורית' },
@@ -60,6 +94,15 @@ export const INITIAL_ALLERGEN_KEYWORDS: Record<string, Omit<AllergenKeyword, 'al
   ],
   '7': [
     { keyword: 'חלב', is_exemption: false, notes: 'כולל לקטוז' },
+    { keyword: 'מוצר חלב', is_exemption: false, notes: 'מוצרי חלב' },
+    { keyword: 'מוצרי חלב', is_exemption: false, notes: 'מוצרי חלב' },
+    { keyword: 'מצור חלב', is_exemption: false, notes: 'שגיאת כתיב נפוצה - מוצר חלב' },
+    { keyword: 'גבינה', is_exemption: false, notes: 'מוצרי גבינה' },
+    { keyword: 'שמנת', is_exemption: false, notes: 'מוצרי שמנת' },
+    { keyword: 'חמאה', is_exemption: false, notes: 'חמאת חלב' },
+    { keyword: 'יוגורט', is_exemption: false, notes: 'מוצרי יוגורט' },
+    { keyword: 'אבקת חלב', is_exemption: false, notes: 'אבקת חלב' },
+    { keyword: 'שוקולד חלב', is_exemption: false, notes: 'שוקולד חלב' },
     { keyword: 'לקטוז', is_exemption: false, notes: 'סוכר חלב' },
     { keyword: 'קזאין', is_exemption: false, notes: 'חלבון חלב' },
     { keyword: 'מי גבינה', is_exemption: false, notes: 'חלבון חלב' },
@@ -102,3 +145,56 @@ export const INITIAL_ALLERGEN_KEYWORDS: Record<string, Omit<AllergenKeyword, 'al
     { keyword: 'צדפה', is_exemption: false, notes: 'רכיכה' }
   ]
 };
+
+/**
+ * Resolves a list of raw allergen IDs from workspace risk sources into expanded IDs for "may contain".
+ * If specific sub-allergens were selected (e.g. only walnut and pecan), ONLY those specific sub-allergens
+ * will be included, and NOT all sub-allergens!
+ * If the whole category was selected (all sub-allergens, or the parent without any specific sub-allergen),
+ * all sub-allergens are included.
+ */
+export function expandWorkspaceAllergenIds(rawIds: string[]): string[] {
+  const result = new Set<string>();
+  const rawSet = new Set(rawIds);
+
+  // 1. Tree nuts ('8')
+  const nutSubs = ALLERGEN_SUB_ITEMS['8']?.map(s => s.id) || [];
+  const selectedNuts = nutSubs.filter(subId => rawSet.has(subId));
+
+  if (selectedNuts.length > 0) {
+    // Specific sub-allergens were selected! ONLY add those selected
+    selectedNuts.forEach(id => result.add(id));
+    if (selectedNuts.length === nutSubs.length) {
+      result.add('8');
+    }
+  } else if (rawSet.has('8')) {
+    // Parent '8' selected without any specific sub-allergens chosen -> all nuts
+    result.add('8');
+    nutSubs.forEach(id => result.add(id));
+  }
+
+  // 2. Cereals containing gluten ('1')
+  const cerealSubs = ALLERGEN_SUB_ITEMS['1']?.map(s => s.id) || [];
+  const selectedCereals = cerealSubs.filter(subId => rawSet.has(subId));
+
+  if (selectedCereals.length > 0) {
+    // Specific cereals were selected! ONLY add those selected
+    selectedCereals.forEach(id => result.add(id));
+    if (selectedCereals.length === cerealSubs.length) {
+      result.add('1');
+    }
+  } else if (rawSet.has('1')) {
+    // Parent '1' selected without any specific sub-allergens chosen -> all gluten cereals
+    result.add('1');
+    cerealSubs.forEach(id => result.add(id));
+  }
+
+  // 3. All other allergens (not '1', '8', and not prefixed with 1_ or 8_)
+  rawIds.forEach(id => {
+    if (id !== '1' && id !== '8' && !id.startsWith('1_') && !id.startsWith('8_')) {
+      result.add(id);
+    }
+  });
+
+  return Array.from(result);
+}

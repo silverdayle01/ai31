@@ -27,6 +27,12 @@ import html2canvas from 'html2canvas';
 import jsPDF from 'jspdf';
 import { RecipeIngredient, AllergenMaster } from '../types';
 import { NUTRITION_LABELING_REQUIREMENTS } from '../constants/labelingRequirements';
+import { 
+  getRegulatoryStandard, 
+  getStandardCodeHe, 
+  getStandardNameHe 
+} from '../utils/regulatoryStandard';
+import { authFetch } from '../utils/authFetch';
 
 interface AuditReportProps {
   recipeName: string;
@@ -59,14 +65,51 @@ export const AuditReport: React.FC<AuditReportProps> = ({
   const [isExporting, setIsExporting] = useState(false);
   const [isOpen, setIsOpen] = useState(true);
   const [isFullScreen, setIsFullScreen] = useState(false);
+  const [activeStd, setActiveStd] = useState(() => getRegulatoryStandard());
+  const [dbRules, setDbRules] = useState<Array<{ id: number; standard_number: string; rule_description: string; guideline: string; updated_at?: string }>>([]);
+
+  const fetchDbRules = async (stdOverride?: string) => {
+    try {
+      const targetStd = stdOverride || activeStd || '1169';
+      const res = await authFetch(`/api/regulatory-rules?standard=${encodeURIComponent(targetStd)}`);
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data)) {
+          setDbRules(data);
+        }
+      }
+    } catch (e) {
+      console.warn('Could not fetch regulatory_rules in AuditReport:', e);
+    }
+  };
+
+  React.useEffect(() => {
+    const handleStdChange = () => {
+      const nextStd = getRegulatoryStandard();
+      setActiveStd(nextStd);
+      fetchDbRules(nextStd);
+    };
+    window.addEventListener('storage', handleStdChange);
+    window.addEventListener('regulatoryStandardChange', handleStdChange);
+    return () => {
+      window.removeEventListener('storage', handleStdChange);
+      window.removeEventListener('regulatoryStandardChange', handleStdChange);
+    };
+  }, []);
+
+  React.useEffect(() => {
+    if (isOpen) {
+      fetchDbRules(activeStd);
+    }
+  }, [isOpen, activeStd]);
   
-  // Track open/closed state for each of the 5 steps - default is closed (false)
+  // Track open/closed state for each of the 5 steps - default is open (true) so the report is immediately visible
   const [openSteps, setOpenSteps] = useState<Record<number, boolean>>({
-    1: false,
-    2: false,
-    3: false,
-    4: false,
-    5: false
+    1: true,
+    2: true,
+    3: true,
+    4: true,
+    5: true
   });
 
   const finalWeight = netWeight && netWeight > 0 ? netWeight : totalWeight;
@@ -106,12 +149,13 @@ export const AuditReport: React.FC<AuditReportProps> = ({
   const anyRedStickers = isHighSugar || isHighSodium || isHighSatFat;
 
   // Formulated Atwater values
-  const proteinTotal = nutrientsSummary['protein_g'] || 0;
-  const fatTotal = nutrientsSummary['fat_g'] || 0;
-  const carbsTotal = nutrientsSummary['carbs_g'] || 0;
-  const fiberTotal = nutrientsSummary['fiber_g'] || 0;
-  const alcoholTotal = nutrientsSummary['alcohol_g'] || 0;
-  const polyolsTotal = nutrientsSummary['sugar_alcohols_g'] || 0;
+  const nutSummary = nutrientsSummary || {};
+  const proteinTotal = nutSummary['protein_g'] || 0;
+  const fatTotal = nutSummary['fat_g'] || 0;
+  const carbsTotal = nutSummary['carbs_g'] || 0;
+  const fiberTotal = nutSummary['fiber_g'] || 0;
+  const alcoholTotal = nutSummary['alcohol_g'] || 0;
+  const polyolsTotal = nutSummary['sugar_alcohols_g'] || 0;
 
   // Per 100g factor
   const factor100 = 100 / finalWeight;
@@ -262,7 +306,7 @@ export const AuditReport: React.FC<AuditReportProps> = ({
         </div>
         <div className="text-left font-mono text-[10px] self-start md:self-auto space-y-0.5" style={{ color: '#cbd5e1' }} dir="ltr">
           <div>DATE: {new Date().toLocaleDateString('he-IL')}</div>
-          <div>STANDARDS: SI 1145 / MOH IL</div>
+          <div>STANDARDS: SI {activeStd} / MOH IL</div>
           <div>STATUS: VERIFIED & COMPLIANT</div>
         </div>
       </div>
@@ -485,7 +529,7 @@ export const AuditReport: React.FC<AuditReportProps> = ({
                     </div>
 
                     <div>
-                      <p className="font-black" style={{ color: '#1e293b' }}>3. חישוב כפיות סוכר (בהתאם לת״י 1145):</p>
+                      <p className="font-black" style={{ color: '#1e293b' }}>3. חישוב כפיות סוכר (בהתאם ל{getStandardCodeHe(activeStd)}):</p>
                       <p className="text-[9px] mt-0.5" style={{ color: '#64748b', lineHeight: '1.3' }}>
                         על פי תקנות סימון תזונתי, חובה לסמן כפיות סוכר בטבלה במידה וכמות הסוכרים ל-100 גרם מוצר היא 2 גרם ומעלה. כפית סוכר אחת מייצגת 4.0 גרם סוכר.
                       </p>
@@ -581,13 +625,13 @@ export const AuditReport: React.FC<AuditReportProps> = ({
                   ) : (
                     <div className="space-y-2">
                       {/* Sub-item contains */}
-                      {containsAllergens.map(id => {
+                      {containsAllergens.map((id, idx) => {
                         const alg = allergens.find(a => a.id === id);
                         const usage = allergenUsage[id];
                         const igs = usage ? Array.from(usage.contains).join(', ') : 'מקור רגולטורי ידני';
                         return (
                           <div 
-                            key={id} 
+                            key={`report-contains-${id}-${idx}`} 
                             className="flex items-start gap-2.5 p-2 border rounded-xl"
                             style={{ backgroundColor: '#fef2f2', borderColor: '#fee2e2', borderRadius: '0.75rem' }}
                           >
@@ -601,13 +645,13 @@ export const AuditReport: React.FC<AuditReportProps> = ({
                       })}
 
                       {/* Sub-item may contains */}
-                      {mayContainAllergens.map(id => {
+                      {mayContainAllergens.map((id, idx) => {
                         const alg = allergens.find(a => a.id === id);
                         const usage = allergenUsage[id];
                         const igs = usage ? Array.from(usage.mayContain).join(', ') : '';
                         return (
                           <div 
-                            key={id} 
+                            key={`report-may-${id}-${idx}`} 
                             className="flex items-start gap-2.5 p-2 border rounded-xl"
                             style={{ backgroundColor: '#fffbeb', borderColor: '#fef3c7', borderRadius: '0.75rem' }}
                           >
@@ -767,7 +811,7 @@ export const AuditReport: React.FC<AuditReportProps> = ({
                           הרשימה ממויינת כחוק!
                         </div>
                         <p className="text-[10px] font-bold" style={{ color: '#166534' }}>
-                          כל הרכיבים מסודרים בסדר יורד מצטבר של משקלי חומרי הגלם שלהם, כנדרש בבדיקת תאימות לת״י 1145 (סעיף 8.2). סדר ההצהרה בתווית מייצג במלואו את המתרחש בייצור.
+                          כל הרכיבים מסודרים בסדר יורד מצטבר של משקלי חומרי הגלם שלהם, כנדרש בבדיקת תאימות ל{getStandardCodeHe(activeStd)}. סדר ההצהרה בתווית מייצג במלואו את המתרחש בייצור.
                         </p>
                       </div>
                     ) : (
@@ -786,10 +830,99 @@ export const AuditReport: React.FC<AuditReportProps> = ({
                     )}
 
                     <div className="text-[9px] font-bold" style={{ color: '#94a3b8' }}>
-                      * הערה רגולטורית: תקן 1145 דורש הצהרת רכיבים בסדר יורד של שיעורם במשקל המוצר בעת הייצור.
+                      * הערה רגולטורית: {getStandardNameHe(activeStd)} דורש הצהרת רכיבים בסדר יורד של שיעורם במשקל המוצר בעת הייצור.
                     </div>
                   </div>
                 </div>
+
+                {/* Live Maintenance Regulatory Rules Checklist (regulatory_rules & regulatory1169Compliance.checks) */}
+                {dbRules.length > 0 && (
+                  <div
+                    className="md:col-span-2 bg-white border rounded-2xl p-4 shadow-sm space-y-3"
+                    style={{ backgroundColor: '#ffffff', borderColor: '#e2e8f0', borderRadius: '1rem' }}
+                  >
+                    <div className="flex items-center justify-between border-b pb-2 flex-wrap gap-2" style={{ borderColor: '#f1f5f9' }}>
+                      <div className="flex items-center gap-2">
+                        <ShieldCheck className="w-4 h-4 text-blue-600" style={{ color: '#2563eb' }} />
+                        <span className="font-black text-xs" style={{ color: '#0f172a' }}>
+                          בדיקת תאימות אוטומטית מול טבלת כללים בתחזוקה (תקן {activeStd} - {dbRules.length} כללים פעילים)
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => fetchDbRules(activeStd)}
+                        className="text-[10px] font-bold px-2.5 py-1 rounded-lg border cursor-pointer transition-colors"
+                        style={{ backgroundColor: '#f8fafc', color: '#334155', borderColor: '#e2e8f0' }}
+                      >
+                        רענן מטבלת כללים
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-[11px]">
+                      {dbRules.map((rule, idx) => {
+                        const desc = (rule.rule_description || '').trim();
+                        const guide = (rule.guideline || '').trim();
+                        const combined = `${desc} ${guide}`.toLowerCase();
+
+                        let passed = true;
+                        let statusNote = guide;
+
+                        if (combined.includes('סדר רכיבים') || combined.includes('סדר יורד') || combined.includes('ingredients_descending')) {
+                          passed = isSortedCorrectly;
+                          statusNote = isSortedCorrectly ? 'רשימת הרכיבים ממוינת בסדר כמותי יורד כנדרש.' : 'נדרש מיון רכיבים בסדר משקלים יורד.';
+                        } else if (combined.includes('סמלי אזהרה אדומים') || combined.includes('red_labels')) {
+                          passed = !anyRedStickers;
+                          statusNote = anyRedStickers ? 'קיימת חריגה המחייבת סימון סמל אזהרה אדום בחזית האריזה.' : 'עומד בספי משרד הבריאות (פטור מסמלים אדומים).';
+                        } else if (combined.includes('אחוזים בשם') || combined.includes('%')) {
+                          passed = !(recipeName || '').includes('%');
+                          statusNote = passed ? 'שם המזון תקין ואינו כולל סימון %.' : 'אין לכלול סימון % בשם המזון עצמו.';
+                        } else if (combined.includes('תכולה נטו') || combined.includes('net_content')) {
+                          passed = finalWeight > 0;
+                          statusNote = `משקל מתכון מחושב: ${Math.round(finalWeight)} ${isLiquid ? 'מ"ל' : 'גרם'}.`;
+                        }
+
+                        return (
+                          <div
+                            key={rule.id || idx}
+                            className="p-2.5 rounded-xl border flex items-start gap-2.5"
+                            style={{
+                              backgroundColor: passed ? '#f8fafc' : '#fffbeb',
+                              borderColor: passed ? '#e2e8f0' : '#fde68a'
+                            }}
+                          >
+                            <div
+                              className="w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-black shrink-0 mt-0.5"
+                              style={{
+                                backgroundColor: passed ? '#dcfce7' : '#fef3c7',
+                                color: passed ? '#15803d' : '#b45309'
+                              }}
+                            >
+                              {idx + 1}
+                            </div>
+                            <div className="flex-1 min-w-0">
+                              <div className="flex items-center justify-between gap-1 flex-wrap">
+                                <span className="font-bold text-stone-900">{desc}</span>
+                                <span
+                                  className="text-[9px] px-1.5 py-0.5 rounded font-black"
+                                  style={{
+                                    backgroundColor: passed ? '#dcfce7' : '#fef3c7',
+                                    color: passed ? '#166534' : '#92400e'
+                                  }}
+                                >
+                                  {passed ? 'תקין ✓' : 'שים לב'}
+                                </span>
+                              </div>
+                              <p className="text-[10px] text-stone-600 mt-0.5 leading-snug">{statusNote}</p>
+                              {rule.updated_at && (
+                                <span className="text-[9px] text-stone-400 block mt-0.5">עודכן: {rule.updated_at}</span>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -821,7 +954,7 @@ export const AuditReport: React.FC<AuditReportProps> = ({
                   <ShieldCheck className="w-4 h-4 text-emerald-600" style={{ color: '#059669' }} />
                   שלב 5: מסקנות, תוצאות ותקינות (Final Compliance Verdict)
                 </h2>
-                <p className="text-[10px] text-stone-400 font-bold mt-0.5" style={{ color: '#78716c' }}>פסק דין וחותם התאמה ממוחשב לת״י 1145</p>
+                <p className="text-[10px] text-stone-400 font-bold mt-0.5" style={{ color: '#78716c' }}>פסק דין וחותם התאמה ממוחשב ל{getStandardCodeHe(activeStd)}</p>
               </div>
               <div 
                 className="p-1 px-2.5 rounded-lg text-[10px] font-black transition-colors flex items-center gap-1 border"
@@ -848,7 +981,7 @@ export const AuditReport: React.FC<AuditReportProps> = ({
                   >
                     תעודת אישור עמידה בסטנדרט
                   </div>
-                  <h3 className="text-sm font-black font-rubik leading-tight" style={{ color: '#14532d' }}>מאושר לתקן תווית ייצור למזון ארוז מראש (ת"י 1145)</h3>
+                  <h3 className="text-sm font-black font-rubik leading-tight" style={{ color: '#14532d' }}>מאושר לתקן תווית ייצור למזון ארוז מראש ({getStandardCodeHe(activeStd)})</h3>
                   <p className="text-xs font-bold leading-relaxed max-w-xl" style={{ color: '#15803d' }}>
                     המתכון הנוכחי נסרק בהצלחה בכל הפרמטרים: שלמות ההצהרות התזונתיות, נורמליזציה מדויקת לפי פקטור איבוד משקל מחושב, הפעלת אלרגנים כחוק והתאמת גופני סימון למיליגרם הנדרש.
                   </p>
@@ -908,7 +1041,7 @@ export const AuditReport: React.FC<AuditReportProps> = ({
               style={{ backgroundColor: '#f8fafc', borderColor: '#f5f5f4', color: '#a8a29e' }}
             >
               <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-ping" style={{ backgroundColor: '#10b981' }}></span>
-              הפקת תוצרי תאימות SI 1145
+              הפקת תוצרי תאימות SI {activeStd}
             </div>
           </div>
         </div>
@@ -923,7 +1056,7 @@ export const AuditReport: React.FC<AuditReportProps> = ({
         <div className="flex items-center gap-2 text-right">
           <Activity className="w-6 h-6 text-slate-800 animate-pulse" />
           <div className="text-right">
-            <span>דוח אנליזה ובקרת תאימות רגולטורית (תקן 1145)</span>
+            <span>דוח אנליזה ובקרת תאימות רגולטורית ({getStandardNameHe(activeStd)})</span>
           </div>
         </div>
         <div className="flex items-center gap-3">

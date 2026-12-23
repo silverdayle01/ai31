@@ -1,7 +1,7 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    
+
     match /{document=**} {
       allow read, write: if false;
     }
@@ -11,117 +11,573 @@ service cloud.firestore {
     }
 
     function isEmailVerified() {
-      return isSignedIn() && (request.auth.token.email_verified == true || request.auth.token.email == '061albert@gmail.com');
-    }
-
-    function hasPermission(module, level) {
-      let user = get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
-      return user.role == 'admin' || 
-             (user.permissions != null && 
-              user.permissions[module] != null && 
-              (user.permissions[module] == level || (level == 'read' && user.permissions[module] == 'write')));
+      return isSignedIn() && request.auth.token.get('email_verified', false) == true;
     }
 
     function isGlobalAdmin() {
-      return request.auth.token.email == '061albert@gmail.com' || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+      return isEmailVerified() &&
+        request.auth.token.get('email', '') == '061albert@gmail.com';
+    }
+
+    // Admin-provisioned username/password accounts (only Admins can create users/{uid} with authMethod == 'password')
+    function isAdminProvisionedPasswordUser() {
+      return isSignedIn() &&
+        request.auth.token.get('email', '').matches('^.+@users\\.nutricalc\\.local$') &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('authMethod', '') in ['password', 'both'] &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('isPreRegisteredByAdmin', false) == true &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('status', 'active') != 'suspended';
+    }
+
+    // Verified Google user OR Admin-provisioned username/password user (blocks all unverified self-signups)
+    function isVerifiedUser() {
+      return isEmailVerified() || isAdminProvisionedPasswordUser();
+    }
+
+    function isActiveUser() {
+      return isSignedIn() && (
+        isGlobalAdmin() ||
+        isAdminProvisionedPasswordUser() ||
+        (isEmailVerified() && (
+          !exists(/databases/$(database)/documents/users/$(request.auth.uid)) ||
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('status', 'active') != 'suspended'
+        ))
+      );
+    }
+
+    function isGroupAdmin() {
+      return isVerifiedUser() &&
+        isActiveUser() &&
+        !isGlobalAdmin() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('role', '') in ['group_admin', 'admin', 'administrator', 'manager']);
+    }
+
+    function hasPermission(module, level) {
+      return isGlobalAdmin() || isGroupAdmin() || (
+        isActiveUser() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) && (
+          (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('permissions', {}) != null &&
+           get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('permissions', {}).get(module, null) != null &&
+           (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('permissions', {}).get(module, '') == level ||
+            (level == 'read' && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('permissions', {}).get(module, '') == 'write')))
+        )
+      );
+    }
+
+    function getUserGroupId() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('groupId', 'group-entrepreneurs')
+        : 'group-entrepreneurs';
+    }
+
+    function getUserGroup() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('group', 'יזמים')
+        : 'יזמים';
+    }
+
+    // Strict group membership check (legacy fallback ONLY when both groupId and group are unset on the document)
+    function isSameGroup(data) {
+      return isSignedIn() && (
+        (data.get('groupId', '') != '' && data.get('groupId', '') == getUserGroupId()) ||
+        (data.get('group', '') != '' && data.get('group', '') == getUserGroup()) ||
+        (data.get('groupId', '') == '' && data.get('group', '') == '' &&
+         (getUserGroup() == 'יזמים' || getUserGroupId() == 'group-entrepreneurs'))
+      );
+    }
+
+    // Strict write-side check: prevents hybrid payloads (e.g., group=A, groupId=B) from leaking across groups
+    function isStrictlyOwnGroup(data) {
+      return isSignedIn() &&
+        data.get('group', '') == getUserGroup() &&
+        data.get('groupId', '') == getUserGroupId();
+    }
+
+    function hasDirectItemAccess(data) {
+      return isActiveUser() && (
+        isGlobalAdmin() ||
+        isSameGroup(data)
+      );
     }
 
     function isOwnerOrSharedFood(data) {
-      return data.userId == request.auth.uid || 
-             data.isPublic == true || 
-             (data.sharedWith != null && request.auth.uid in data.sharedWith) ||
-             data.source == 'USDA' || 
-             data.source == 'IL' || 
-             data.source == 'ISR';
+      return isActiveUser() && (
+        isGlobalAdmin() ||
+        data.get('source', '') in ['USDA', 'IL', 'ISR'] ||
+        isSameGroup(data)
+      );
     }
 
     function isOwnerOrSharedRecipe(data) {
-      return data.userId == request.auth.uid || 
-             data.isPublic == true || 
-             (data.sharedWith != null && request.auth.uid in data.sharedWith);
+      return isActiveUser() && (
+        isGlobalAdmin() ||
+        isSameGroup(data)
+      );
+    }
+
+    function isOnlyLockFieldsChanged(data) {
+      return request.resource.data.diff(data).affectedKeys().hasOnly([
+        'isLocked',
+        'lockedByUid',
+        'lockedByName',
+        'lockedByEmail',
+        'lockedAt',
+        'updatedAt'
+      ]);
+    }
+
+    function isLocking(data) {
+      return hasDirectItemAccess(data) &&
+             isOnlyLockFieldsChanged(data) &&
+             request.resource.data.get('isLocked', false) == true &&
+             request.resource.data.get('lockedByUid', '') == request.auth.uid &&
+             (data.get('isLocked', false) != true || data.get('lockedByUid', '') == request.auth.uid || isGlobalAdmin() || (isGroupAdmin() && isSameGroup(data)) || data.get('userId', '') == request.auth.uid);
+    }
+
+    function isUnlocking(data) {
+      return hasDirectItemAccess(data) &&
+             isOnlyLockFieldsChanged(data) &&
+             request.resource.data.get('isLocked', false) == false &&
+             (data.get('lockedByUid', '') == request.auth.uid ||
+              data.get('userId', '') == request.auth.uid ||
+              isGlobalAdmin() ||
+              (isGroupAdmin() && isSameGroup(data)) ||
+              data.get('isLocked', false) != true);
+    }
+
+    function preservesGroupOrSameGroup(existingData, newData) {
+      return isGlobalAdmin() ||
+        (newData.get('groupId', '') == existingData.get('groupId', '') &&
+         newData.get('group', '') == existingData.get('group', '')) ||
+        isSameGroup(newData);
+    }
+
+    function canEditFood(data) {
+      return isVerifiedUser() && isActiveUser() && preservesGroupOrSameGroup(data, request.resource.data) && (
+        isGlobalAdmin() ||
+        (isGroupAdmin() && isSameGroup(data)) ||
+        isLocking(data) ||
+        isUnlocking(data) ||
+        ((data.get('isLocked', false) != true || data.get('lockedByUid', '') == request.auth.uid) &&
+         hasDirectItemAccess(data))
+      );
+    }
+
+    function canEditRecipe(data) {
+      return isVerifiedUser() && isActiveUser() && preservesGroupOrSameGroup(data, request.resource.data) && (
+        isGlobalAdmin() ||
+        (isGroupAdmin() && isSameGroup(data)) ||
+        isLocking(data) ||
+        isUnlocking(data) ||
+        ((data.get('isLocked', false) != true || data.get('lockedByUid', '') == request.auth.uid) &&
+         hasDirectItemAccess(data))
+      );
+    }
+
+    function isValidCredentialPayload(data) {
+      return !('password' in data) &&
+        !('plainPassword' in data) &&
+        data.get('username', '') is string &&
+        data.get('username', '').size() >= 3 &&
+        data.get('username', '').size() <= 32 &&
+        data.get('passwordHash', '') is string &&
+        data.get('passwordHash', '').size() >= 64 &&
+        data.get('passwordHash', '').size() <= 256 &&
+        data.get('passwordSalt', '') is string &&
+        data.get('passwordSalt', '').size() >= 16 &&
+        data.get('passwordSalt', '').size() <= 128 &&
+        data.get('hashAlgorithm', '') is string &&
+        data.get('hashAlgorithm', '').size() > 0 &&
+        data.get('hashAlgorithm', '').size() <= 64;
+    }
+
+    match /groups/{groupId} {
+      allow get: if isActiveUser() && (isGlobalAdmin() || groupId == getUserGroupId());
+      allow list: if isActiveUser() && (isGlobalAdmin() || resource.data.name == getUserGroup());
+      allow write: if isGlobalAdmin();
+    }
+
+    match /group_settings/{groupId} {
+      allow read: if isActiveUser() && (isGlobalAdmin() || groupId == getUserGroupId());
+      allow write: if isVerifiedUser() && isActiveUser() && (isGlobalAdmin() || (isGroupAdmin() && groupId == getUserGroupId()));
+    }
+
+    // Isolated Admin-only salted scrypt password credential store (never readable by regular users)
+    match /user_credentials/{credUid} {
+      allow get: if isVerifiedUser() && isActiveUser() && (
+        isGlobalAdmin() ||
+        (isGroupAdmin() && isSameGroup(resource.data))
+      );
+      allow list: if isVerifiedUser() && isActiveUser() && (
+        isGlobalAdmin() ||
+        (isGroupAdmin() && (resource.data.groupId == getUserGroupId() || resource.data.group == getUserGroup()))
+      );
+      allow create: if isVerifiedUser() && isActiveUser() && isValidCredentialPayload(request.resource.data) && (
+        isGlobalAdmin() ||
+        (isGroupAdmin() && isStrictlyOwnGroup(request.resource.data))
+      );
+      allow update: if isVerifiedUser() && isActiveUser() && isValidCredentialPayload(request.resource.data) && (
+        isGlobalAdmin() ||
+        (isGroupAdmin() && isSameGroup(resource.data) && isStrictlyOwnGroup(request.resource.data))
+      );
+      allow delete: if isVerifiedUser() && isActiveUser() && (
+        isGlobalAdmin() ||
+        (isGroupAdmin() && isSameGroup(resource.data))
+      );
     }
 
     match /users/{userId} {
-      allow get: if isSignedIn() && (request.auth.uid == userId || hasPermission('users', 'read'));
-      allow list: if isSignedIn() && hasPermission('users', 'read');
-      allow create: if isEmailVerified() && (request.auth.uid == userId || hasPermission('users', 'write'));
-      allow update: if isEmailVerified() && (request.auth.uid == userId || hasPermission('users', 'write'));
+      allow get: if isSignedIn() && (
+        request.auth.uid == userId ||
+        (isActiveUser() && (
+          isGlobalAdmin() ||
+          (isEmailVerified() && (
+            resource.data.get('email', '').lower() == request.auth.token.get('email', '').lower() ||
+            resource.data.get('linkedGmail', '').lower() == request.auth.token.get('email', '').lower()
+          )) ||
+          isSameGroup(resource.data)
+        ))
+      );
+      allow list: if isActiveUser() && (
+        isGlobalAdmin() ||
+        (isEmailVerified() && (
+          resource.data.email == request.auth.token.email ||
+          resource.data.email == request.auth.token.email.lower() ||
+          resource.data.linkedGmail == request.auth.token.email.lower()
+        )) ||
+        resource.data.groupId == getUserGroupId() ||
+        resource.data.group == getUserGroup()
+      );
+      allow create: if !('password' in request.resource.data) && !('passwordHash' in request.resource.data) && (
+        isGlobalAdmin() ||
+        (isGroupAdmin() &&
+         isStrictlyOwnGroup(request.resource.data) &&
+         request.resource.data.get('role', 'user') in ['user', 'group_admin'] &&
+         request.resource.data.get('email', '').lower() != '061albert@gmail.com') ||
+        (isEmailVerified() &&
+         request.auth.uid == userId &&
+         !(request.resource.data.get('authMethod', 'google') in ['password', 'both']) &&
+         request.resource.data.get('status', 'active') == 'active' &&
+         request.resource.data.get('email', '').lower() == request.auth.token.get('email', '').lower() && (
+           request.resource.data.get('role', 'user') == 'user' ||
+           (request.resource.data.get('linkedPasswordUid', '') != '' &&
+            exists(/databases/$(database)/documents/users/$(request.resource.data.linkedPasswordUid)) &&
+            get(/databases/$(database)/documents/users/$(request.resource.data.linkedPasswordUid)).data.get('isPreRegisteredByAdmin', false) == true &&
+            get(/databases/$(database)/documents/users/$(request.resource.data.linkedPasswordUid)).data.get('linkedGmail', '').lower() == request.auth.token.get('email', '').lower() &&
+            request.resource.data.get('role', 'user') == get(/databases/$(database)/documents/users/$(request.resource.data.linkedPasswordUid)).data.get('role', 'user') &&
+            request.resource.data.get('group', '') == get(/databases/$(database)/documents/users/$(request.resource.data.linkedPasswordUid)).data.get('group', '') &&
+            request.resource.data.get('groupId', '') == get(/databases/$(database)/documents/users/$(request.resource.data.linkedPasswordUid)).data.get('groupId', ''))
+         ))
+      );
+      allow update: if isVerifiedUser() && isActiveUser() && !('password' in request.resource.data) && !('passwordHash' in request.resource.data) && (
+        isGlobalAdmin() ||
+        (isGroupAdmin() &&
+         userId != request.auth.uid &&
+         resource.data.get('email', '').lower() != '061albert@gmail.com' &&
+         isSameGroup(resource.data) &&
+         isSameGroup(request.resource.data) &&
+         resource.data.get('role', 'user') in ['user', 'group_admin'] &&
+         request.resource.data.get('role', 'user') in ['user', 'group_admin'] &&
+         request.resource.data.get('group', '') == resource.data.get('group', '') &&
+         request.resource.data.get('groupId', '') == resource.data.get('groupId', '')) ||
+        (request.auth.uid == userId &&
+         !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+           'role',
+           'status',
+           'group',
+           'groupId',
+           'permissions',
+           'email',
+           'username',
+           'linkedGmail',
+           'linkedPasswordUid',
+           'isLinkedGmailProfile',
+           'authMethod',
+           'createdByAdminUid',
+           'passwordUpdatedAt',
+           'aiAnalysisLimit',
+           'recipeCreationLimit',
+           'subscriptionDuration',
+           'isSupportAllowed',
+           'isPreRegisteredByAdmin'
+         ]))
+      );
+      allow delete: if isGlobalAdmin() ||
+        (isGroupAdmin() &&
+         userId != request.auth.uid &&
+         resource.data.get('email', '').lower() != '061albert@gmail.com' &&
+         isSameGroup(resource.data) &&
+         resource.data.get('role', 'user') in ['user', 'group_admin']) ||
+        (isEmailVerified() && userId != request.auth.uid && resource.data.get('email', '').lower() == request.auth.token.get('email', '').lower());
     }
 
     match /foods/{foodId} {
-      allow get: if isSignedIn() && (isGlobalAdmin() || isOwnerOrSharedFood(resource.data));
-      allow list: if isSignedIn();
-      allow create: if isEmailVerified() && (isGlobalAdmin() || request.resource.data.userId == request.auth.uid);
-      allow update: if isEmailVerified() && (isGlobalAdmin() || isOwnerOrSharedFood(resource.data));
-      allow delete: if isEmailVerified() && (isGlobalAdmin() || resource.data.userId == request.auth.uid);
+      allow get: if isActiveUser() && (isGlobalAdmin() || isOwnerOrSharedFood(resource.data));
+      allow list: if isActiveUser() && (
+        isGlobalAdmin() ||
+        resource.data.source in ['USDA', 'IL', 'ISR'] ||
+        resource.data.groupId == getUserGroupId() ||
+        resource.data.group == getUserGroup()
+      );
+      allow create: if isVerifiedUser() && isActiveUser() && (
+        isGlobalAdmin() ||
+        (isStrictlyOwnGroup(request.resource.data) && (isGroupAdmin() || request.resource.data.get('userId', '') == request.auth.uid))
+      );
+      allow update: if canEditFood(resource.data);
+      allow delete: if isVerifiedUser() && isActiveUser() && (
+        isGlobalAdmin() ||
+        (resource.data.get('userId', '') == request.auth.uid && isSameGroup(resource.data)) ||
+        (isGroupAdmin() && isSameGroup(resource.data))
+      );
     }
 
     match /recipes/{recipeId} {
-      allow get: if isSignedIn() && (isGlobalAdmin() || isOwnerOrSharedRecipe(resource.data));
-      allow list: if isSignedIn();
-      allow create: if isEmailVerified() && (isGlobalAdmin() || request.resource.data.userId == request.auth.uid);
-      allow update: if isEmailVerified() && (isGlobalAdmin() || isOwnerOrSharedRecipe(resource.data));
-      allow delete: if isEmailVerified() && (isGlobalAdmin() || resource.data.userId == request.auth.uid);
+      allow get: if isActiveUser() && (isGlobalAdmin() || isOwnerOrSharedRecipe(resource.data));
+      allow list: if isActiveUser() && (
+        isGlobalAdmin() ||
+        resource.data.groupId == getUserGroupId() ||
+        resource.data.group == getUserGroup()
+      );
+      allow create: if isVerifiedUser() && isActiveUser() && (
+        isGlobalAdmin() ||
+        (isStrictlyOwnGroup(request.resource.data) && (isGroupAdmin() || request.resource.data.get('userId', '') == request.auth.uid))
+      );
+      allow update: if canEditRecipe(resource.data);
+      allow delete: if isVerifiedUser() && isActiveUser() && (
+        isGlobalAdmin() ||
+        (resource.data.get('userId', '') == request.auth.uid && isSameGroup(resource.data)) ||
+        (isGroupAdmin() && isSameGroup(resource.data))
+      );
     }
 
+    match /system_backups/{backupId} {
+      allow get: if isActiveUser() && (isGlobalAdmin() || (isGroupAdmin() && isSameGroup(resource.data)));
+      allow list: if isActiveUser() && (
+        isGlobalAdmin() ||
+        (isGroupAdmin() && (resource.data.groupId == getUserGroupId() || resource.data.group == getUserGroup()))
+      );
+      allow create, update: if isVerifiedUser() && isActiveUser() && (isGlobalAdmin() || (isGroupAdmin() && isSameGroup(request.resource.data)));
+      allow delete: if isVerifiedUser() && isActiveUser() && (isGlobalAdmin() || (isGroupAdmin() && isSameGroup(resource.data)));
+
+      match /chunks/{chunkId} {
+        allow get, list: if isActiveUser() && (
+          isGlobalAdmin() ||
+          (isGroupAdmin() && isSameGroup(get(/databases/$(database)/documents/system_backups/$(backupId)).data))
+        );
+        allow create, update, delete: if isVerifiedUser() && isActiveUser() && (
+          isGlobalAdmin() ||
+          (isGroupAdmin() && isSameGroup(get(/databases/$(database)/documents/system_backups/$(backupId)).data))
+        );
+      }
+    }
+
+    // Global system baseline maintenance collections (readable by all groups, writable only by Global Admin)
     match /cooking_factors/{id} {
-      allow read: if isSignedIn() && hasPermission('maintenance', 'read');
-      allow write: if isEmailVerified() && hasPermission('maintenance', 'write');
+      allow read: if isActiveUser();
+      allow write: if isGlobalAdmin();
     }
     match /food_additives/{id} {
-      allow read: if isSignedIn() && hasPermission('maintenance', 'read');
-      allow write: if isEmailVerified() && hasPermission('maintenance', 'write');
+      allow read: if isActiveUser();
+      allow write: if isGlobalAdmin();
     }
     match /additive_limits/{id} {
-      allow read: if isSignedIn() && hasPermission('maintenance', 'read');
-      allow write: if isEmailVerified() && hasPermission('maintenance', 'write');
+      allow read: if isActiveUser();
+      allow write: if isGlobalAdmin();
     }
     match /allergens_master/{id} {
-      allow read: if isSignedIn();
-      allow write: if isEmailVerified();
+      allow read: if isActiveUser();
+      allow write: if isGlobalAdmin();
     }
     match /allergen_keywords/{id} {
-      allow read: if isSignedIn();
-      allow write: if isEmailVerified() && hasPermission('maintenance', 'write');
+      allow read: if isActiveUser();
+      allow write: if isGlobalAdmin();
     }
     match /food_categories/{id} {
-      allow read: if isSignedIn() && hasPermission('maintenance', 'read');
-      allow write: if isEmailVerified() && hasPermission('maintenance', 'write');
+      allow read: if isActiveUser();
+      allow write: if isGlobalAdmin();
     }
     match /declarations/{id} {
-      allow read: if isSignedIn() && hasPermission('maintenance', 'read');
-      allow write: if isEmailVerified() && hasPermission('maintenance', 'write');
+      allow read: if isActiveUser();
+      allow write: if isGlobalAdmin();
+    }
+
+    // Group-specific maintenance additions & overrides (strictly isolated per group)
+    match /group_maintenance/{itemId} {
+      allow get: if isActiveUser() && (
+        isGlobalAdmin() ||
+        isSameGroup(resource.data)
+      );
+      allow list: if isActiveUser() && (
+        isGlobalAdmin() ||
+        resource.data.groupId == getUserGroupId() ||
+        resource.data.group == getUserGroup()
+      );
+      allow create: if isVerifiedUser() && isActiveUser() && (
+        isGlobalAdmin() ||
+        (hasPermission('maintenance', 'write') && isStrictlyOwnGroup(request.resource.data))
+      );
+      allow update: if isVerifiedUser() && isActiveUser() && (
+        isGlobalAdmin() ||
+        (hasPermission('maintenance', 'write') && isSameGroup(resource.data) && isStrictlyOwnGroup(request.resource.data))
+      );
+      allow delete: if isVerifiedUser() && isActiveUser() && (
+        isGlobalAdmin() ||
+        (hasPermission('maintenance', 'write') && isSameGroup(resource.data))
+      );
     }
     match /label_versions/{id} {
-      allow read: if isSignedIn() && hasPermission('recipes', 'read');
-      allow write: if isEmailVerified() && hasPermission('recipes', 'write');
+      allow get: if isActiveUser() && hasPermission('recipes', 'read') && (
+        isGlobalAdmin() ||
+        resource.data.get('userId', '') == request.auth.uid ||
+        isSameGroup(resource.data)
+      );
+      allow list: if isActiveUser() && hasPermission('recipes', 'read') && (
+        isGlobalAdmin() ||
+        resource.data.userId == request.auth.uid ||
+        resource.data.groupId == getUserGroupId() ||
+        resource.data.group == getUserGroup()
+      );
+      allow create: if isVerifiedUser() && isActiveUser() && hasPermission('recipes', 'write') && (
+        isGlobalAdmin() ||
+        (request.resource.data.get('userId', '') == request.auth.uid && isSameGroup(request.resource.data))
+      );
+      allow update, delete: if isVerifiedUser() && isActiveUser() && hasPermission('recipes', 'write') && (
+        isGlobalAdmin() ||
+        resource.data.get('userId', '') == request.auth.uid ||
+        isSameGroup(resource.data)
+      );
     }
     match /system_assets/{id} {
-      allow read: if isSignedIn();
-      allow write: if isEmailVerified() && isGlobalAdmin();
+      allow read: if isActiveUser();
+      allow write: if isGlobalAdmin();
+    }
+    match /system_settings/{id} {
+      allow read: if isActiveUser();
+      allow write: if isGlobalAdmin();
     }
     match /tickets/{id} {
-      allow read: if isSignedIn();
-      allow write: if isEmailVerified();
+      allow get: if isActiveUser() && (
+        isGlobalAdmin() ||
+        (isSameGroup(resource.data) && resource.data.get('targetType', '') != 'all')
+      );
+      allow list: if isActiveUser() && (
+        isGlobalAdmin() ||
+        resource.data.groupId == getUserGroupId() ||
+        resource.data.group == getUserGroup() ||
+        resource.data.targetGroup == getUserGroup()
+      );
+      allow create: if isVerifiedUser() && isActiveUser() && (
+        isGlobalAdmin() ||
+        (isGroupAdmin() &&
+         isStrictlyOwnGroup(request.resource.data) &&
+         request.resource.data.get('userId', '') != 'all' &&
+         request.resource.data.get('targetType', 'group') in ['group', 'specific'] &&
+         (request.resource.data.get('targetGroup', '') == '' || request.resource.data.get('targetGroup', '') == getUserGroup())) ||
+        (request.resource.data.get('userId', '') == request.auth.uid &&
+         isStrictlyOwnGroup(request.resource.data) &&
+         request.resource.data.get('createdBy', 'user') == 'user' &&
+         request.resource.data.get('targetType', 'specific') != 'all' &&
+         (request.resource.data.get('targetGroup', '') == '' || request.resource.data.get('targetGroup', '') == getUserGroup()))
+      );
+      allow update: if isVerifiedUser() && isActiveUser() && (
+        isGlobalAdmin() ||
+        (isSameGroup(resource.data) &&
+         request.resource.data.get('group', '') == resource.data.get('group', '') &&
+         request.resource.data.get('groupId', '') == resource.data.get('groupId', '') &&
+         request.resource.data.get('targetGroup', '') == resource.data.get('targetGroup', '') &&
+         request.resource.data.get('targetType', resource.data.get('targetType', 'group')) != 'all' && (
+           isGroupAdmin() ||
+           resource.data.get('userId', '') == request.auth.uid ||
+           resource.data.get('isGeneral', false) != true
+         ))
+      );
+      allow delete: if isVerifiedUser() && isActiveUser() && (
+        isGlobalAdmin() ||
+        (isGroupAdmin() && isSameGroup(resource.data)) ||
+        (resource.data.get('userId', '') == request.auth.uid && isSameGroup(resource.data))
+      );
+    }
+    match /label_inspections/{id} {
+      allow get: if isActiveUser() && (
+        isGlobalAdmin() ||
+        isSameGroup(resource.data) ||
+        (resource.data.get('userId', '') == request.auth.uid &&
+         resource.data.get('groupId', '') == '' &&
+         resource.data.get('group', '') == '')
+      );
+      allow list: if isActiveUser() && (
+        isGlobalAdmin() ||
+        resource.data.groupId == getUserGroupId() ||
+        resource.data.group == getUserGroup() ||
+        resource.data.userId == request.auth.uid
+      );
+      allow create: if isVerifiedUser() && isActiveUser() && (
+        isGlobalAdmin() ||
+        (request.resource.data.get('userId', '') == request.auth.uid &&
+         isStrictlyOwnGroup(request.resource.data))
+      );
+      allow update: if isVerifiedUser() && isActiveUser() && (
+        isGlobalAdmin() ||
+        (isSameGroup(resource.data) && preservesGroupOrSameGroup(resource.data, request.resource.data)) ||
+        (resource.data.get('userId', '') == request.auth.uid &&
+         resource.data.get('groupId', '') == '' &&
+         resource.data.get('group', '') == '' &&
+         isStrictlyOwnGroup(request.resource.data))
+      );
+      allow delete: if isVerifiedUser() && isActiveUser() && (
+        isGlobalAdmin() ||
+        isSameGroup(resource.data) ||
+        (resource.data.get('userId', '') == request.auth.uid &&
+         resource.data.get('groupId', '') == '' &&
+         resource.data.get('group', '') == '')
+      );
     }
     match /announcements/{id} {
-      allow read: if isSignedIn();
-      allow write: if isEmailVerified() && isGlobalAdmin();
+      allow get: if isActiveUser() && (
+        isGlobalAdmin() ||
+        isSameGroup(resource.data)
+      );
+      allow list: if isActiveUser() && (
+        isGlobalAdmin() ||
+        resource.data.groupId == getUserGroupId() ||
+        resource.data.group == getUserGroup()
+      );
+      allow create: if isVerifiedUser() && isActiveUser() && (
+        isGlobalAdmin() ||
+        (isGroupAdmin() &&
+         isStrictlyOwnGroup(request.resource.data) &&
+         request.resource.data.get('scope', 'group') == 'group')
+      );
+      allow update: if isVerifiedUser() && isActiveUser() && (
+        isGlobalAdmin() ||
+        (isGroupAdmin() &&
+         isSameGroup(resource.data) &&
+         request.resource.data.get('group', '') == resource.data.get('group', '') &&
+         request.resource.data.get('groupId', '') == resource.data.get('groupId', '') &&
+         resource.data.get('scope', 'group') == 'group' &&
+         request.resource.data.get('scope', 'group') == 'group')
+      );
+      allow delete: if isVerifiedUser() && isActiveUser() && (
+        isGlobalAdmin() ||
+        (isGroupAdmin() &&
+         isSameGroup(resource.data) &&
+         resource.data.get('scope', 'group') == 'group')
+      );
     }
     match /recipe_lab_tests/{testId} {
-      allow get: if isSignedIn() && (isGlobalAdmin() || get(/databases/$(database)/documents/recipes/$(resource.data.recipe_id)).data.userId == request.auth.uid);
-      allow list: if isSignedIn();
-      allow create: if isEmailVerified() && (isGlobalAdmin() || get(/databases/$(database)/documents/recipes/$(request.resource.data.recipe_id)).data.userId == request.auth.uid);
-      allow update: if isEmailVerified() && (isGlobalAdmin() || get(/databases/$(database)/documents/recipes/$(resource.data.recipe_id)).data.userId == request.auth.uid);
-      allow delete: if isEmailVerified() && (isGlobalAdmin() || get(/databases/$(database)/documents/recipes/$(resource.data.recipe_id)).data.userId == request.auth.uid);
+      allow get: if isActiveUser() && (isGlobalAdmin() || get(/databases/$(database)/documents/recipes/$(resource.data.recipe_id)).data.userId == request.auth.uid);
+      allow list: if isActiveUser() && (isGlobalAdmin() || resource.data.get('userId', '') == request.auth.uid);
+      allow create: if isVerifiedUser() && isActiveUser() && (isGlobalAdmin() || get(/databases/$(database)/documents/recipes/$(request.resource.data.recipe_id)).data.userId == request.auth.uid);
+      allow update: if isVerifiedUser() && isActiveUser() && (isGlobalAdmin() || get(/databases/$(database)/documents/recipes/$(resource.data.recipe_id)).data.userId == request.auth.uid);
+      allow delete: if isVerifiedUser() && isActiveUser() && (isGlobalAdmin() || get(/databases/$(database)/documents/recipes/$(resource.data.recipe_id)).data.userId == request.auth.uid);
       match /analyses/{analysisId} {
-        allow get: if isSignedIn() && (isGlobalAdmin() || get(/databases/$(database)/documents/recipes/$(get(/databases/$(database)/documents/recipe_lab_tests/$(testId)).data.recipe_id)).data.userId == request.auth.uid);
-        allow list: if isSignedIn();
-        allow create: if isEmailVerified() && (isGlobalAdmin() || get(/databases/$(database)/documents/recipes/$(get(/databases/$(database)/documents/recipe_lab_tests/$(testId)).data.recipe_id)).data.userId == request.auth.uid);
-        allow update: if isEmailVerified() && (isGlobalAdmin() || get(/databases/$(database)/documents/recipes/$(get(/databases/$(database)/documents/recipe_lab_tests/$(testId)).data.recipe_id)).data.userId == request.auth.uid);
-        allow delete: if isEmailVerified() && (isGlobalAdmin() || get(/databases/$(database)/documents/recipes/$(get(/databases/$(database)/documents/recipe_lab_tests/$(testId)).data.recipe_id)).data.userId == request.auth.uid);
+        allow get, list: if isActiveUser() && (isGlobalAdmin() || get(/databases/$(database)/documents/recipes/$(get(/databases/$(database)/documents/recipe_lab_tests/$(testId)).data.recipe_id)).data.userId == request.auth.uid);
+        allow create: if isVerifiedUser() && isActiveUser() && (isGlobalAdmin() || get(/databases/$(database)/documents/recipes/$(get(/databases/$(database)/documents/recipe_lab_tests/$(testId)).data.recipe_id)).data.userId == request.auth.uid);
+        allow update: if isVerifiedUser() && isActiveUser() && (isGlobalAdmin() || get(/databases/$(database)/documents/recipes/$(get(/databases/$(database)/documents/recipe_lab_tests/$(testId)).data.recipe_id)).data.userId == request.auth.uid);
+        allow delete: if isVerifiedUser() && isActiveUser() && (isGlobalAdmin() || get(/databases/$(database)/documents/recipes/$(get(/databases/$(database)/documents/recipe_lab_tests/$(testId)).data.recipe_id)).data.userId == request.auth.uid);
         match /nutrients/{nutrientId} {
-            allow read, write: if isSignedIn() && (isGlobalAdmin() || get(/databases/$(database)/documents/recipes/$(get(/databases/$(database)/documents/recipe_lab_tests/$(testId)).data.recipe_id)).data.userId == request.auth.uid);
+          allow read, write: if isVerifiedUser() && isActiveUser() && (isGlobalAdmin() || get(/databases/$(database)/documents/recipes/$(get(/databases/$(database)/documents/recipe_lab_tests/$(testId)).data.recipe_id)).data.userId == request.auth.uid);
         }
       }
     }

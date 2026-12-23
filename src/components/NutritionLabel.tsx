@@ -26,8 +26,15 @@ import {
   Plus,
   Minus,
   Eye,
+  ShieldCheck,
   FileCode,
   Database,
+  Pencil,
+  Check,
+  Scale,
+  Tag,
+  Package,
+  Globe,
 } from "lucide-react";
 import { ALL_NUTRIENTS } from "../constants/nutrients";
 import {
@@ -39,14 +46,37 @@ import {
   EntityDetail,
   CustomServing,
   SubIngredient,
+  Food,
 } from "../types";
 import { renderSvgLabelFromProps } from "../utils/svgLabelGenerator";
+import {
+  NutritionStandard,
+  getDisplayItemsForStandard,
+  formatStandardNutrientValue,
+  getStandardMetadata,
+  STANDARD_1169_LABELING_REQUIREMENTS,
+  STANDARD_1169_ARABIC_LABELS,
+  formatNutrientNameWithUnit,
+  formatNutrientArabicUnit,
+} from "../utils/nutritionStandardUtils";
 import {
   PackagingAiService,
   ShelfLifeRecommendation,
 } from "../services/ai/packaging-service";
-import { formatAdditiveName, mergeIngredientsByOriginalName } from "../utils/recipe-utils";
+import {
+  formatAdditiveName,
+  mergeIngredientsByOriginalName,
+  getCleanLabelIngredientName,
+  cleanParentheticalNotes,
+} from "../utils/recipe-utils";
+import {
+  getAllergenKeywordsForContains,
+  renderFormattedIngredientJSX,
+  highlightAllergensInHtmlString,
+} from "../utils/allergenUtils";
 import { AuditReport } from "./AuditReport";
+import { authFetch } from "../utils/authFetch";
+import { escapeHtml, sanitizeSvgMarkup } from "../utils/htmlSanitizer";
 
 interface PrinterPreset {
   id: string;
@@ -94,7 +124,9 @@ const PRINTER_PRESETS: PrinterPreset[] = [
   },
 ];
 
-interface NutritionLabelProps {
+export type PackageNetWeightUnit = 'g' | 'kg' | 'ml' | 'l';
+
+export interface NutritionLabelProps {
   servingSizes: CustomServing[];
   onRemoveServing: (id: string) => void;
   selectedNutrients: Set<string>;
@@ -104,6 +136,8 @@ interface NutritionLabelProps {
   onLoadVersion?: (version: any) => void;
   isArabicEnabledProp?: boolean;
   ingredients?: RecipeIngredient[];
+  foods?: Food[];
+  onViewFood?: (food: Food) => void;
   totalWeight?: number;
   isPrintIngredientsEnabled?: boolean;
   setIsPrintIngredientsEnabled?: (enabled: boolean) => void;
@@ -125,6 +159,8 @@ interface NutritionLabelProps {
   setIsPrintEntitiesEnabled?: (enabled: boolean) => void;
   isPrintPreparationInstructionsEnabled?: boolean;
   setIsPrintPreparationInstructionsEnabled?: (enabled: boolean) => void;
+  isPrintFontStandardsEnabled?: boolean;
+  setIsPrintFontStandardsEnabled?: (enabled: boolean) => void;
   allergenUsage?: Record<
     string,
     { contains: Set<string>; mayContain: Set<string> }
@@ -136,7 +172,7 @@ interface NutritionLabelProps {
   kosherType?: "parve" | "dairy" | "meat" | null;
   selectedDeclarations?: string[];
   declarations?: any[];
-  isIngredientInProductName?: (name: string, currentName?: string) => boolean;
+  isIngredientInProductName?: (name: string, currentName?: string, standardName?: string) => boolean;
   showServingOnLabel?: boolean;
   isLiquid?: boolean;
   recipeDensity?: number;
@@ -148,8 +184,17 @@ interface NutritionLabelProps {
     type?: 'base' | 'serving'
   ) => void;
   recipeName?: string;
+  foodName?: string;
+  showCommercialNameOnLabel?: boolean;
+  setShowCommercialNameOnLabel?: (enabled: boolean) => void;
+  showFoodNameOnLabel?: boolean;
+  setShowFoodNameOnLabel?: (enabled: boolean) => void;
   arabicName?: string;
   netWeight?: number;
+  packageNetWeight?: number;
+  packageNetWeightUnit?: 'g' | 'kg' | 'ml' | 'l';
+  onPackageNetWeightChange?: (weight: number | undefined, unit?: 'g' | 'kg' | 'ml' | 'l') => void;
+  onPackageNetWeightUnitChange?: (unit: 'g' | 'kg' | 'ml' | 'l') => void;
   recipeDescription?: string;
   entities?: EntityDetail[];
   useByDays?: number;
@@ -164,13 +209,19 @@ interface NutritionLabelProps {
   onDeclarationsChange?: (declarations: string[]) => void;
   onArabicEnabledChange?: (enabled: boolean) => void;
   shelfLifeAiRecommendation?: ShelfLifeRecommendation | null;
-  calorieCalculationMethod?: "standard" | "formulated";
-  setCalorieCalculationMethod?: (method: "standard" | "formulated") => void;
+  calorieCalculationMethod?: "formulated" | "lab";
+  setCalorieCalculationMethod?: (method: "formulated" | "lab") => void;
   energyValues?: { standard: number; formulated: number };
   aiError?: string | null;
   setAiError?: (error: string | null) => void;
   onFocusSection?: (sectionKey: string) => void;
   activeStep?: string;
+  nutritionStandard?: '1145' | '1169' | 'both';
+  onNutritionStandardChange?: (standard: '1145' | '1169' | 'both') => void;
+  hideAuditReport?: boolean;
+  onlyAuditReport?: boolean;
+  labelNotes?: string;
+  onLabelNotesChange?: (notes: string) => void;
 }
 
 // Helper to convert parsed OKLCH values to standard rgb/rgba
@@ -426,6 +477,8 @@ const SUB_ALLERGENS_MAP_HE: Record<string, string> = {
   "8_brazil": "אגוז ברזיל",
   "8_pistachio": "פיסטוק",
   "8_macadamia": "אגוז מקדמיה",
+  "coconut": "קוקוס",
+  "custom_coconut": "קוקוס"
 };
 
 const SUB_ALLERGENS_MAP_AR: Record<string, string> = {
@@ -443,6 +496,8 @@ const SUB_ALLERGENS_MAP_AR: Record<string, string> = {
   "8_brazil": "الجوز البرازيلي",
   "8_pistachio": "الفستق",
   "8_macadamia": "الماكاديميا",
+  "coconut": "جوز الهند",
+  "custom_coconut": "جوز الهند"
 };
 
 export const resolveLabelAllergenIds = (
@@ -529,13 +584,20 @@ export const resolveLabelAllergenIds = (
 const getAllergenDisplayNameHe = (id: string, allergensList: any[]): string => {
   if (SUB_ALLERGENS_MAP_HE[id]) return SUB_ALLERGENS_MAP_HE[id];
   const allergen = allergensList.find((a) => String(a.id) === String(id));
-  return allergen?.name_he || id;
+  if (allergen?.name_he) return allergen.name_he;
+  if (id === 'coconut' || id.toLowerCase().includes('coconut') || id.includes('קוקוס')) return 'קוקוס';
+  if (id.startsWith('custom-allergen-') || id.startsWith('custom_allergen_')) return 'אלרגן מותאם';
+  return id;
 };
 
 const getAllergenDisplayNameAr = (id: string, allergensList: any[]): string => {
   if (SUB_ALLERGENS_MAP_AR[id]) return SUB_ALLERGENS_MAP_AR[id];
   const allergen = allergensList.find((a) => String(a.id) === String(id));
-  return allergen?.name_ar || allergen?.name_he || id;
+  if (allergen?.name_ar) return allergen.name_ar;
+  if (allergen?.name_he) return allergen.name_he;
+  if (id === 'coconut' || id.toLowerCase().includes('coconut') || id.includes('קוקוס')) return 'جوز الهند';
+  if (id.startsWith('custom-allergen-') || id.startsWith('custom_allergen_')) return 'مسببات حساسية مخصصة';
+  return id;
 };
 
 const ALLERGEN_DESCRIPTIONS_HE: Record<string, string> = {
@@ -578,6 +640,74 @@ const getNutrientInfoHe = (code: string) => {
   return { name: code, unit: "" };
 };
 
+export function getIS1145FontSizes(netWeightGramsOrMl: number) {
+  const w = Math.max(0, netWeightGramsOrMl);
+  if (w <= 10) {
+    return {
+      name_content: '1.5 מ"מ',
+      manufacturer: '1.5 מ"מ',
+      date: '1.0 מ"מ',
+      ingredients_address: '1.0 מ"מ',
+      category: 'עד 10 גרם/מ"ל',
+      labelAreaRecommendation: 'אריזה זעירה (עד 10 סמ"ר)'
+    };
+  } else if (w <= 25) {
+    return {
+      name_content: '1.5 מ"מ',
+      manufacturer: '1.5 מ"מ',
+      date: '1.0 מ"מ',
+      ingredients_address: '1.0 מ"מ',
+      category: '11 גרם/מ"ל עד 25 גרם/מ"ל',
+      labelAreaRecommendation: 'אריזה קטנה (10 עד 25 סמ"ר)'
+    };
+  } else if (w <= 50) {
+    return {
+      name_content: '1.5 מ"מ',
+      manufacturer: '1.5 מ"מ',
+      date: '1.5 מ"מ',
+      ingredients_address: '1.5 מ"מ',
+      category: '26 גרם/מ"ל עד 50 גרם/מ"ל',
+      labelAreaRecommendation: 'אריזה קטנה (25 עד 50 סמ"ר)'
+    };
+  } else if (w <= 250) {
+    return {
+      name_content: '2.0 מ"מ',
+      manufacturer: '1.5 מ"מ',
+      date: '1.5 מ"מ',
+      ingredients_address: '1.5 מ"מ',
+      category: '51 גרם/מ"ל עד 250 גרם/מ"ל',
+      labelAreaRecommendation: 'אריזה בינונית (50 עד 150 סמ"ר)'
+    };
+  } else if (w <= 450) {
+    return {
+      name_content: '3.0 מ"מ',
+      manufacturer: '2.0 מ"מ',
+      date: '2.0 מ"מ',
+      ingredients_address: '1.5 מ"מ',
+      category: '251 גרם/מ"ל עד 450 גרם/מ"ל',
+      labelAreaRecommendation: 'אריזה סטנדרטית (150 עד 300 סמ"ר)'
+    };
+  } else if (w <= 900) {
+    return {
+      name_content: '3.0 מ"מ',
+      manufacturer: '2.0 מ"מ',
+      date: '2.0 מ"מ',
+      ingredients_address: '1.5 מ"מ',
+      category: '451 גרם/מ"ל עד 900 גרם/מ"ל',
+      labelAreaRecommendation: 'אריזה גדולה (300 עד 600 סמ"ר)'
+    };
+  } else {
+    return {
+      name_content: '4.0 מ"מ',
+      manufacturer: '2.0 מ"מ',
+      date: '2.0 מ"מ',
+      ingredients_address: '1.5 מ"מ',
+      category: 'מעל 900 גרם/מ"ל',
+      labelAreaRecommendation: 'אריזה מוגדלת (מעל 600 סמ"ר)'
+    };
+  }
+}
+
 export const NutritionLabel: React.FC<NutritionLabelProps> = ({
   servingSizes,
   onRemoveServing,
@@ -588,8 +718,14 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
   onLoadVersion,
   isArabicEnabledProp = false,
   ingredients = [],
+  foods = [],
+  onViewFood,
   totalWeight = 0,
   netWeight,
+  packageNetWeight,
+  packageNetWeightUnit,
+  onPackageNetWeightChange,
+  onPackageNetWeightUnitChange,
   isPrintIngredientsEnabled = true,
   setIsPrintIngredientsEnabled,
   isPrintLabelEnabled = true,
@@ -606,12 +742,17 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
   allergens = [],
   selectedDeclarations = [],
   declarations = [],
-  isIngredientInProductName = (_name: string, _currentName?: string) => false,
+  isIngredientInProductName = (_name: string, _currentName?: string, _standardName?: string) => false,
   showServingOnLabel = false,
   isLiquid = false,
   recipeDensity = 1,
   onShowCalculationDetails,
   recipeName = "",
+  foodName = "",
+  showCommercialNameOnLabel = true,
+  setShowCommercialNameOnLabel,
+  showFoodNameOnLabel = true,
+  setShowFoodNameOnLabel,
   arabicName = "",
   recipeDescription = "",
   entities = [],
@@ -634,22 +775,119 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
   setIsPrintEntitiesEnabled,
   isPrintPreparationInstructionsEnabled = true,
   setIsPrintPreparationInstructionsEnabled,
+  isPrintFontStandardsEnabled,
+  setIsPrintFontStandardsEnabled,
   kosherCertifications = [],
   kosherType = null,
-  calorieCalculationMethod = "standard",
+  calorieCalculationMethod = "formulated",
   setCalorieCalculationMethod,
   energyValues = { standard: 0, formulated: 0 },
   aiError,
   setAiError,
   onFocusSection,
   activeStep,
+  nutritionStandard: externalNutritionStandard,
+  onNutritionStandardChange,
+  hideAuditReport = false,
+  onlyAuditReport = false,
+  labelNotes,
+  onLabelNotesChange,
 }) => {
+  const [internalPrintFontStandards, setInternalPrintFontStandards] = useState<boolean>(
+    isPrintFontStandardsEnabled !== undefined ? isPrintFontStandardsEnabled : true
+  );
+  useEffect(() => {
+    if (isPrintFontStandardsEnabled !== undefined) {
+      setInternalPrintFontStandards(isPrintFontStandardsEnabled);
+    }
+  }, [isPrintFontStandardsEnabled]);
+  const effectivePrintFontStandards =
+    isPrintFontStandardsEnabled !== undefined ? isPrintFontStandardsEnabled : internalPrintFontStandards;
+  const handleTogglePrintFontStandards = (enabled: boolean) => {
+    setInternalPrintFontStandards(enabled);
+    setIsPrintFontStandardsEnabled?.(enabled);
+  };
+
+  const [internalStandard, setInternalStandard] = useState<'1145' | '1169' | 'both'>('1145');
+  const activeStandard = externalNutritionStandard || internalStandard;
+  const setActiveStandard = (std: '1145' | '1169' | 'both') => {
+    setInternalStandard(std);
+    onNutritionStandardChange?.(std);
+  };
+
+  const renderStandardSelector = (compact = false) => {
+    const is1169 = activeStandard === '1169';
+    return (
+      <div
+        className="inline-flex items-center bg-stone-100 p-1 rounded-full border border-stone-200 shadow-xs"
+        onClick={(e) => e.stopPropagation()}
+        role="group"
+        aria-label="בחירת תקן תווית"
+      >
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            setActiveStandard('1145');
+          }}
+          className={`${
+            compact ? 'px-3 py-1 text-[11px]' : 'px-3.5 py-1.5 text-xs'
+          } font-black rounded-full transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
+            !is1169
+              ? 'bg-emerald-600 text-white shadow-sm'
+              : 'text-stone-600 hover:text-stone-900 hover:bg-stone-200/60'
+          }`}
+          title='תקן ישראלי ת"י 1145 (סדר ישראלי: אנרגיה, שומנים, נתרן, פחמימות, חלבונים)'
+        >
+          <span>ת&quot;י 1145</span>
+          {!compact && <span className="text-[10px] opacity-85 font-bold">(ישראלי)</span>}
+        </button>
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            setActiveStandard('1169');
+          }}
+          className={`${
+            compact ? 'px-3 py-1 text-[11px]' : 'px-3.5 py-1.5 text-xs'
+          } font-black rounded-full transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
+            is1169
+              ? 'bg-emerald-600 text-white shadow-sm'
+              : 'text-stone-600 hover:text-stone-900 hover:bg-stone-200/60'
+          }`}
+          title="תקנה אירופית 1169 / רפורמת היבוא (סדר אירופי: אנרגיה, שומנים, פחמימות, סיבים, חלבונים, נתרן)"
+        >
+          <span>תקן 1169</span>
+          {!compact && <span className="text-[10px] opacity-85 font-bold">(אירופי)</span>}
+        </button>
+      </div>
+    );
+  };
+
+  const [internalLabelNotes, setInternalLabelNotes] = useState<string>(labelNotes || '');
+  const effectiveLabelNotes = labelNotes !== undefined ? labelNotes : internalLabelNotes;
+  const handleUpdateLabelNotes = (val: string) => {
+    setInternalLabelNotes(val);
+    onLabelNotesChange?.(val);
+  };
+
   const [isInternalExpanded, setIsInternalExpanded] = useState(true);
+  const [toolbarNetInput, setToolbarNetInput] = useState<string>('0');
+
+  const effectivePackageNetWeight = packageNetWeight !== undefined ? packageNetWeight : (netWeight || 0);
+
+  const statutoryFontSizes = useMemo(() => {
+    let w = effectivePackageNetWeight;
+    if (packageNetWeightUnit === 'kg' || packageNetWeightUnit === 'l') {
+      w = effectivePackageNetWeight * 1000;
+    }
+    return getIS1145FontSizes(w);
+  }, [effectivePackageNetWeight, packageNetWeightUnit]);
 
   const nutrientsSummary = useMemo(() => {
     const summary: Record<string, number> = {};
     (ingredients || [])
-      .filter((ing) => !ing.isServingScenario)
+      .filter((ing) => !ing.isServingScenario && !ing.isReplaced && ing.showOnLabel !== false)
       .forEach((ing) => {
         (ing.nutrients || []).forEach((n) => {
           summary[n.code] = (summary[n.code] || 0) + ((n.value * (ing.weight || 0)) / 100);
@@ -658,19 +896,131 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
     return summary;
   }, [ingredients]);
 
-  const getDisplayNetWeight = () => {
-    const rawVal = netWeight || totalWeight || 0;
+  const [currentNetUnit, setCurrentNetUnit] = useState<'g' | 'kg' | 'ml' | 'l'>(() => {
+    if (isLiquid) {
+      return packageNetWeightUnit === 'l' ? 'l' : 'ml';
+    }
+    return packageNetWeightUnit === 'kg' ? 'kg' : 'g';
+  });
+
+  useEffect(() => {
+    if (isLiquid) {
+      if (packageNetWeightUnit === 'l' || packageNetWeightUnit === 'ml') {
+        setCurrentNetUnit(packageNetWeightUnit);
+      } else {
+        setCurrentNetUnit('ml');
+      }
+    } else {
+      if (packageNetWeightUnit === 'kg' || packageNetWeightUnit === 'g') {
+        setCurrentNetUnit(packageNetWeightUnit);
+      } else {
+        setCurrentNetUnit('g');
+      }
+    }
+  }, [packageNetWeightUnit, isLiquid]);
+
+  const formatUnitNumber = (num: number): string => {
+    if (isNaN(num) || num <= 0) return '0';
+    if (Math.abs(num - Math.round(num)) < 0.0001) {
+      return Math.round(num).toString();
+    }
+    return parseFloat(num.toFixed(3)).toString();
+  };
+
+  const getNetWeightDisplayDetails = () => {
+    const rawVal = effectivePackageNetWeight;
+    const activeUnit: 'g' | 'kg' | 'ml' | 'l' = isLiquid
+      ? (currentNetUnit === 'l' ? 'l' : 'ml')
+      : (currentNetUnit === 'kg' ? 'kg' : 'g');
+
+    let formattedNumber = '0';
+    let unitHe = 'גרם';
+    let unitAr = 'غرام';
+
     if (isLiquid) {
       const d = recipeDensity && recipeDensity > 0 ? recipeDensity : 1;
-      return Math.round(rawVal / d);
+      const mlVal = rawVal / d;
+      if (activeUnit === 'l') {
+        const lVal = mlVal / 1000;
+        formattedNumber = formatUnitNumber(lVal);
+        unitHe = 'ליטר';
+        unitAr = 'لتر';
+      } else {
+        formattedNumber = formatUnitNumber(mlVal);
+        unitHe = 'מ"ל';
+        unitAr = 'مل';
+      }
+    } else {
+      if (activeUnit === 'kg') {
+        const kgVal = rawVal / 1000;
+        formattedNumber = formatUnitNumber(kgVal);
+        unitHe = 'ק"ג';
+        unitAr = 'كغم';
+      } else {
+        formattedNumber = formatUnitNumber(rawVal);
+        unitHe = 'גרם';
+        unitAr = 'غرام';
+      }
     }
-    return Math.round(rawVal);
+
+    return {
+      value: formattedNumber,
+      unit: activeUnit,
+      unitHe,
+      unitAr,
+      textHe: `תכולה נטו: ${formattedNumber} ${unitHe}`,
+      textBi: `תכולה נטו / الوزن الصافي: ${formattedNumber} ${unitHe} / ${unitAr}`,
+      textBiMohtawa: `תכולה נטו / المحتوى الصافي: ${formattedNumber} ${unitHe} / ${unitAr}`,
+    };
+  };
+
+  const getDisplayNetWeight = () => {
+    return getNetWeightDisplayDetails().value;
+  };
+
+  useEffect(() => {
+    setToolbarNetInput(getNetWeightDisplayDetails().value);
+  }, [packageNetWeight, currentNetUnit, isLiquid, recipeDensity]);
+
+  const handleUnitToggle = (newUnit: 'g' | 'kg' | 'ml' | 'l') => {
+    setCurrentNetUnit(newUnit);
+    onPackageNetWeightUnitChange?.(newUnit);
+
+    const rawVal = effectivePackageNetWeight;
+    let newDisplay = '0';
+    if (isLiquid) {
+      const d = recipeDensity && recipeDensity > 0 ? recipeDensity : 1;
+      const mlVal = rawVal / d;
+      newDisplay = newUnit === 'l' ? formatUnitNumber(mlVal / 1000) : formatUnitNumber(mlVal);
+    } else {
+      newDisplay = newUnit === 'kg' ? formatUnitNumber(rawVal / 1000) : formatUnitNumber(rawVal);
+    }
+
+    setToolbarNetInput(newDisplay);
+    onPackageNetWeightChange?.(effectivePackageNetWeight, newUnit);
+  };
+
+  const renderEditableNetWeightOnLabel = () => {
+    const netDetails = getNetWeightDisplayDetails();
+    return (
+      <div
+        className="font-black text-stone-600 tracking-tight mt-2 inline-flex items-center justify-center select-none"
+        style={{
+          fontSize: `${18 * zoomLevel}px`,
+        }}
+      >
+        <span>
+          {isArabicEnabled ? netDetails.textBi : netDetails.textHe}
+        </span>
+      </div>
+    );
   };
 
   const getNutrientIdFromLabel = (itemHe: string): string => {
     const labelToCode: Record<string, string> = {
       'אנרגיה': 'energy_kcal',
       'אנרגיה (קלוריות)': 'energy_kcal',
+      'אנרגיה (קק"ל)': 'energy_kcal',
       'סך השומנים': 'fat_g',
       'שומנים': 'fat_g',
       'חומצות שומן רוויות': 'saturated_fat_g',
@@ -683,7 +1033,8 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
       'רב-כהליים': 'sugar_alcohols_g',
       'עמילנים': 'starch_g',
       'סיבים תזונתיים': 'fiber_g',
-      'חלבונים': 'protein_g'
+      'חלבונים': 'protein_g',
+      'חלבון': 'protein_g'
     };
     
     let code = labelToCode[itemHe];
@@ -699,6 +1050,124 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
   const [showExplanation, setShowExplanation] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [excludedDeclarations, setExcludedDeclarations] = useState<Set<string>>(new Set());
+
+  const renderFontStandardsFrame = (zoom: number = 1) => {
+    const netDetails = getNetWeightDisplayDetails();
+    return (
+      <div
+        data-export-hide={!effectivePrintFontStandards ? "true" : undefined}
+        className={`bg-white p-6 sm:p-8 rounded-[2.5rem] border-2 border-black/80 shadow-md text-right flex flex-col items-stretch w-full mb-6 transition-all ${
+          !effectivePrintFontStandards ? "no-print export-hide-pdf border-stone-300" : ""
+        }`}
+        style={{
+          backgroundColor: "#ffffff",
+          width: "100%",
+        }}
+      >
+        <div className="flex items-center justify-between border-b-2 border-stone-900/15 pb-2.5 mb-4 flex-wrap gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            <Scale className="w-5 h-5 text-emerald-700 shrink-0" />
+            <span
+              className="font-black text-stone-900"
+              style={{ fontSize: `${16 * zoom}px` }}
+            >
+              תקני גודל גופן מזערי וגודל תווית
+            </span>
+            <span
+              className="text-xs font-black px-3 py-1 bg-emerald-100 text-emerald-850 rounded-full border border-emerald-200"
+              style={{ fontSize: `${11 * zoom}px` }}
+            >
+              מתעדכן דינמית לפי משקל האריזה
+            </span>
+          </div>
+
+          <label
+            className={`no-print export-hide-pdf inline-flex items-center gap-2 px-3 py-1.5 rounded-full border cursor-pointer transition-all select-none ${
+              effectivePrintFontStandards
+                ? "bg-emerald-50 border-emerald-300 text-emerald-900 hover:bg-emerald-100/80"
+                : "bg-stone-100 border-stone-300 text-stone-600 hover:bg-stone-200/70"
+            }`}
+            onClick={(e) => e.stopPropagation()}
+            title="בחר האם לכלול את תקני גודל גופן מזערי וגודל תווית כחלק מהדוח בייצוא PDF"
+          >
+            <input
+              type="checkbox"
+              checked={effectivePrintFontStandards}
+              onChange={(e) => handleTogglePrintFontStandards(e.target.checked)}
+              className="w-4 h-4 accent-emerald-600 rounded cursor-pointer"
+            />
+            <span
+              className="font-black"
+              style={{ fontSize: `${Math.max(11, Math.round(12 * zoom))}px` }}
+            >
+              {effectivePrintFontStandards ? "כלול בדוח בייצוא PDF" : "אל תכלול בדוח בייצוא PDF"}
+            </span>
+          </label>
+        </div>
+
+        <div
+          className={`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-stone-900 font-bold transition-opacity ${
+            !effectivePrintFontStandards ? "opacity-50" : ""
+          }`}
+          style={{ fontSize: `${12.5 * zoom}px` }}
+        >
+          <div className="bg-stone-50/80 p-3.5 rounded-2xl border border-stone-200/80 space-y-1">
+            <span className="text-[11px] font-black text-stone-500 block">משקל אריזה / תכולה נטו:</span>
+            <span className="text-sm font-black text-emerald-800 block">
+              {netDetails.value} {netDetails.unitHe} ({statutoryFontSizes.category})
+            </span>
+          </div>
+
+          <div className="bg-stone-50/80 p-3.5 rounded-2xl border border-stone-200/80 space-y-1">
+            <span className="text-[11px] font-black text-stone-500 block">שם המוצר / המזון והתכולה:</span>
+            <span className="text-sm font-black text-stone-900 block">
+              גובה אות מזערי: {statutoryFontSizes.name_content}
+            </span>
+          </div>
+
+          <div className="bg-stone-50/80 p-3.5 rounded-2xl border border-stone-200/80 space-y-1">
+            <span className="text-[11px] font-black text-stone-500 block">שם יצרן / משווק / יבואן:</span>
+            <span className="text-sm font-black text-stone-900 block">
+              גובה אות מזערי: {statutoryFontSizes.manufacturer}
+            </span>
+          </div>
+
+          <div className="bg-stone-50/80 p-3.5 rounded-2xl border border-stone-200/80 space-y-1">
+            <span className="text-[11px] font-black text-stone-500 block">סימון תאריך ייצור ותפוגה:</span>
+            <span className="text-sm font-black text-stone-900 block">
+              גובה אות מזערי: {statutoryFontSizes.date}
+            </span>
+          </div>
+
+          <div className="bg-stone-50/80 p-3.5 rounded-2xl border border-stone-200/80 space-y-1">
+            <span className="text-[11px] font-black text-stone-500 block">רכיבים, אלרגניים וכתובת:</span>
+            <span className="text-sm font-black text-stone-900 block">
+              גובה אות מזערי: {statutoryFontSizes.ingredients_address}
+            </span>
+          </div>
+
+          <div className="bg-stone-50/80 p-3.5 rounded-2xl border border-stone-200/80 space-y-1">
+            <span className="text-[11px] font-black text-stone-500 block">גודל תווית / שטח פנים מומלץ:</span>
+            <span className="text-sm font-black text-stone-900 block">
+              {statutoryFontSizes.labelAreaRecommendation}
+            </span>
+          </div>
+        </div>
+
+        <div
+          className="mt-4 pt-3 border-t border-stone-200/80 flex items-center justify-between text-[11px] text-stone-500 font-bold flex-wrap gap-2"
+          style={{ fontSize: `${11 * zoom}px` }}
+        >
+          <span>• קנה מידה להדפסה: קו כיול 50 מ"מ (5 ס"מ בדיוק)</span>
+          <span className={effectivePrintFontStandards ? "text-emerald-700 font-black" : "text-stone-400 font-bold"}>
+            {effectivePrintFontStandards
+              ? "• נתוני תקני גודל גופן וגודל תווית אלו נכללים בדוח בייצוא PDF"
+              : "• נתוני תקני גודל גופן וגודל תווית אלו לא ייכללו בדוח בייצוא PDF"}
+          </span>
+        </div>
+      </div>
+    );
+  };
 
   const activeDeclarations = useMemo(() => {
     return selectedDeclarations;
@@ -798,9 +1267,10 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
           nestedSubText = ` (${formatSubIngredientsHtml(s.subIngredients, allergenUsageLocal, isIngInProductNameFn, containsAllergensLocal, s.nameHe)})`;
         }
 
+        const trimmedName = cleanParentheticalNotes(s.nameHe).trim();
         const allergenWrappedText = isAllergen
-          ? `<b style="font-weight:905">${s.nameHe}</b>`
-          : s.nameHe;
+          ? `<b style="font-weight:905">${trimmedName}</b>`
+          : trimmedName;
 
         normalSubItems.push({
           text: `${allergenWrappedText}${qidValue}${nestedSubText}`,
@@ -820,7 +1290,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
     Object.entries(subAdditiveGroups).forEach(([role, group], idx) => {
       const names = group
         .map((s) => {
-          const fullFormatted = formatAdditiveName(s.nameHe, s.eNumber);
+          const fullFormatted = formatAdditiveName(s.nameHe, s.eNumber).trim();
           const cleanAllergens = containsAllergensLocal;
           const sAllergen =
             cleanAllergens.includes(s.foodId || "") ||
@@ -862,7 +1332,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
     );
 
     // Return as a comma-separated string
-    return sortedSubItems.map((item) => item.text).join(", ");
+    return sortedSubItems.map((item) => item.text.trim()).join(", ");
   };
 
   const formatSubIngredientsPlain = (
@@ -938,8 +1408,9 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
           nestedSubText = ` (${formatSubIngredientsPlain(s.subIngredients, allergenUsageLocal, isIngInProductNameFn, containsAllergensLocal, s.nameHe)})`;
         }
 
+        const trimmedName = cleanParentheticalNotes(s.nameHe).trim();
         normalSubItems.push({
-          text: `${s.nameHe}${qidValue}${nestedSubText}`,
+          text: `${trimmedName}${qidValue}${nestedSubText}`,
           isAllergen,
           weight: s.weight || s.weightPer100g || 0,
         });
@@ -955,7 +1426,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
 
     Object.entries(subAdditiveGroups).forEach(([role, group], idx) => {
       const names = group
-        .map((s) => formatAdditiveName(s.nameHe, s.eNumber))
+        .map((s) => formatAdditiveName(s.nameHe, s.eNumber).trim())
         .join(", ");
 
       const isAnyAllergen = group.some(
@@ -985,7 +1456,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
     );
 
     // Return as a comma-separated string
-    return sortedSubItems.map((item) => item.text).join(", ");
+    return sortedSubItems.map((item) => item.text.trim()).join(", ");
   };
 
   const [fopSugarScale, setFopSugarScale] = useState<number>(1.0);
@@ -1196,8 +1667,6 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
 <path fill-rule="nonzero" fill="rgb(100%, 100%, 100%)" fill-opacity="1" d="M 68.796875 71.488281 C 69.457031 72.429688 69.695312 73.308594 69.515625 74.125 C 69.363281 74.808594 68.941406 75.390625 68.25 75.875 C 67.746094 76.226562 67.324219 76.394531 66.980469 76.382812 C 66.761719 76.304688 66.582031 76.164062 66.441406 75.957031 C 66.253906 75.691406 66.191406 75.453125 66.257812 75.242188 C 66.609375 75.242188 66.886719 75.167969 67.09375 75.023438 C 67.425781 74.792969 67.617188 74.46875 67.65625 74.054688 C 67.707031 73.609375 67.570312 73.160156 67.25 72.699219 L 65.46875 70.15625 C 65.253906 69.855469 65.003906 69.664062 64.71875 69.589844 C 64.460938 69.523438 64.230469 69.5625 64.03125 69.703125 C 63.636719 69.976562 63.554688 70.507812 63.777344 71.289062 L 65.496094 77.292969 C 65.476562 77.617188 65.253906 77.929688 64.828125 78.230469 C 64.378906 78.542969 64.027344 78.632812 63.769531 78.503906 L 62.425781 73.289062 C 62.308594 73.40625 62.148438 73.472656 61.945312 73.496094 C 61.742188 73.519531 61.570312 73.484375 61.421875 73.394531 L 58.925781 71.886719 C 58.886719 71.628906 59.078125 71.351562 59.5 71.058594 C 59.914062 70.765625 60.265625 70.664062 60.554688 70.746094 L 62.609375 71.9375 L 62.472656 71.4375 C 62.101562 70.0625 62.4375 69.011719 63.484375 68.277344 C 64.058594 67.875 64.640625 67.707031 65.230469 67.773438 C 65.929688 67.851562 66.542969 68.269531 67.070312 69.023438 Z M 68.796875 71.488281 "/>
 <path fill-rule="nonzero" fill="rgb(100%, 100%, 100%)" fill-opacity="1" d="M 73.609375 63.941406 C 74.710938 64.820312 75.304688 65.875 75.390625 67.105469 C 75.46875 68.199219 75.152344 69.191406 74.449219 70.074219 C 73.875 70.789062 73.28125 71.265625 72.660156 71.503906 C 72.394531 71.570312 72.125 71.492188 71.855469 71.273438 C 71.574219 71.046875 71.445312 70.808594 71.476562 70.5625 C 72.101562 70.441406 72.589844 70.160156 72.945312 69.714844 C 73.4375 69.09375 73.652344 68.410156 73.578125 67.660156 C 73.492188 66.847656 73.078125 66.148438 72.332031 65.550781 C 71.582031 64.953125 70.800781 64.703125 69.996094 64.800781 C 69.25 64.898438 68.625 65.253906 68.132812 65.875 C 67.753906 66.34375 67.578125 66.875 67.597656 67.46875 C 67.347656 67.523438 67.089844 67.453125 66.835938 67.25 C 66.566406 67.03125 66.425781 66.792969 66.417969 66.523438 C 66.511719 65.890625 66.855469 65.207031 67.433594 64.476562 C 68.148438 63.585938 69.046875 63.058594 70.132812 62.898438 C 71.347656 62.710938 72.507812 63.058594 73.609375 63.941406 "/>
 <path fill-rule="nonzero" fill="rgb(100%, 100%, 100%)" fill-opacity="1" d="M 79.660156 57.839844 C 79.863281 57.746094 80.109375 57.765625 80.398438 57.898438 C 80.695312 58.035156 80.882812 58.21875 80.957031 58.445312 L 77.957031 65.027344 C 77.183594 64.953125 76.882812 64.816406 76.652344 64.433594 L 78.714844 59.910156 C 78.324219 60.058594 77.777344 59.972656 77.066406 59.648438 L 75.496094 58.933594 C 74.839844 58.632812 74.199219 58.578125 73.578125 58.765625 C 72.933594 58.964844 72.460938 59.390625 72.160156 60.050781 C 71.871094 60.6875 71.785156 61.386719 71.902344 62.152344 C 71.660156 62.226562 71.394531 62.195312 71.109375 62.066406 C 70.847656 61.945312 70.65625 61.769531 70.535156 61.527344 C 70.445312 60.816406 70.632812 59.953125 71.089844 58.949219 C 71.5625 57.914062 72.257812 57.230469 73.171875 56.890625 C 74.128906 56.539062 75.167969 56.625 76.304688 57.140625 L 78.464844 58.125 C 79.050781 58.394531 79.402344 58.40625 79.515625 58.160156 Z M 79.660156 57.839844 "/>
-<path fill-rule="nonzero" fill="rgb(100%, 100%, 100%)" fill-opacity="1" d="M 82.40625 34.738281 C 81.972656 33.203125 80.128906 33.21875 79.113281 33.558594 L 59.679688 38.824219 L 58.714844 36.941406 C 57.992188 35.582031 57.59375 34.449219 56.21875 34.449219 L 37.753906 34.449219 C 36.378906 34.449219 35.859375 35.648438 35.265625 36.941406 L 31.5 44.367188 C 31.355469 44.671875 31.320312 44.9375 31.332031 45.183594 C 31.152344 45.527344 31.042969 45.910156 31.042969 46.320312 L 31.042969 48.273438 C 30.570312 48.664062 30.226562 49.316406 29.726562 50.308594 L 28.261719 53.3125 C 27.753906 54.535156 29.53125 55.800781 31.089844 55.800781 L 62.628906 55.800781 C 64.1875 55.800781 65.925781 54.71875 65.457031 53.3125 L 63.992188 50.308594 C 63.683594 49.925781 63.453125 49.574219 63.246094 49.257812 L 63.246094 46.320312 C 63.246094 45.679688 62.996094 45.101562 62.59375 44.664062 C 62.574219 44.566406 62.5625 44.472656 62.519531 44.367188 L 62.445312 44.222656 C 63.113281 43.445312 63.191406 42.726562 63.304688 42.203125 L 80.195312 37.488281 C 81.886719 36.878906 82.75 35.964844 82.40625 34.738281 "/>
-<path fill-rule="nonzero" fill="rgb(93.292236%, 15.174866%, 13.412476%)" fill-opacity="1" d="M 79.96875 36.695312 L 62.605469 41.542969 L 62.453125 42.238281 C 62.265625 43.183594 61.953125 44.761719 56.617188 46.117188 C 54.5625 46.636719 51.867188 46.9375 49.226562 46.9375 C 45.359375 46.9375 42.914062 46.332031 42.160156 45.71875 C 41.953125 45.414062 42 45.265625 42.023438 45.210938 C 42.15625 44.808594 43.011719 44.203125 44.605469 43.765625 L 79.375 34.339844 C 79.652344 34.25 79.984375 34.195312 80.289062 34.195312 C 81.023438 34.195312 81.46875 34.453125 81.609375 34.960938 C 81.683594 35.21875 81.902344 36 79.96875 36.695312 M 64.53125 54.125 C 64.203125 54.582031 63.382812 54.925781 62.625 54.925781 L 31.089844 54.925781 C 30.265625 54.925781 29.441406 54.453125 29.152344 54.015625 C 29.011719 53.804688 29.050781 53.699219 29.050781 53.699219 L 30.5 50.71875 C 31.039062 51.835938 32.171875 52.617188 33.492188 52.617188 L 60.792969 52.617188 C 61.898438 52.617188 62.867188 52.070312 63.472656 51.246094 L 64.625 53.59375 C 64.667969 53.730469 64.695312 53.898438 64.53125 54.125 M 31.917969 46.320312 C 31.917969 45.957031 32.039062 45.621094 32.246094 45.351562 C 32.535156 44.984375 32.988281 44.742188 33.492188 44.742188 L 37.519531 44.742188 C 37.46875 45.105469 37.445312 45.484375 37.457031 45.894531 C 37.476562 46.367188 37.863281 46.738281 38.332031 46.738281 C 38.34375 46.738281 38.355469 46.738281 38.367188 46.738281 C 38.851562 46.71875 39.226562 46.3125 39.210938 45.828125 C 39.085938 42.410156 42.195312 41.609375 42.335938 41.574219 C 42.804688 41.464844 43.097656 40.992188 42.988281 40.523438 C 42.878906 40.054688 42.40625 39.753906 41.9375 39.867188 C 40.796875 40.132812 38.96875 41.082031 38.039062 42.988281 L 33.492188 42.988281 C 33.378906 42.988281 33.273438 43.011719 33.164062 43.023438 L 36.097656 37.238281 C 36.714844 35.878906 37.039062 35.328125 37.753906 35.328125 L 56.21875 35.328125 C 56.828125 35.328125 57.054688 35.636719 57.6875 36.867188 L 58.425781 38.308594 L 44.167969 42.171875 C 42.730469 42.570312 40.917969 43.328125 40.457031 44.679688 C 40.296875 45.15625 40.238281 45.910156 40.890625 46.773438 L 40.988281 46.882812 C 42.660156 48.421875 47.304688 48.589844 49.226562 48.589844 C 51.996094 48.589844 54.84375 48.269531 57.023438 47.714844 C 59.554688 47.074219 61.144531 46.34375 62.167969 45.582031 C 62.292969 45.800781 62.371094 46.046875 62.371094 46.320312 L 62.371094 49.285156 C 62.371094 50.15625 61.664062 50.863281 60.792969 50.863281 L 33.492188 50.863281 C 32.625 50.863281 31.917969 50.15625 31.917969 49.285156 Z M 83.199219 34.515625 C 82.851562 33.28125 81.765625 32.546875 80.289062 32.546875 C 79.804688 32.546875 79.292969 32.628906 78.898438 32.761719 L 60.15625 37.839844 L 59.246094 36.0625 C 58.644531 34.898438 57.964844 33.574219 56.21875 33.574219 L 37.753906 33.574219 C 35.839844 33.574219 35.097656 35.199219 34.484375 36.546875 L 30.707031 43.992188 C 30.550781 44.320312 30.167969 45.839844 30.167969 46.320312 L 30.167969 47.929688 C 29.710938 48.441406 29.351562 49.109375 28.9375 49.921875 L 27.453125 52.976562 C 27.179688 53.628906 27.265625 54.347656 27.691406 54.988281 C 28.355469 55.984375 29.753906 56.679688 31.089844 56.679688 L 62.628906 56.679688 C 63.957031 56.679688 65.292969 56.066406 65.953125 55.148438 C 66.410156 54.511719 66.53125 53.761719 66.242188 52.929688 L 64.777344 49.921875 C 64.777344 49.921875 64.28125 49.230469 64.121094 48.992188 L 64.121094 46.320312 C 64.121094 45.355469 63.910156 44.734375 63.402344 44.3125 C 63.71875 43.820312 63.894531 43.332031 64.007812 42.859375 L 80.472656 38.265625 C 83.457031 37.195312 83.460938 35.457031 83.199219 34.515625 "/>
 </svg>`;
 
   const [satFatSvgContent, setSatFatSvgContent] =
@@ -1230,8 +1699,9 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
     fetch("/sodium_high.svg")
       .then((res) => res.text())
       .then((text) => {
-        if (text && text.trim().startsWith("<svg")) {
-          setSodiumSvgContent(text);
+        const cleaned = text?.replace(/<\?xml[\s\S]*?\?>\s*/i, "").trim();
+        if (cleaned && cleaned.startsWith("<svg")) {
+          setSodiumSvgContent(cleaned);
           console.log("Loaded custom sodium_high SVG successfully from /sodium_high.svg");
         }
       })
@@ -1392,7 +1862,8 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
           if (
             fetchedContent &&
             fetchedContent.trim().startsWith("<svg") &&
-            fetchedContent.includes("88.761719 47.003906")
+            fetchedContent.includes("88.761719 47.003906") &&
+            !fetchedContent.includes("82.40625 34.738281")
           ) {
             setSodiumSvgContent(fetchedContent);
             console.log(
@@ -1474,9 +1945,15 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
   }, [sodiumSvgContent]);
 
   const renderSugarStamp = (scale: number = 1) => {
+    const sanitizeSvg = (raw: string) =>
+      raw
+        .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, "")
+        .replace(/<foreignObject[\s\S]*?>[\s\S]*?<\/foreignObject>/gi, "")
+        .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "");
+
     const size = 148 * scale;
     // Replace width and height attributes in the SVG tag to scale correctly
-    const scaledSvg = sugarSvgContent
+    const scaledSvg = sanitizeSvg(sugarSvgContent)
       .replace(/width="[^"]*"|width='[^']*'/, `width="${size}"`)
       .replace(/height="[^"]*"|height='[^']*'/, `height="${size}"`);
 
@@ -1494,6 +1971,9 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
     const size = 150 * scale;
     // Replace width and height attributes in the SVG tag to scale correctly
     const scaledSvg = satFatSvgContent
+      .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, "")
+      .replace(/<foreignObject[\s\S]*?>[\s\S]*?<\/foreignObject>/gi, "")
+      .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
       .replace(/width="[^"]*"|width='[^']*'/g, `width="${size}"`)
       .replace(
         /height="[^"]*"|height='[^']*'/g,
@@ -1513,6 +1993,9 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
     const size = 150 * scale;
     if (sodiumSvgContent) {
       const scaledSvg = sodiumSvgContent
+        .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, "")
+        .replace(/<foreignObject[\s\S]*?>[\s\S]*?<\/foreignObject>/gi, "")
+        .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
         .replace(/width="[0-9%pxtem.]+"(pt)?|width='[0-9%pxtem.]+'(pt)?/g, `width="${size}"`)
         .replace(/height="[0-9%pxtem.]+"(pt)?|height='[0-9%pxtem.]+'(pt)?/g, `height="${size}"`);
       return (
@@ -1620,6 +2103,9 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
     const size = 150 * scale;
     if (greenSvgContent) {
       const scaledSvg = greenSvgContent
+        .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, "")
+        .replace(/<foreignObject[\s\S]*?>[\s\S]*?<\/foreignObject>/gi, "")
+        .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
         .replace(
           /width="[^"]*"|width='[^']*'/g,
           `width="${size}"`,
@@ -1661,7 +2147,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
   const satFatVal = getNumValForFop("חומצות שומן רוויות");
 
   const sysHighSugar = isLiquid ? sugarVal > 5 : sugarVal > 13.5;
-  const sysHighSodium = isLiquid ? sodiumVal > 100 : sodiumVal > 400;
+  const sysHighSodium = isLiquid ? sodiumVal >= 300 : sodiumVal >= 400;
   const sysHighSatFat = isLiquid ? satFatVal > 3 : satFatVal > 5;
 
   const showSugar = fopSugarOverride !== null ? fopSugarOverride : sysHighSugar;
@@ -1765,7 +2251,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
   useEffect(() => {
     const fetchStandards = async () => {
       try {
-        const response = await fetch("/api/font-standards");
+        const response = await authFetch("/api/font-standards");
         if (response.ok) {
           const contentType = response.headers.get("content-type");
           if (contentType && contentType.includes("application/json")) {
@@ -1943,7 +2429,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
     if (!isPrintIngredientsEnabled) return null;
 
     const rawLabelIngredients = ingredients.filter(
-      (ing) => ing.showOnLabel !== false,
+      (ing) => ing.showOnLabel !== false && !ing.isReplaced,
     );
     if (rawLabelIngredients.length === 0) return null;
 
@@ -1982,18 +2468,24 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
         const needsQid =
           ing.showQidOnLabel !== undefined
             ? ing.showQidOnLabel
-            : namesToCheck.some(name => isIngredientInProductName(name));
+            : namesToCheck.some(name => isIngredientInProductName(name, undefined, ing.originalName));
         const qidPct = Math.round((ing.weight / (totalWeight || 1)) * 100);
         const qidValue = needsQid ? ` (${qidPct}%)` : "";
 
+        const cleanName = getCleanLabelIngredientName(ing, foods);
+
         let subText = "";
-        if (ing.subIngredients && ing.subIngredients.length > 0) {
+        if (!ing.labelDisplayDescription && ing.subIngredients && ing.subIngredients.length > 0) {
           subText = ` (${formatSubIngredientsPlain(ing.subIngredients, allergenUsage, isIngredientInProductName, containsAllergens, ing.nameHe)})`;
         }
 
+        const displayLabelText = ing.labelDisplayDescription && ing.labelDisplayDescription.trim()
+          ? `${cleanName}${ing.showQidOnLabel === true && !cleanName.includes(`${qidPct}%`) ? qidValue : ""}`
+          : `${cleanName}${qidValue}${subText}`;
+
         processedGroups.push({
           id: ing.instanceId,
-          text: `${ing.nameHe}${qidValue}${subText}`,
+          text: displayLabelText,
           isAllergen,
           weight: ing.weight,
           isAdditiveGroup: false,
@@ -2006,7 +2498,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
     // Add grouped additives as single entries
     Object.entries(additiveGroups).forEach(([role, group], idx) => {
       const names = group
-        .map((ing) => formatAdditiveName(ing.nameHe, ing.eNumber))
+        .map((ing) => formatAdditiveName(ing.nameHe, ing.eNumber).trim())
         .join(", ");
 
       const isAnyAllergen = group.some((ing) =>
@@ -2033,6 +2525,14 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
       .filter((item) => !item.isServingScenario)
       .sort((a, b) => b.weight - a.weight);
 
+    const isStandard1169 = activeStandard === '1169';
+    const cleanContains = resolveLabelAllergenIds(containsAllergens, recipeName);
+    const cleanMayContain = resolveLabelAllergenIds(mayContainAllergens, recipeName).filter(id => !cleanContains.includes(id));
+    const hasAllergens = cleanContains.length > 0 || cleanMayContain.length > 0;
+    const allergenKeywordsForContains = isStandard1169
+      ? getAllergenKeywordsForContains(cleanContains, allergens)
+      : [];
+
     return (
       <div
         style={{
@@ -2048,26 +2548,95 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
         <span key="ingredients-label" className="font-bold">
           רכיבים:{" "}
         </span>
-        {standardItems.map((item, idx) => (
-          <React.Fragment key={`${item.id}-${idx}`}>
-            <span
-              className={
-                !isForPrint
-                  ? `transition-all duration-150 inline-block px-1 rounded cursor-pointer hover:bg-emerald-50 hover:text-emerald-700 hover:underline ${
-                      item.isAllergen ? "font-bold" : ""
-                    }`
-                  : item.isAllergen
-                    ? "font-bold"
-                    : ""
-              }
-              onClick={!isForPrint ? () => setSelectedIngredient(item) : undefined}
-              title={!isForPrint ? "לחץ להצגת מידע מפורט על רכיב זה" : undefined}
-            >
-              {item.text}
-            </span>
-            {idx < standardItems.length - 1 ? ", " : ""}
-          </React.Fragment>
-        ))}
+        {standardItems.map((item, idx) => {
+          // Look for matching Food in the food database (מאגר רכיבים)
+          const dbFood = (() => {
+            if (item.isAdditiveGroup || !item.originalIngredient || !foods || foods.length === 0) return undefined;
+            const ing = item.originalIngredient;
+            if (ing.foodId) {
+              const fById = foods.find((f) => f.id === ing.foodId);
+              if (fById) return fById;
+            }
+            if (ing.originalName) {
+              const orig = ing.originalName.trim().toLowerCase();
+              const fByOrig = foods.find(
+                (f) =>
+                  (f.nameHe && f.nameHe.trim().toLowerCase() === orig) ||
+                  (f.originalName && f.originalName.trim().toLowerCase() === orig) ||
+                  (f.nameEn && f.nameEn.trim().toLowerCase() === orig)
+              );
+              if (fByOrig) return fByOrig;
+            }
+            if (ing.nameHe) {
+              const nameTrimmed = ing.nameHe.trim().toLowerCase();
+              const fByName = foods.find(
+                (f) =>
+                  (f.nameHe && f.nameHe.trim().toLowerCase() === nameTrimmed) ||
+                  (f.aliases?.he &&
+                    f.aliases.he.some((a: string) => a.trim().toLowerCase() === nameTrimmed))
+              );
+              if (fByName) return fByName;
+            }
+            return undefined;
+          })();
+
+          // Clickable ONLY if it exists in the food database and onViewFood is provided
+          const isClickable = !isForPrint && !!dbFood && !!onViewFood;
+          const isLast = idx === standardItems.length - 1;
+          const cleanText = (item.text || "").trim();
+
+          return (
+            <React.Fragment key={`${item.id}-${idx}`}>
+              <span
+                className={
+                  isClickable
+                    ? "transition-colors duration-150 inline cursor-pointer hover:text-emerald-700 hover:underline"
+                    : "inline"
+                }
+                onClick={isClickable ? () => onViewFood(dbFood) : undefined}
+                title={isClickable ? "לחץ לפתיחת פרטי הרכיב מתוך מאגר הרכיבים" : undefined}
+              >{isStandard1169
+                ? renderFormattedIngredientJSX(cleanText, allergenKeywordsForContains)
+                : cleanText}</span>{!isLast ? ", " : "."}
+            </React.Fragment>
+          );
+        })}
+        {isStandard1169 && isPrintAllergensEnabled && hasAllergens && (
+          <div
+            style={{
+              marginTop: `${8 * scaleFactor}px`,
+              lineHeight: "1.4",
+              fontSize: `${12 * scaleFactor}px`,
+            }}
+          >
+            {cleanMayContain.length > 0 && (
+              <div style={{ marginBottom: `${4 * scaleFactor}px` }}>
+                <span>עלול להכיל: </span>
+                {cleanMayContain.map((id, idx) => {
+                  const displayName = getAllergenDisplayNameHe(id, allergens);
+                  return (
+                    <span
+                      key={`may-contain-${id}-${idx}`}
+                      className={
+                        !isForPrint && onViewFood
+                          ? "transition-all duration-150 inline font-bold cursor-pointer hover:underline"
+                          : "font-bold inline"
+                      }
+                      onClick={!isForPrint ? () => {
+                        setSelectedAllergenId(id);
+                        setSelectedAllergenType("mayContain");
+                      } : undefined}
+                      title={!isForPrint ? "לחץ לקבלת הסבר מפורט על אלרגן זה" : undefined}
+                    >
+                      {displayName}{idx < cleanMayContain.length - 1 ? ", " : "."}
+                    </span>
+                  );
+                })}
+              </div>
+            )}
+            <div>! ראה אלרגנים בכתב מודגש</div>
+          </div>
+        )}
       </div>
     );
   };
@@ -2107,6 +2676,8 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
   ) => {
     if (!isPrintAllergensEnabled) return null;
 
+    const isStandard1169 = activeStandard === '1169';
+
     const cleanContains = resolveLabelAllergenIds(
       containsAllergens,
       recipeName,
@@ -2114,9 +2685,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
     const cleanMayContain = resolveLabelAllergenIds(
       mayContainAllergens,
       recipeName,
-    );
-
-    if (cleanContains.length === 0 && cleanMayContain.length === 0) return null;
+    ).filter(id => !cleanContains.includes(id));
 
     const renderIndividualAllergens = (ids: string[], type: "contains" | "mayContain") => {
       return ids.map((id, idx) => {
@@ -2143,6 +2712,12 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
         );
       });
     };
+
+    if (isStandard1169) {
+      return null;
+    }
+
+    if (cleanContains.length === 0 && cleanMayContain.length === 0) return null;
 
     return (
       <div
@@ -2434,28 +3009,17 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
     );
   };
 
-  const requirements = NUTRITION_LABELING_REQUIREMENTS.filter((req) =>
-    selectedNutrients.has(req.item_he),
-  ).sort((a, b) => a.priority - b.priority);
+  const allDisplayItems1145 = useMemo(() => {
+    return getDisplayItemsForStandard('1145', selectedNutrients);
+  }, [selectedNutrients]);
 
-  const extraNutrients = Array.from(selectedNutrients)
-    .filter(
-      (name) =>
-        !NUTRITION_LABELING_REQUIREMENTS.some((r) => r.item_he === name),
-    )
-    .map((name) => {
-      const nutrient = ALL_NUTRIENTS.find((n) => n.labelHe === name);
-      return {
-        item_he: name,
-        unit: nutrient?.unitHe || "",
-        is_child: false,
-        priority: 99,
-      };
-    });
+  const allDisplayItems1169 = useMemo(() => {
+    return getDisplayItemsForStandard('1169', selectedNutrients);
+  }, [selectedNutrients]);
 
-  const allDisplayItems = [...requirements, ...extraNutrients];
+  const allDisplayItems = activeStandard === '1169' ? allDisplayItems1169 : allDisplayItems1145;
 
-  const hasScenarioIngredients = ingredients?.some(ing => ing.isServingScenario) || false;
+  const hasScenarioIngredients = ingredients?.some(ing => ing.isServingScenario && !ing.isReplaced && ing.showOnLabel !== false) || false;
 
   const displayServingSizes = [
     {
@@ -2696,7 +3260,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
           const weightEl = document.createElement("div");
           weightEl.style.fontSize = `${fonts.info}mm`;
           weightEl.style.fontWeight = "bold";
-          weightEl.innerText = `תכולה: ${getDisplayNetWeight()} ${isLiquid ? 'מ"ל' : "גרם"}`;
+          weightEl.innerText = `תכולה: ${getNetWeightDisplayDetails().value} ${getNetWeightDisplayDetails().unitHe}`;
           panelDiv.appendChild(weightEl);
 
           // Red Symbols Section
@@ -2764,7 +3328,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
               recipeName,
             );
             const rawLabelIngredients = ingredients.filter(
-              (ing) => ing.showOnLabel !== false,
+              (ing) => ing.showOnLabel !== false && !ing.isReplaced,
             );
             const labelIngredients = mergeIngredientsByOriginalName(rawLabelIngredients);
 
@@ -2805,22 +3369,24 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                   ing.showQidOnLabel !== undefined
                     ? ing.showQidOnLabel
                     : isIngredientInProductName
-                      ? namesToCheck.some(name => isIngredientInProductName(name))
+                      ? namesToCheck.some(name => isIngredientInProductName(name, undefined, ing.originalName))
                       : false;
                 const qidPct = Math.round((ing.weight / (totalWeight || 1)) * 100);
                 const qidValue = needsQid ? ` (${qidPct}%)` : "";
 
+                const cleanName = getCleanLabelIngredientName(ing, foods);
+
                 let subText = "";
-                if (ing.subIngredients && ing.subIngredients.length > 0) {
-                  subText = ` (${formatSubIngredientsHtml(ing.subIngredients, allergenUsage, isIngredientInProductName, containsAllergens, ing.nameHe)})`;
+                if (!ing.labelDisplayDescription && ing.subIngredients && ing.subIngredients.length > 0) {
+                  subText = ` (${formatSubIngredientsPlain(ing.subIngredients, allergenUsage, isIngredientInProductName, containsAllergens, ing.nameHe)})`;
                 }
 
-                const boldedName = isAllergen
-                  ? `<b style="font-weight:900">${ing.nameHe}</b>`
-                  : ing.nameHe;
+                const effectiveQidValue = ing.labelDisplayDescription && ing.labelDisplayDescription.trim()
+                  ? (ing.showQidOnLabel === true && !cleanName.includes(`${qidPct}%`) ? qidValue : "")
+                  : qidValue;
 
                 processedGroups.push({
-                  text: `${boldedName}${qidValue}${subText}`,
+                  text: `${cleanName.trim()}${effectiveQidValue}${subText}`,
                   isAllergen,
                   weight: ing.weight,
                 });
@@ -2829,29 +3395,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
 
             Object.entries(additiveGroups).forEach(([role, group]) => {
               const names = group
-                .map((ing) => {
-                  const fullFormatted = formatAdditiveName(
-                    ing.nameHe,
-                    ing.eNumber,
-                  );
-                  const isAllergen =
-                    containsAllergens.includes(ing.foodId || "") ||
-                    containsAllergens.includes(ing.nameHe) ||
-                    resolvedContainsLocal.includes(ing.foodId || "") ||
-                    allergens.some((a) => {
-                      if (!resolvedContainsLocal.includes(a.id!)) return false;
-                      const usage = allergenUsage[a.id!];
-                      return (
-                        usage?.contains.has(ing.nameHe) ||
-                        usage?.contains.has(
-                          ing.nameHe.replace(/\s*\(\d+(\.\d+)?%\)/, ""),
-                        )
-                      );
-                    });
-                  return isAllergen
-                    ? `<b style="font-weight:900">${fullFormatted}</b>`
-                    : fullFormatted;
-                })
+                .map((ing) => formatAdditiveName(ing.nameHe, ing.eNumber).trim())
                 .join(", ");
 
               const isAnyAllergen = group.some(
@@ -2886,17 +3430,51 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
             const displayItems = processedGroups.sort(
               (a, b) => b.weight - a.weight,
             );
-            const ingContent = displayItems.map((item) => item.text).join(", ");
+
+            const isStandard1169 = activeStandard === '1169';
+            const cleanContains = resolveLabelAllergenIds(
+              containsAllergens,
+              recipeName,
+            );
+            const cleanMayContain = resolveLabelAllergenIds(
+              mayContainAllergens,
+              recipeName,
+            ).filter(id => !cleanContains.includes(id));
+
+            const allergenKeywordsForContains = isStandard1169
+              ? getAllergenKeywordsForContains(cleanContains, allergens)
+              : [];
+
+            const ingContent = isStandard1169
+              ? displayItems.map((item) => highlightAllergensInHtmlString(item.text.trim(), allergenKeywordsForContains)).join(", ") + "."
+              : displayItems.map((item) => escapeHtml(item.text.trim())).join(", ") + ".";
 
             let html = `<strong>רכיבים:</strong> ${ingContent}`;
             if (isArabicEnabled) {
-              html += `<div style="direction:ltr; text-align:right; margin-top:0.5mm"><strong>المكونات:</strong> ${ingredients.map((ing) => ing.nameEn || ing.nameHe).join(", ")}</div>`;
+              html += `<div style="direction:ltr; text-align:right; margin-top:0.5mm"><strong>المكونات:</strong> ${labelIngredients.map((ing) => escapeHtml((ing as any).nameEn || ing.nameHe)).join(", ")}</div>`;
             }
+
+            if (isStandard1169 && isPrintAllergensEnabled && (cleanContains.length > 0 || cleanMayContain.length > 0)) {
+              if (cleanMayContain.length > 0) {
+                const names = cleanMayContain
+                  .map((id) => `<strong style="font-weight: bold;">${escapeHtml(getAllergenDisplayNameHe(id, allergens))}</strong>`)
+                  .join(", ");
+                html += `<div style="margin-top: 1mm;"><span>עלול להכיל: </span>${names}.</div>`;
+                if (isArabicEnabled) {
+                  const namesAr = cleanMayContain
+                    .map((id) => `<strong style="font-weight: bold;">${escapeHtml(getAllergenDisplayNameAr(id, allergens))}</strong>`)
+                    .join(", ");
+                  html += `<div style="direction:ltr; text-align:right; margin-top:0.3mm"><span>قد يحتوي: </span>${namesAr}.</div>`;
+                }
+              }
+              html += `<div style="margin-top: 0.5mm;">! ראה אלרגנים בכתב מודגש${isArabicEnabled ? ' / انظر المواد المسببة للحساسية بخط عريض' : ''}</div>`;
+            }
+
             ingSection.innerHTML = html;
             panelDiv.appendChild(ingSection);
           }
 
-          // Allergens Box
+          // Allergens Box (Standard 1145 only)
           const cleanContains = resolveLabelAllergenIds(
             containsAllergens,
             recipeName,
@@ -2904,42 +3482,41 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
           const cleanMayContain = resolveLabelAllergenIds(
             mayContainAllergens,
             recipeName,
-          );
+          ).filter(id => !cleanContains.includes(id));
 
-          if (
-            isPrintAllergensEnabled &&
-            (cleanContains.length > 0 || cleanMayContain.length > 0)
-          ) {
-            const alBox = document.createElement("div");
-            alBox.style.fontSize = `${fonts.ingredients}mm`;
-            alBox.style.border = "0.3mm solid black";
-            alBox.style.padding = "1mm";
-            alBox.style.marginBottom = "2.5mm";
-            if (cleanContains.length > 0) {
-              const names = cleanContains
-                .map((id) => getAllergenDisplayNameHe(id, allergens))
-                .join(", ");
-              alBox.innerHTML += `<div><b style="font-weight:900">מכיל:</b> ${names}</div>`;
-              if (isArabicEnabled) {
-                const namesAr = cleanContains
-                  .map((id) => getAllergenDisplayNameAr(id, allergens))
+          if (isPrintAllergensEnabled && activeStandard !== '1169') {
+            if (cleanContains.length > 0 || cleanMayContain.length > 0) {
+              const alBox = document.createElement("div");
+              alBox.style.fontSize = `${fonts.ingredients}mm`;
+              alBox.style.border = "0.3mm solid black";
+              alBox.style.padding = "1mm";
+              alBox.style.marginBottom = "2.5mm";
+              if (cleanContains.length > 0) {
+                const names = cleanContains
+                  .map((id) => escapeHtml(getAllergenDisplayNameHe(id, allergens)))
                   .join(", ");
-                alBox.innerHTML += `<div style="direction:ltr; text-align:right"><b>يحتوي:</b> ${namesAr}</div>`;
+                alBox.innerHTML += `<div><b style="font-weight:900">מכיל:</b> ${names}</div>`;
+                if (isArabicEnabled) {
+                  const namesAr = cleanContains
+                    .map((id) => escapeHtml(getAllergenDisplayNameAr(id, allergens)))
+                    .join(", ");
+                  alBox.innerHTML += `<div style="direction:ltr; text-align:right"><b>يحتوي:</b> ${namesAr}</div>`;
+                }
               }
-            }
-            if (cleanMayContain.length > 0) {
-              const names = cleanMayContain
-                .map((id) => getAllergenDisplayNameHe(id, allergens))
-                .join(", ");
-              alBox.innerHTML += `<div><b style="font-weight:900">עלול להכיל:</b> ${names}</div>`;
-              if (isArabicEnabled) {
-                const namesAr = cleanMayContain
-                  .map((id) => getAllergenDisplayNameAr(id, allergens))
+              if (cleanMayContain.length > 0) {
+                const names = cleanMayContain
+                  .map((id) => escapeHtml(getAllergenDisplayNameHe(id, allergens)))
                   .join(", ");
-                alBox.innerHTML += `<div style="direction:ltr; text-align:right"><b>قد يحتوي:</b> ${namesAr}</div>`;
+                alBox.innerHTML += `<div><b style="font-weight:900">עלול להכיל:</b> ${names}</div>`;
+                if (isArabicEnabled) {
+                  const namesAr = cleanMayContain
+                    .map((id) => escapeHtml(getAllergenDisplayNameAr(id, allergens)))
+                    .join(", ");
+                  alBox.innerHTML += `<div style="direction:ltr; text-align:right"><b>قد يحتوي:</b> ${namesAr}</div>`;
+                }
               }
+              panelDiv.appendChild(alBox);
             }
-            panelDiv.appendChild(alBox);
           }
 
           // 3. Nutrition Information (Table or Linear)
@@ -2952,14 +3529,16 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
               linearNut.style.padding = "1mm";
               linearNut.style.marginBottom = "2.5mm";
               linearNut.style.lineHeight = "1.2";
-              const nutStrings = mandatoryNutrientsList.map((n) => {
-                const req = NUTRITION_LABELING_REQUIREMENTS.find(
-                  (r) => r.item_he === n.item_he,
-                );
-                const val = req ? getLabelValue(req, 100) : "0";
-                return `${n.labelHe} (${n.unitHe}) ${val}`;
+              const titlePrefix = activeStandard === '1169' ? 'מידע תזונתי' : 'סימון תזונתי';
+              const nutStrings = allDisplayItems.map((n) => {
+                let val = getLabelValue(n, 100);
+                if (activeStandard === '1169' && val !== "-") {
+                  val = formatStandardNutrientValue('1169', n.item_he, val, isArabicEnabled) || val;
+                }
+                const unitHe = translateUnit(n.unit);
+                return `${escapeHtml(formatNutrientNameWithUnit(n.item_he, unitHe))} ${escapeHtml(val)}`;
               });
-              linearNut.innerHTML = `<strong>סימון תזונתי ל-100 גרם:</strong> ${nutStrings.join("; ")}`;
+              linearNut.innerHTML = `<strong>${titlePrefix} ל-100 ${isLiquid ? 'מ"ל' : 'גרם'}:</strong> ${nutStrings.join("; ")}`;
               panelDiv.appendChild(linearNut);
             } else {
               // Table Format
@@ -2969,16 +3548,18 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
               table.style.borderCollapse = "collapse";
               table.style.marginBottom = "2.5mm";
               table.style.border = "0.2mm solid black";
-              table.innerHTML = `<tr style="border-bottom:0.3mm solid black; background:#f5f5f5;"><th style="text-align:right; padding:0.5mm">סימון תזונתי ${isArabicEnabled ? "/ القيمة الغذائية" : ""}</th><th style="padding:0.5mm">ל-100 גרם</th></tr>`;
+              const titlePrefix = activeStandard === '1169' ? 'מידע תזונתי' : 'סימון תזונתי';
+              table.innerHTML = `<tr style="border-bottom:0.3mm solid black; background:#f5f5f5;"><th style="text-align:right; padding:0.5mm">${titlePrefix} ${isArabicEnabled ? (activeStandard === '1169' ? "/ المعلومات الغذائية" : "/ القيمة الغذائية") : ""}</th><th style="padding:0.5mm">ל-100 ${isLiquid ? 'מ"ל' : 'גרם'}</th></tr>`;
 
-              mandatoryNutrientsList.forEach((n) => {
-                const req = NUTRITION_LABELING_REQUIREMENTS.find(
-                  (r) => r.item_he === n.item_he,
-                );
-                const val = req ? getLabelValue(req, 100) : "0";
+              allDisplayItems.forEach((n) => {
+                let val = getLabelValue(n, 100);
+                if (activeStandard === '1169' && val !== "-") {
+                  val = formatStandardNutrientValue('1169', n.item_he, val, isArabicEnabled) || val;
+                }
+                const unitHe = translateUnit(n.unit);
                 const tr = document.createElement("tr");
                 tr.style.borderBottom = "0.1mm solid #eee";
-                tr.innerHTML = `<td style="padding:0.3mm">${n.labelHe} (${n.unitHe})</td><td style="text-align:center">${val || "0"}</td>`;
+                tr.innerHTML = `<td style="padding:0.3mm">${n.is_child ? '&nbsp;&nbsp;מתוכם: ' : ''}${escapeHtml(formatNutrientNameWithUnit(n.item_he, unitHe))}</td><td style="text-align:center">${escapeHtml(val || "0")}</td>`;
                 table.appendChild(tr);
               });
               panelDiv.appendChild(table);
@@ -2991,7 +3572,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
             decsEl.style.fontSize = `${fonts.ingredients * 0.9}mm`;
             decsEl.style.marginBottom = "2.5mm";
             const text = activeDeclarations
-              .map((id) => declarations.find((d) => d.id === id)?.text || id)
+              .map((id) => escapeHtml(declarations.find((d) => d.id === id)?.text || id))
               .join(", ");
             decsEl.innerHTML = `<strong>הצהרות:</strong> ${text}`;
             panelDiv.appendChild(decsEl);
@@ -3234,22 +3815,39 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
           }
           <div style="font-size: 9.5pt; font-weight: bold; margin-top: 2mm; color: black;">
             ${(isArabicEnabled || isArabicEnabledProp)
-              ? `תכולה נטו / الوزن الصافي: ${getDisplayNetWeight()} ${isLiquid ? 'מ"ל / مل' : "גרם / غرام"}`
-              : `תכולה נטו: ${getDisplayNetWeight()} ${isLiquid ? 'מ"ל' : "גרם"}`}
+              ? getNetWeightDisplayDetails().textBi
+              : getNetWeightDisplayDetails().textHe}
           </div>
         </div>
       `;
 
       // 2. Ingredients & allergen lists
+      const isStandard1169 = activeStandard === '1169';
+      const cleanContains = resolveLabelAllergenIds(
+        containsAllergens || [],
+        recipeName,
+      );
+      const cleanMayContain = resolveLabelAllergenIds(
+        mayContainAllergens || [],
+        recipeName,
+      ).filter(id => !cleanContains.includes(id));
+
+      const allergenKeywordsForContains = isStandard1169
+        ? getAllergenKeywordsForContains(cleanContains, allergens)
+        : [];
+
       let ingredientsContent = "";
-      if (ingredients && ingredients.length > 0 && isPrintIngredientsEnabled) {
-        const ingredientsText = ingredients
+      const activeThermalIngredients = (ingredients || []).filter(
+        (ing) => ing.showOnLabel !== false && !ing.isReplaced && !ing.isServingScenario
+      );
+      if (activeThermalIngredients.length > 0 && isPrintIngredientsEnabled) {
+        const ingredientsText = activeThermalIngredients
           .map((ing, idx) => {
             // Check if this ingredient contains any of the selected "contains" allergens
             const isAllergen =
               allergens &&
               allergens.some((a) => {
-                if (!containsAllergens || !containsAllergens.includes(a.id!))
+                if (!cleanContains.includes(a.id!))
                   return false;
                 const usage = allergenUsage?.[a.id!];
                 return usage?.contains.has(ing.nameHe);
@@ -3260,48 +3858,75 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
               ing.showQidOnLabel !== undefined
                 ? ing.showQidOnLabel
                 : isIngredientInProductName
-                  ? isIngredientInProductName(ing.nameHe)
+                  ? isIngredientInProductName(ing.nameHe, undefined, ing.originalName)
                   : false;
             const qidValue = isQidNeeded ? ` (${qidPct}%)` : "";
+            const cleanName = getCleanLabelIngredientName(ing, foods);
+            const rawText = ing.labelDisplayDescription && ing.labelDisplayDescription.trim()
+              ? `${cleanName}${ing.showQidOnLabel === true && !cleanName.includes(`${qidPct}%`) ? qidValue : ""}`
+              : `${cleanName}${qidValue}`;
+            const separator = idx < activeThermalIngredients.length - 1 ? ", " : ".";
 
-            return `<span style="font-weight: ${isAllergen ? "bold" : "normal"}">${ing.nameHe}${qidValue}${idx < ingredients.length - 1 ? ", " : "."}</span>`;
+            if (isStandard1169) {
+              const formatted = highlightAllergensInHtmlString(rawText, allergenKeywordsForContains);
+              return `<span>${formatted}${separator}</span>`;
+            }
+
+            return `<span>${rawText}${separator}</span>`;
           })
           .join("");
 
         ingredientsContent += `
-          <div style="font-size: 7.5pt; line-height: 1.3; margin-bottom: 2mm; word-break: break-all;">
+          <div style="font-size: 7.5pt; line-height: 1.3; margin-bottom: 2mm; word-break: break-word;">
             <strong style="font-size: 8pt;">רכיבים:</strong> ${ingredientsText}
           </div>
         `;
+
+        if (isStandard1169 && isPrintAllergensEnabled && (cleanContains.length > 0 || cleanMayContain.length > 0)) {
+          let extra1169 = "";
+          if (cleanMayContain.length > 0) {
+            const names = cleanMayContain
+              .map((id) => {
+                const allergen = allergens?.find((a) => a.id === id);
+                return `<strong style="font-weight: bold;">${allergen?.name_he || id}</strong>`;
+              })
+              .join(", ");
+            extra1169 += `<div style="margin-top: 1mm;"><span>עלול להכיל: </span>${names}.</div>`;
+          }
+          extra1169 += `<div style="margin-top: 0.5mm;">! ראה אלרגנים בכתב מודגש</div>`;
+          ingredientsContent += `
+            <div style="font-size: 7.5pt; line-height: 1.3; margin-bottom: 2mm; word-break: break-word;">
+              ${extra1169}
+            </div>
+          `;
+        }
       }
 
-      // Allergens
+      // Allergens (Standard 1145 only)
       let allergensContent = "";
-      if (
-        isPrintAllergensEnabled &&
-        ((containsAllergens && containsAllergens.length > 0) ||
-          (mayContainAllergens && mayContainAllergens.length > 0))
-      ) {
-        allergensContent += `<div style="font-size: 7.5pt; line-height: 1.3; margin-bottom: 2mm; border-top: 0.1mm solid #000; padding-top: 1mm;">`;
-        if (containsAllergens && containsAllergens.length > 0) {
-          const names = containsAllergens
-            .map((id) => {
-              const allergen = allergens?.find((a) => a.id === id);
-              return allergen?.name_he || id;
-            })
-            .join(", ");
-          allergensContent += `<div><strong>מכיל:</strong> ${names}.</div>`;
+      if (isPrintAllergensEnabled && !isStandard1169) {
+        if (cleanContains.length > 0 || cleanMayContain.length > 0) {
+          allergensContent += `<div style="font-size: 7.5pt; line-height: 1.3; margin-bottom: 2mm; border-top: 0.1mm solid #000; padding-top: 1mm;">`;
+          if (cleanContains.length > 0) {
+            const names = cleanContains
+              .map((id) => {
+                const allergen = allergens?.find((a) => a.id === id);
+                return allergen?.name_he || id;
+              })
+              .join(", ");
+            allergensContent += `<div><strong>מכיל:</strong> ${names}.</div>`;
+          }
+          if (cleanMayContain.length > 0) {
+            const names = cleanMayContain
+              .map((id) => {
+                const allergen = allergens?.find((a) => a.id === id);
+                return allergen?.name_he || id;
+              })
+              .join(", ");
+            allergensContent += `<div style="margin-top: 0.5mm;"><strong>עלול להכיל:</strong> ${names}.</div>`;
+          }
+          allergensContent += `</div>`;
         }
-        if (mayContainAllergens && mayContainAllergens.length > 0) {
-          const names = mayContainAllergens
-            .map((id) => {
-              const allergen = allergens?.find((a) => a.id === id);
-              return allergen?.name_he || id;
-            })
-            .join(", ");
-          allergensContent += `<div style="margin-top: 0.5mm;"><strong>עלול להכיל:</strong> ${names}.</div>`;
-        }
-        allergensContent += `</div>`;
       }
 
       const topSectionHtml = `
@@ -3340,10 +3965,10 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
             }
 
             return `
-            <tr style="border-bottom: 0.1mm solid black; font-weight: ${req.is_child ? "normal" : "bold"}; font-size: 7.5pt;">
-              <td style="padding: 0.5mm 1mm; text-align: right; display: flex; flex-direction: column; padding-right: ${indent !== "0" ? "3mm" : "1mm"}">
+            <tr style="border-bottom: 0.1mm solid black; font-weight: normal; font-size: 7.5pt;">
+              <td style="padding: 0.5mm 1mm; text-align: right; display: flex; flex-direction: column; font-weight: normal; padding-right: ${indent !== "0" ? "3mm" : "1mm"}">
                 ${prefix ? `<span style="font-weight: bold; font-size: 7.5pt; margin-bottom: 0.5mm;">${prefix}</span>` : ""}
-                <span>${req.item_he}${unitHe ? ` (${unitHe})` : ""}</span>
+                <span style="font-weight: normal;">${formatNutrientNameWithUnit(req.item_he, unitHe)}</span>
               </td>
               <td style="padding: 0.5mm 1mm; text-align: center; border-left: 0.1mm solid black;">
                 ${val100}
@@ -3356,8 +3981,8 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
         nutritionTableHtml = `
           <div style="border: 0.3mm solid black; margin-bottom: 2mm;">
             <div style="background-color: #f0f0f0; font-size: 7.5pt; font-weight: bold; text-align: center; padding: 0.8mm; border-bottom: 0.3mm solid black;">
-              סימון תזונתי ב-100 גרם מזון
-              ${isArabicEnabledProp ? '<br/><span style="font-size: 6.5pt; font-weight: normal;">بطاقة المعلومات الغذائية في 100 غرام</span>' : ""}
+              סימון תזונתי ב-100 ${isLiquid ? 'מ"ל' : 'גרם'} מזון
+              ${isArabicEnabledProp ? `<br/><span style="font-size: 6.5pt; font-weight: normal;">بطاقة المعلومات الغذائية في 100 ${isLiquid ? 'مل' : 'غرام'}</span>` : ""}
             </div>
             <table style="width: 100%; border-collapse: collapse; font-size: 7.5pt;">
               <tbody>
@@ -3538,7 +4163,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
       if (configDeclarationsList.length > 0) {
         otherDeclarationsHtml = `
           <div style="font-size: 7pt; line-height: 1.2; margin-bottom: 1.5mm;">
-            <strong>הצהרות נוספות:</strong> ${configDeclarationsList.join(", ")}
+            <strong>הצהרות נוספות:</strong> ${configDeclarationsList.map(escapeHtml).join(", ")}
           </div>
         `;
       }
@@ -3733,15 +4358,21 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
 
   const renderInteractiveSvgLabel = () => {
     return renderSvgLabelFromProps({
+      standard: (activeStandard === '1169' ? '1169' : '1145') as NutritionStandard,
       flatDims,
       recipeName,
+      foodName: foodName || '',
+      showCommercialNameOnLabel,
+      showFoodNameOnLabel,
       arabicName,
       isArabicEnabled,
-      netWeight,
+      netWeight: effectivePackageNetWeight !== undefined ? effectivePackageNetWeight : (netWeight || totalWeight),
       totalWeight,
       isLiquid,
+      packageNetWeightUnit: currentNetUnit,
       isPrintIngredientsEnabled,
       ingredients,
+      foods,
       isIngredientInProductName,
       allergenUsage,
       containsAllergens,
@@ -4107,7 +4738,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
       height: number,
     ) => {
       if (!svgStr) return "";
-      let cleaned = svgStr
+      return sanitizeSvgMarkup(svgStr)
         .replace(
           /width="[^"]*"|width='[^']*'/g,
           `width="${width}"`,
@@ -4116,7 +4747,6 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
           /height="[^"]*"|height='[^']*'/g,
           `height="${height}"`,
         );
-      return cleaned;
     };
 
     const rawSvg = (
@@ -4158,16 +4788,30 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
         />
 
         {/* Product Title */}
-        <text
-          x={baseWidth / 2}
-          y={headerTitleY}
-          textAnchor="middle"
-          fontSize="20.8"
-          fontWeight="700"
-          fill="#000000"
-        >
-          {recipeName}
-        </text>
+        {showCommercialNameOnLabel && recipeName && (
+          <text
+            x={baseWidth / 2}
+            y={headerTitleY}
+            textAnchor="middle"
+            fontSize="20.8"
+            fontWeight="700"
+            fill="#000000"
+          >
+            {recipeName}
+          </text>
+        )}
+        {showFoodNameOnLabel && foodName && (
+          <text
+            x={baseWidth / 2}
+            y={showCommercialNameOnLabel && recipeName ? headerTitleY + 16 : headerTitleY}
+            textAnchor="middle"
+            fontSize={showCommercialNameOnLabel && recipeName ? "14" : "20.8"}
+            fontWeight={showCommercialNameOnLabel && recipeName ? "600" : "700"}
+            fill={showCommercialNameOnLabel && recipeName ? "#333333" : "#000000"}
+          >
+            {foodName}
+          </text>
+        )}
 
         {/* Arabic Name if enabled */}
         {isArabicEnabled && arabicName && (
@@ -4193,8 +4837,8 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
           fill="#333333"
         >
           {isArabicEnabled
-            ? `תכולה נטו / الوزن الصافي: ${getDisplayNetWeight()} ${isLiquid ? 'מ"ל / مل' : "גרם / غرام"}`
-            : `תכולה נטו: ${getDisplayNetWeight()} ${isLiquid ? 'מ"ל' : "גרם"}`}
+            ? getNetWeightDisplayDetails().textBi
+            : getNetWeightDisplayDetails().textHe}
         </text>
 
         {/* Header Separator Line */}
@@ -4353,9 +4997,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
               );
               const labelAr = nutrient?.labelAr;
               const unitHe = translateUnit(req.unit);
-              const labelHeStr = String(req.item_he).includes(`(${unitHe})`)
-                ? String(req.item_he)
-                : `${req.item_he}${unitHe ? ` (${unitHe})` : ""}`;
+              const labelHeStr = formatNutrientNameWithUnit(req.item_he, unitHe);
               const isChild = req.is_child;
               const isZebra = rIdx % 2 === 0;
 
@@ -4390,7 +5032,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                     y={rowMidY + (isArabicEnabled && labelAr ? -3 : 4)}
                     textAnchor="end"
                     fontSize="11.3"
-                    fontWeight={isChild ? "400" : "700"}
+                    fontWeight="400"
                     fill={isChild ? "#444444" : "#000000"}
                   >
                     {isChild ? ` - ${labelHeStr}` : labelHeStr}
@@ -4403,12 +5045,14 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                       y={rowMidY + 8}
                       textAnchor="end"
                       fontSize="8.5"
-                      fontWeight="700"
+                      fontWeight="400"
                       fill="#666666"
                     >
-                      {isChild
-                        ? ` - ${labelAr} ${nutrient?.unitAr ? `(${nutrient.unitAr})` : ""}`
-                        : `${labelAr} ${nutrient?.unitAr ? `(${nutrient.unitAr})` : ""}`}
+                      {(() => {
+                        const arUnit = formatNutrientArabicUnit(req.item_he, nutrient?.unitAr, unitHe);
+                        const arUnitStr = arUnit ? ` ${arUnit}` : "";
+                        return isChild ? ` - ${labelAr}${arUnitStr}` : `${labelAr}${arUnitStr}`;
+                      })()}
                     </text>
                   )}
 
@@ -4777,6 +5421,10 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
         backgroundColor: "#ffffff",
         logging: false,
         onclone: (clonedDoc) => {
+          clonedDoc.querySelectorAll('.no-print, .export-hide-pdf, [data-export-hide="true"]').forEach((el) => {
+            el.remove();
+          });
+
           // Sanitizer style injection inside html2canvas to ensure oklch fallback safely
           const styleOverride = clonedDoc.createElement("style");
           styleOverride.textContent = `
@@ -4787,6 +5435,9 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
               --card-foreground: #0f172a !important;
               --border: #e2e8f0 !important;
               --input: #e2e8f0 !important;
+            }
+            .no-print, .export-hide-pdf, [data-export-hide="true"] {
+              display: none !important;
             }
           `;
           clonedDoc.head.appendChild(styleOverride);
@@ -4838,6 +5489,16 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
         backgroundColor: "#ffffff",
         logging: false,
         onclone: (clonedDoc) => {
+          // Remove elements marked as no-print, export-hide-pdf, or data-export-hide
+          clonedDoc.querySelectorAll('.no-print, .export-hide-pdf, [data-export-hide="true"]').forEach((el) => {
+            el.remove();
+          });
+          // Reveal elements marked for PDF export only
+          clonedDoc.querySelectorAll('.export-show-pdf, [data-export-show="true"]').forEach((el) => {
+            el.classList.remove('hidden');
+            (el as HTMLElement).style.display = 'block';
+          });
+
           // Comprehensive override of oklch-based Tailwind base vars so computed styles fallback safely
           const styleOverride = clonedDoc.createElement("style");
           styleOverride.textContent = `
@@ -4848,6 +5509,9 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
               --card-foreground: #0f172a !important;
               --border: #e2e8f0 !important;
               --input: #e2e8f0 !important;
+            }
+            .no-print, .export-hide-pdf, [data-export-hide="true"] {
+              display: none !important;
             }
           `;
           clonedDoc.head.appendChild(styleOverride);
@@ -4946,19 +5610,25 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
             ing.showQidOnLabel !== undefined
               ? ing.showQidOnLabel
               : isIngredientInProductName
-                ? namesToCheck.some(name => isIngredientInProductName(name))
+                ? namesToCheck.some(name => isIngredientInProductName(name, undefined, ing.originalName))
                 : false;
           const qidPct = Math.round((ing.weight / (totalWeight || 1)) * 100);
           const qidValue = needsQid ? ` (${qidPct}%)` : "";
 
+          const cleanName = getCleanLabelIngredientName(ing, foods);
+
           let subText = "";
-          if (ing.subIngredients && ing.subIngredients.length > 0) {
+          if (!ing.labelDisplayDescription && ing.subIngredients && ing.subIngredients.length > 0) {
             subText = ` (${formatSubIngredientsPlain(ing.subIngredients, allergenUsage, isIngredientInProductName, containsAllergens, ing.nameHe)})`;
           }
 
+          const displayLabelText = ing.labelDisplayDescription && ing.labelDisplayDescription.trim()
+            ? `${cleanName}${ing.showQidOnLabel === true && !cleanName.includes(`${qidPct}%`) ? qidValue : ""}`
+            : `${cleanName}${qidValue}${subText}`;
+
           processedGroups.push({
             id: ing.instanceId,
-            text: `${ing.nameHe}${qidValue}${subText}`,
+            text: displayLabelText,
             isAllergen,
             weight: ing.weight,
             isAdditiveGroup: false,
@@ -4969,7 +5639,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
 
       Object.entries(additiveGroups).forEach(([role, group], idx) => {
         const names = group
-          .map((ing) => formatAdditiveName(ing.nameHe, ing.eNumber))
+          .map((ing) => formatAdditiveName(ing.nameHe, ing.eNumber).trim())
           .join(", ");
 
         const isAnyAllergen = group.some((ing) =>
@@ -5001,12 +5671,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
         .filter((item) => !item.isServingScenario)
         .sort((a, b) => b.weight - a.weight);
 
-      const ingredientsHtmlString = standardItems
-        .map((item, idx) => {
-          return `<span style="font-weight: ${item.isAllergen ? "bold" : "normal"}">${item.text}</span>${idx < standardItems.length - 1 ? ", " : "."}`;
-        })
-        .join("");
-
+      const isStandard1169 = activeStandard === '1169';
       const cleanContains = resolveLabelAllergenIds(
         containsAllergens,
         recipeName,
@@ -5014,7 +5679,11 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
       const cleanMayContain = resolveLabelAllergenIds(
         mayContainAllergens,
         recipeName,
-      );
+      ).filter(id => !cleanContains.includes(id));
+
+      const allergenKeywordsForContains = isStandard1169
+        ? getAllergenKeywordsForContains(cleanContains, allergens)
+        : [];
 
       const containsAllergensNames = cleanContains
         .map((id) => getAllergenDisplayNameHe(id, allergens))
@@ -5030,9 +5699,36 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
         .map((id) => getAllergenDisplayNameAr(id, allergens))
         .join(", ");
 
-      // ALWAYS generate allergen warnings inside standard regulatory PDF if enabled
+      let ingredientsHtmlString = standardItems
+        .map((item, idx) => {
+          const cleanText = item.text.trim();
+          const separator = idx < standardItems.length - 1 ? ", " : ".";
+          if (isStandard1169) {
+            return `<span>${highlightAllergensInHtmlString(cleanText, allergenKeywordsForContains)}${separator}</span>`;
+          }
+          return `<span>${cleanText}${separator}</span>`;
+        })
+        .join("");
+
+      if (isStandard1169 && isPrintAllergensEnabled && (cleanContains.length > 0 || cleanMayContain.length > 0)) {
+        if (cleanMayContain.length > 0) {
+          const boldMayContainHe = cleanMayContain
+            .map((id) => `<strong style="font-weight: bold;">${getAllergenDisplayNameHe(id, allergens)}</strong>`)
+            .join(", ");
+          ingredientsHtmlString += `<div style="margin-top: 1mm;"><span>עלול להכיל: </span>${boldMayContainHe}.</div>`;
+          if (isArabicEnabled && mayContainAllergensNamesAr) {
+            const boldMayContainAr = cleanMayContain
+              .map((id) => `<strong style="font-weight: bold;">${getAllergenDisplayNameAr(id, allergens)}</strong>`)
+              .join(", ");
+            ingredientsHtmlString += `<div style="direction:ltr; text-align:right; margin-top: 0.5mm;"><span>قد يحتوي: </span>${boldMayContainAr}.</div>`;
+          }
+        }
+        ingredientsHtmlString += `<div style="margin-top: 0.8mm;">! ראה אלרגנים בכתב מודגש${isArabicEnabled ? " / انظر المواد المسببة للحساسية بخط عريض" : ""}</div>`;
+      }
+
+      // ALWAYS generate allergen warnings inside standard regulatory PDF if enabled (Standard 1145 only)
       let allergensHtml = "";
-      if (isPrintAllergensEnabled) {
+      if (isPrintAllergensEnabled && !isStandard1169) {
         const parts = [];
         if (cleanContains.length > 0 && containsAllergensNames) {
           if (isArabicEnabled && containsAllergensNamesAr) {
@@ -5150,7 +5846,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
 
       if (hasIngredientsToPrint || hasAllergensToPrint) {
         ingredientsAndAllergensBox = `
-          <div class="ingredients-container" style="border: 2.5px solid #000; padding: ${2.5 * compScale}mm ${3.5 * compScale}mm; border-radius: 4px; margin-bottom: ${3.5 * compScale}mm; font-size: ${Math.max(7.5, Math.round(9 * compScale))}pt; line-height: 1.35; background-color: #ffffff; word-break: break-all;">
+          <div class="ingredients-container" style="border: 2.5px solid #000; padding: ${2.5 * compScale}mm ${3.5 * compScale}mm; border-radius: 4px; margin-bottom: ${3.5 * compScale}mm; font-size: ${Math.max(7.5, Math.round(9 * compScale))}pt; line-height: 1.35; background-color: #ffffff; word-break: break-word;">
             ${
               hasIngredientsToPrint
                 ? `
@@ -5177,7 +5873,9 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
         .map((req, printIdx) => {
           const unitHe = translateUnit(req.unit);
           const nutrient = ALL_NUTRIENTS.find((n) => n.labelHe === req.item_he);
-          const labelAr = nutrient?.labelAr || "";
+          const labelAr = (activeStandard === '1169' && STANDARD_1169_ARABIC_LABELS[req.item_he])
+            ? STANDARD_1169_ARABIC_LABELS[req.item_he]
+            : (nutrient?.labelAr || "");
 
           let extraSubHeaderRow = "";
           if (req.is_child) {
@@ -5226,28 +5924,31 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
 
           const colNameStyle = req.is_child
             ? `padding-right: ${Math.min(20, Math.max(10, Math.round(20 * compScale)))}px; font-weight: normal;`
-            : `font-weight: bold; font-size: ${Math.max(8, Math.round(9.5 * compScale))}pt;`;
+            : `font-weight: normal; font-size: ${Math.max(8, Math.round(9.5 * compScale))}pt;`;
 
           const cellValues = displayServingSizes
             .map((colItem) => {
-              const val =
+              let val =
                 getLabelValue(req as LabelRequirement, colItem.size, colItem.id) || "-";
+              if (activeStandard === '1169' && val !== "-") {
+                val = formatStandardNutrientValue('1169', req.item_he, val, isArabicEnabled) || val;
+              }
               const isBold = colItem.size === 100 && colItem.isAutomatic;
               return `<td class="col-val" style="border-bottom: 1px solid #ddd; ${req.is_child ? "" : "border-bottom: 1.5px solid #000;"} border-right: 1px solid #ddd; padding: ${Math.max(2, Math.round(4 * compScale))}px ${Math.max(3, Math.round(6 * compScale))}px; font-size: ${Math.max(7.5, Math.round(9 * compScale))}pt; text-align: center; ${isBold ? "font-weight: bold; background-color: #ffffff;" : ""}">${val}</td>`;
             })
             .join("");
 
           const rowHtml = `
-          <tr class="${req.is_child ? "row-child" : "row-bold"}" style="${req.is_child ? "background-color: #ffffff;" : "background-color: #ffffff;"}">
-            <td class="col-name" style="border-bottom: 1px solid #ddd; ${req.is_child ? "" : "border-bottom: 1.5px solid #000;"} padding: ${Math.max(2, Math.round(4 * compScale))}px ${Math.max(3, Math.round(6 * compScale))}px; font-size: ${Math.max(7.5, Math.round(9 * compScale))}pt; text-align: right; line-height: 1.3; ${colNameStyle}">
+          <tr class="${req.is_child ? "row-child" : "row-bold"}" style="background-color: #ffffff; font-weight: normal;">
+            <td class="col-name" style="border-bottom: 1px solid #ddd; ${req.is_child ? "" : "border-bottom: 1.5px solid #000;"} padding: ${Math.max(2, Math.round(4 * compScale))}px ${Math.max(3, Math.round(6 * compScale))}px; font-size: ${Math.max(7.5, Math.round(9 * compScale))}pt; text-align: right; line-height: 1.3; font-weight: normal; ${colNameStyle}">
               <div style="display: block;">
-                <span>${req.item_he}${unitHe ? ` (${unitHe})` : ""}</span>
+                <span style="font-weight: normal;">${formatNutrientNameWithUnit(req.item_he, unitHe)}</span>
               </div>
               ${
                 isArabicEnabled && labelAr
                   ? `
               <div style="font-size: ${Math.max(7, Math.round(8 * compScale))}pt; color: #555; font-family: 'Assistant', sans-serif; margin-top: 1px; line-height: 1.15; font-weight: normal;">
-                ${labelAr} ${nutrient?.unitAr ? `(${nutrient.unitAr})` : ""}
+                ${labelAr}${formatNutrientArabicUnit(req.item_he, nutrient?.unitAr, unitHe) ? ` ${formatNutrientArabicUnit(req.item_he, nutrient?.unitAr, unitHe)}` : ""}
               </div>
               `
                   : ""
@@ -5265,8 +5966,8 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
       const nutritionHeaders = displayServingSizes
         .map((colItem) => {
           const label =
-            typeof colItem === "number" ? `ל-100 גרם` : colItem.label;
-          const labelAr = typeof colItem === "number" ? "لكل ١٠٠ غرام" : "";
+            typeof colItem === "number" ? (isLiquid ? `ל-100 מ"ל` : `ל-100 גרם`) : colItem.label;
+          const labelAr = typeof colItem === "number" ? (isLiquid ? "لكل ١٠٠ مل" : "لكل ١٠٠ غرام") : "";
           return `
           <th class="col-val" style="width: ${colWidthPct}%; border-bottom: 3px solid #000000; border-right: 1px solid #ddd; padding: ${Math.max(2.5, Math.round(5 * compScale))}px ${Math.max(3.5, Math.round(6 * compScale))}px; font-size: ${Math.max(8, Math.round(9.5 * compScale))}pt; font-weight: 900; text-align: center; background-color: #ffffff; line-height: 1.3;">
             <div>${label}</div>
@@ -5606,7 +6307,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
       ) {
         preparationInstructionsHtml = `
           <div style="border-top: 1px dashed #cbd5e1; padding-top: ${2.5 * compScale}mm; margin-top: ${3.5 * compScale}mm; font-size: ${Math.max(7.5, Math.round(9 * compScale))}pt; line-height: 1.45; text-align: right; color: #1e293b; margin-bottom: ${3.5 * compScale}mm;">
-            <strong>הוראות שימוש:</strong> ${recipeDescription}
+            <strong>הוראות שימוש:</strong> ${escapeHtml(recipeDescription)}
           </div>
         `;
       }
@@ -5722,12 +6423,17 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
           <div style="display: table-row; height: auto;">
             <div style="display: table-cell; padding-bottom: ${4 * compScale}mm; vertical-align: top;">
               <div class="pdf-title-section">
-                <h1 class="pdf-product-title">${recipeName || "ללא שם"}</h1>
-                ${isArabicEnabled && arabicName ? `<h2 class="pdf-product-title-ar">${arabicName}</h2>` : ""}
+                ${showCommercialNameOnLabel && recipeName ? `<h1 class="pdf-product-title">${escapeHtml(recipeName)}</h1>` : ""}
+                ${showFoodNameOnLabel && foodName ? `
+                  <div class="pdf-food-title" style="font-size: ${showCommercialNameOnLabel && recipeName ? '12pt' : '18pt'}; font-weight: bold; color: ${showCommercialNameOnLabel && recipeName ? '#374151' : '#000000'}; margin-top: ${showCommercialNameOnLabel && recipeName ? '2px' : '0'}; margin-bottom: 5px;">
+                    ${escapeHtml(foodName)}
+                  </div>
+                ` : ""}
+                ${isArabicEnabled && arabicName ? `<h2 class="pdf-product-title-ar">${escapeHtml(arabicName)}</h2>` : ""}
                 <div class="pdf-net-weight">
-                  ${isArabicEnabled
-                    ? `תכולה נטו / המחتوى الصافي: ${getDisplayNetWeight()} ${isLiquid ? 'מ"ל / مل' : "גרם / غرام"}`
-                    : `תכולה נטו: ${getDisplayNetWeight()} ${isLiquid ? 'מ"ל' : "גרם"}`}
+                  ${escapeHtml(isArabicEnabled
+                    ? getNetWeightDisplayDetails().textBiMohtawa
+                    : getNetWeightDisplayDetails().textHe)}
                 </div>
               </div>
               
@@ -5742,8 +6448,8 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                 <thead>
                   <tr>
                     <th class="pdf-col-component" style="border-bottom: 3px solid #000000; padding: ${Math.max(3.5, Math.round(6 * compScale))}px ${Math.max(4.5, Math.round(8 * compScale))}px; font-size: ${Math.max(8, Math.round(9.5 * compScale))}pt; font-weight: 900; text-align: right; background-color: #ffffff; line-height: 1.3;">
-                      <div>סימון תזונתי</div>
-                      ${isArabicEnabled ? `<div style="font-size: ${Math.max(7, Math.round(8 * compScale))}pt; color: #475569; font-weight: normal; font-family: 'Assistant', sans-serif; margin-top: 1px;">بطاقة المعلومات الغذائية</div>` : ""}
+                      <div>${activeStandard === '1169' ? 'מידע תזונתי' : 'סימון תזונתי'}</div>
+                      ${isArabicEnabled ? `<div style="font-size: ${Math.max(7, Math.round(8 * compScale))}pt; color: #475569; font-weight: normal; font-family: 'Assistant', sans-serif; margin-top: 1px;">${activeStandard === '1169' ? 'المعلومات الغذائية' : 'بطاقة المعلومات الغذائية'}</div>` : ""}
                     </th>
                     ${nutritionHeaders}
                   </tr>
@@ -5778,9 +6484,32 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
               </table>
               
               <div class="pdf-footer-section" style="text-align: center; font-size: ${Math.max(7, Math.round(8.5 * compScale))}pt; color: #334155; border-top: 1.5px dashed #cbd5e1; padding-top: ${3.5 * compScale}mm; margin-top: ${4.5 * compScale}mm; font-weight: bold;">
-                תווית מזון תקנית בהתאמה לחוקי משרד הבריאות
-                ${isArabicEnabled ? `<span class="ar-subtext" style="font-size: ${Math.max(6.5, Math.round(8 * compScale))}pt; color: #64748b; display: block; margin-top: 1mm; font-weight: normal;">ملصق غذائي متوافق مع لوائح وزارة الصحة</span>` : ""}
+                ${activeStandard === '1169' ? 'תווית מזון תקנית בהתאמה לתקן אירופי 1169 / רפורמת היבוא' : 'תווית מזון תקנית בהתאמה לת"י 1145 וחוקי משרד הבריאות'}
+                ${isArabicEnabled ? `<span class="ar-subtext" style="font-size: ${Math.max(6.5, Math.round(8 * compScale))}pt; color: #64748b; display: block; margin-top: 1mm; font-weight: normal;">${activeStandard === '1169' ? 'ملصق غذائي متوافق مع اللائحة الأوروبية 1169' : 'ملصق غذائي متوافق مع لوائح وزارة الصحة'}</span>` : ""}
               </div>
+              ${effectivePrintFontStandards ? `
+              <div style="margin-top: ${4 * compScale}mm; border: 2px solid #000000; border-radius: 16px; padding: ${3.5 * compScale}mm ${4.5 * compScale}mm; background-color: #ffffff; text-align: right; direction: rtl; width: 100%; box-sizing: border-box;">
+                <div style="font-weight: 900; font-size: ${Math.max(8.5, Math.round(10 * compScale))}pt; color: #0f172a; border-bottom: 1.5px solid #e2e8f0; padding-bottom: 1.5mm; margin-bottom: 2mm;">תקני גודל גופן מזערי וגודל תווית:</div>
+                <table style="width: 100%; border-collapse: collapse; font-size: ${Math.max(7.5, Math.round(8.5 * compScale))}pt; font-weight: 700; color: #0f172a;">
+                  <tr>
+                    <td style="padding: 1mm 1.5mm; border: 1px solid #e2e8f0; background-color: #f8fafc;">משקל אריזה: ${getNetWeightDisplayDetails().value} ${getNetWeightDisplayDetails().unitHe} (${statutoryFontSizes.category})</td>
+                    <td style="padding: 1mm 1.5mm; border: 1px solid #e2e8f0; background-color: #f8fafc;">שם המוצר והתכולה: ${statutoryFontSizes.name_content}</td>
+                    <td style="padding: 1mm 1.5mm; border: 1px solid #e2e8f0; background-color: #f8fafc;">יצרן / משווק / יבואן: ${statutoryFontSizes.manufacturer}</td>
+                  </tr>
+                  <tr>
+                    <td style="padding: 1mm 1.5mm; border: 1px solid #e2e8f0; background-color: #f8fafc;">תאריך ייצור ותפוגה: ${statutoryFontSizes.date}</td>
+                    <td style="padding: 1mm 1.5mm; border: 1px solid #e2e8f0; background-color: #f8fafc;">רכיבים, אלרגניים וכתובת: ${statutoryFontSizes.ingredients_address}</td>
+                    <td style="padding: 1mm 1.5mm; border: 1px solid #e2e8f0; background-color: #f8fafc;">גודל תווית מומלץ: ${statutoryFontSizes.labelAreaRecommendation}</td>
+                  </tr>
+                </table>
+              </div>
+              ` : ""}
+              ${effectiveLabelNotes.trim() ? `
+              <div style="margin-top: ${4.5 * compScale}mm; border: 2px solid #000000; border-radius: 24px; padding: ${4 * compScale}mm ${5 * compScale}mm; background-color: #ffffff; text-align: right; direction: rtl; width: 100%; box-sizing: border-box;">
+                <div style="font-weight: 900; font-size: ${Math.max(9, Math.round(11 * compScale))}pt; color: #0f172a; border-bottom: 1.5px solid #e2e8f0; padding-bottom: 1.5mm; margin-bottom: 2mm;">הערות:</div>
+                <div style="font-weight: 700; font-size: ${Math.max(8.5, Math.round(10 * compScale))}pt; color: #0f172a; white-space: pre-wrap; word-break: break-word; line-height: 1.5;">${effectiveLabelNotes.trim().replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</div>
+              </div>
+              ` : ""}
             </div>
           </div>
         </div>
@@ -5890,19 +6619,25 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
           ing.showQidOnLabel !== undefined
             ? ing.showQidOnLabel
             : isIngredientInProductName
-              ? namesToCheck.some(name => isIngredientInProductName(name))
+              ? namesToCheck.some(name => isIngredientInProductName(name, undefined, ing.originalName))
               : false;
         const qidPct = Math.round((ing.weight / (totalWeight || 1)) * 100);
         const qidValue = needsQid ? ` (${qidPct}%)` : "";
 
+        const cleanName = getCleanLabelIngredientName(ing, foods);
+
         let subText = "";
-        if (ing.subIngredients && ing.subIngredients.length > 0) {
+        if (!ing.labelDisplayDescription && ing.subIngredients && ing.subIngredients.length > 0) {
           subText = ` (${formatSubIngredientsPlain(ing.subIngredients, allergenUsage, isIngredientInProductName, containsAllergens, ing.nameHe)})`;
         }
 
+        const displayLabelText = ing.labelDisplayDescription && ing.labelDisplayDescription.trim()
+          ? `${cleanName}${ing.showQidOnLabel === true && !cleanName.includes(`${qidPct}%`) ? qidValue : ""}`
+          : `${cleanName}${qidValue}${subText}`;
+
         processedGroups.push({
           id: ing.instanceId,
-          text: `${ing.nameHe}${qidValue}${subText}`,
+          text: displayLabelText,
           isAllergen,
           weight: ing.weight,
           isAdditiveGroup: false,
@@ -5913,7 +6648,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
 
     Object.entries(additiveGroups).forEach(([role, group], idx) => {
       const names = group
-        .map((ing) => formatAdditiveName(ing.nameHe, ing.eNumber))
+        .map((ing) => formatAdditiveName(ing.nameHe, ing.eNumber).trim())
         .join(", ");
 
       const isAnyAllergen = group.some((ing) =>
@@ -5955,7 +6690,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
     const cleanMayContain = resolveLabelAllergenIds(
       mayContainAllergens,
       recipeName || "",
-    );
+    ).filter((id) => !cleanContains.includes(id));
 
     const containsAllergensNames = cleanContains.map((id) =>
       getAllergenDisplayNameHe(id, allergens),
@@ -6127,13 +6862,14 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
         isPrintKosherEnabled,
         isPrintEntitiesEnabled,
         isPrintPreparationInstructionsEnabled,
+        isPrintFontStandardsEnabled: effectivePrintFontStandards,
       },
       nutritionLabelValues: allDisplayItems.map((req) => {
         const itemHe = req.item_he;
         const unitHe = translateUnit(req.unit);
         const values = displayServingSizes.map((colItem) => {
           const sz = typeof colItem === "number" ? 100 : colItem.size;
-          const lbl = typeof colItem === "number" ? "ל-100 גרם" : colItem.label;
+          const lbl = typeof colItem === "number" ? (isLiquid ? 'ל-100 מ"ל' : "ל-100 גרם") : colItem.label;
           return {
             servingLabel: lbl,
             servingSize: sz,
@@ -6142,8 +6878,9 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
         });
         const nutrient = ALL_NUTRIENTS.find((n) => n.labelHe === itemHe);
         let itemAr = nutrient?.labelAr || "";
-        if (itemAr && nutrient?.unitAr) {
-          itemAr = `${itemAr} (${nutrient.unitAr})`;
+        const arUnit = formatNutrientArabicUnit(itemHe, nutrient?.unitAr, unitHe);
+        if (itemAr && arUnit) {
+          itemAr = `${itemAr} ${arUnit}`;
         }
         return {
           itemHe,
@@ -6346,9 +7083,20 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
 
     const standardItems = printData.ingredientsAndAllergens.labelIngredients.filter((item: any) => !item.isServingScenario);
 
+    const isStandard1169 = activeStandard === '1169';
+    const cleanContainsForHtml = resolveLabelAllergenIds(containsAllergens, recipeName);
+    const allergenKeywordsForHtml = isStandard1169
+      ? getAllergenKeywordsForContains(cleanContainsForHtml, allergens)
+      : [];
+
     let ingredientsHtmlString = standardItems
       .map((item, idx) => {
-        return `<span style="font-weight: ${item.isAllergen ? "bold" : "normal"}">${item.displayName}</span>${idx < standardItems.length - 1 ? ", " : "."}`;
+        const cleanName = (item.displayName || "").trim();
+        const separator = idx < standardItems.length - 1 ? ", " : ".";
+        if (isStandard1169) {
+          return `<span>${highlightAllergensInHtmlString(cleanName, allergenKeywordsForHtml)}${separator}</span>`;
+        }
+        return `<span>${cleanName}${separator}</span>`;
       })
       .join("");
 
@@ -6396,7 +7144,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
 
     if (hasIngredientsToPrint || hasAllergensToPrint) {
       ingredientsAndAllergensBox = `
-        <div class="ingredients-container" style="border: 1.5px solid #000; padding: 12px 16px; border-radius: 12px; margin-bottom: 16px; font-size: 10pt; line-height: 1.45; background-color: #ffffff; word-break: break-all;">
+        <div class="ingredients-container" style="border: 1.5px solid #000; padding: 12px 16px; border-radius: 12px; margin-bottom: 16px; font-size: 10pt; line-height: 1.45; background-color: #ffffff; word-break: break-word;">
           ${
             hasIngredientsToPrint
               ? `
@@ -6487,7 +7235,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
             <td style="border-bottom: 1px solid #ddd; padding: 8px 12px; font-size: 10pt; text-align: right; line-height: 1.35; ${colNameStyle}">
               <div style="display: block;">
                 ${namePrefix}
-                <span>${row.itemHe}${row.unitHe ? ` (${row.unitHe})` : ""}</span>
+                <span>${formatNutrientNameWithUnit(row.itemHe, row.unitHe)}</span>
               </div>
               ${
                 printData.product.isArabicEnabled && row.itemAr
@@ -6974,12 +7722,17 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
   <!-- Main Wide View Component Card -->
   <div class="wide-label-card">
     <div class="header-section">
-      <h1 class="product-title">${recipeName || "ללא שם"}</h1>
+      ${showCommercialNameOnLabel && recipeName ? `<h1 class="product-title">${recipeName}</h1>` : ""}
+      ${showFoodNameOnLabel && foodName ? `
+        <div class="food-title" style="font-size: ${showCommercialNameOnLabel && recipeName ? '14pt' : '20pt'}; font-weight: bold; color: ${showCommercialNameOnLabel && recipeName ? '#374151' : '#000000'}; margin-top: ${showCommercialNameOnLabel && recipeName ? '2px' : '0'}; margin-bottom: 6px;">
+          ${foodName}
+        </div>
+      ` : ""}
       ${isArabicEnabled && arabicName ? `<h2 class="product-title-ar">${arabicName}</h2>` : ""}
       <div class="net-weight">
         ${isArabicEnabled
-          ? `תכולה נטו / المحتوى الصافي: ${getDisplayNetWeight()} ${isLiquid ? 'מ"ל / مل' : "גרם / غرام"}`
-          : `תכולה נטו: ${getDisplayNetWeight()} ${isLiquid ? 'מ"ל' : "גרם"}`}
+          ? getNetWeightDisplayDetails().textBiMohtawa
+          : getNetWeightDisplayDetails().textHe}
       </div>
     </div>
     
@@ -7047,23 +7800,255 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
 
   const translateUnit = (unit: string) => {
     const unitMap: Record<string, string> = {
-      kcal: "קלוריות",
+      kcal: 'קק"ל',
       g: "גרם",
       mg: 'מ"ג',
       mcg: 'מק"ג',
       teaspoons: "כפיות",
       various: "",
-      'קק"ל': "קלוריות",
+      'קק"ל': 'קק"ל',
+      קלוריות: 'קק"ל',
       מיליגרם: 'מ"ג',
       מיקרוגרם: 'מק"ג',
       גרם: "גרם",
     };
+    if (unit && (unit.includes('קילוג\'אול') || unit.includes('קק"ל') || unit.toLowerCase() === 'kcal' || unit === 'קלוריות' || unit.toLowerCase().includes('kj'))) {
+      return 'קק"ל';
+    }
     return unitMap[unit] || unit;
   };
 
+  if (onlyAuditReport) {
+    return (
+      <div
+        className="flex flex-col gap-4 w-full max-w-full transition-all duration-500 mx-auto"
+        dir="rtl"
+      >
+        {/* Audit Report */}
+        {ingredients && ingredients.length > 0 && (
+          <div className="w-full text-right" dir="rtl">
+            <AuditReport 
+              recipeName={recipeName}
+              netWeight={effectivePackageNetWeight !== undefined ? effectivePackageNetWeight : netWeight}
+              totalWeight={totalWeight}
+              selectedIngredients={ingredients}
+              containsAllergens={containsAllergens}
+              mayContainAllergens={mayContainAllergens}
+              allergens={allergens}
+              allergenUsage={allergenUsage}
+              isLiquid={isLiquid}
+              nutrientsSummary={nutrientsSummary}
+              getLabelValue={getLabelValue}
+            />
+          </div>
+        )}
+
+        {/* Label Explanation Panel */}
+        <div className="w-full max-w-2xl mx-auto">
+          <motion.div
+            layoutId="regulation-guide-container"
+            className="w-full bg-white rounded-[2rem] border border-stone-200 text-right shadow-sm overflow-hidden h-fit cursor-pointer group hover:border-emerald-200 transition-all"
+            dir="rtl"
+            onClick={() => !isGuideZoomed && setIsGuideZoomed(true)}
+          >
+            <div className="w-full p-6 flex items-center justify-between text-stone-900">
+              <div className="flex items-center gap-3 font-black">
+                <div className="w-10 h-10 bg-emerald-50 rounded-xl flex items-center justify-center text-emerald-600 group-hover:bg-emerald-600 group-hover:text-white transition-all">
+                  <Maximize2 className="w-5 h-5" />
+                </div>
+                <div>
+                  <h5 className="text-sm">מדריך חוקי סימון תזונתי</h5>
+                  <p className="text-[10px] text-stone-400 font-bold uppercase tracking-widest mt-0.5">
+                    לחץ להגדלה למסך מלא
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setShowExplanation(!showExplanation);
+                  }}
+                  className="p-2 hover:bg-stone-50 rounded-lg transition-colors"
+                >
+                  {showExplanation ? (
+                    <ChevronUp className="w-5 h-5 text-stone-300" />
+                  ) : (
+                    <ChevronDown className="w-5 h-5 text-stone-300" />
+                  )}
+                </button>
+              </div>
+            </div>
+
+            <AnimatePresence>
+              {showExplanation && (
+                <motion.div
+                  key="explanation-content"
+                  initial={{ height: 0, opacity: 0 }}
+                  animate={{ height: "auto", opacity: 1 }}
+                  exit={{ height: 0, opacity: 0 }}
+                  className="overflow-hidden"
+                >
+                  <div className="px-8 pb-8 space-y-6 text-xs text-stone-600 leading-relaxed border-t border-stone-100 pt-6">
+                    <div className="bg-stone-50 p-4 rounded-xl border border-stone-100">
+                      <p className="font-black text-stone-800 mb-2 flex items-center gap-2">
+                        <span className="w-1.5 h-4 bg-emerald-500 rounded-full" />
+                        תעדוף וסדר (Priority):
+                      </p>
+                      <p>
+                        הרכיבים מסודרים לפי סדר החשיבות שנקבע בתקנות (אנרגיה,
+                        שומנים, נתרן, פחמימות, חלבונים).
+                      </p>
+                    </div>
+
+                    <div className="bg-stone-50 p-4 rounded-xl border border-stone-100">
+                      <p className="font-black text-stone-800 mb-2 flex items-center gap-2">
+                        <span className="w-1.5 h-4 bg-amber-500 rounded-full" />
+                        כללי עיגול (Rounding Rules):
+                      </p>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2">
+                        <div className="flex justify-between border-b border-stone-200 pb-1">
+                          <span className="font-bold">ערכים &gt; 10:</span>
+                          <span>שלם קרוב</span>
+                        </div>
+                        <div className="flex justify-between border-b border-stone-200 pb-1">
+                          <span className="font-bold">0.5 - 10:</span>
+                          <span>ספרה עשרונית</span>
+                        </div>
+                        <div className="flex justify-between border-b border-stone-200 pb-1">
+                          <span className="font-bold">חלבון &lt; 0.5ג':</span>
+                          <span className="text-red-600">"0"</span>
+                        </div>
+                        <div className="flex justify-between border-b border-stone-200 pb-1">
+                          <span className="font-bold">נתרן &lt; 5מ"ג:</span>
+                          <span className="text-red-600">"0"</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="bg-stone-50 p-4 rounded-xl border border-stone-100">
+                      <p className="font-black text-stone-800 mb-2 flex items-center gap-2">
+                        <span className="w-1.5 h-4 bg-blue-500 rounded-full" />
+                        חישוב אנרגיה (Formula):
+                      </p>
+                      <p
+                        className="font-mono text-[10px] bg-white p-3 rounded-lg border border-stone-200 text-left shadow-inner text-blue-700"
+                        dir="ltr"
+                      >
+                        (P*4) + (C_net*4) + (F*9) + (Pol*2.4) + (Alc*7) + (Fib*2)
+                      </p>
+                      <p className="text-[9px] mt-2 text-stone-400 font-medium">
+                        * החישוב מתבצע לפי מקדמי המרה רשמיים לאבות המזון.
+                      </p>
+                    </div>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </motion.div>
+        </div>
+
+        {/* Zoomed Guide Modal */}
+        {isGuideZoomed && (
+          <div 
+            className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-stone-900/60 backdrop-blur-sm" 
+            dir="rtl"
+            onClick={() => setIsGuideZoomed(false)}
+          >
+            <motion.div 
+              layoutId="regulation-guide-container"
+              className="bg-white rounded-3xl p-6 max-w-2xl w-full shadow-2xl border border-stone-200 overflow-y-auto max-h-[85vh]"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between border-b pb-4 mb-4">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 bg-emerald-50 rounded-xl flex items-center justify-center text-emerald-600">
+                    <Maximize2 className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h4 className="text-base font-black text-stone-900">מדריך חוקי סימון תזונתי</h4>
+                    <p className="text-xs text-stone-400 font-bold">תקנות שירות המזון והבריאות</p>
+                  </div>
+                </div>
+                <button 
+                  onClick={() => setIsGuideZoomed(false)}
+                  className="p-2 hover:bg-stone-100 rounded-xl transition-colors text-stone-400 hover:text-stone-700"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <div className="space-y-6 text-xs text-stone-600 leading-relaxed">
+                <div className="bg-stone-50 p-4 rounded-xl border border-stone-100">
+                  <p className="font-black text-stone-800 mb-2 flex items-center gap-2">
+                    <span className="w-1.5 h-4 bg-emerald-500 rounded-full" />
+                    תעדוף וסדר (Priority):
+                  </p>
+                  <p>
+                    הרכיבים מסודרים לפי סדר החשיבות שנקבע בתקנות (אנרגיה,
+                    שומנים, נתרן, פחמימות, חלבונים).
+                  </p>
+                </div>
+                <div className="bg-stone-50 p-4 rounded-xl border border-stone-100">
+                  <p className="font-black text-stone-800 mb-2 flex items-center gap-2">
+                    <span className="w-1.5 h-4 bg-amber-500 rounded-full" />
+                    כללי עיגול (Rounding Rules):
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2">
+                    <div className="flex justify-between border-b border-stone-200 pb-1">
+                      <span className="font-bold">ערכים &gt; 10:</span>
+                      <span>שלם קרוב</span>
+                    </div>
+                    <div className="flex justify-between border-b border-stone-200 pb-1">
+                      <span className="font-bold">0.5 - 10:</span>
+                      <span>ספרה עשרונית</span>
+                    </div>
+                    <div className="flex justify-between border-b border-stone-200 pb-1">
+                      <span className="font-bold">חלבון &lt; 0.5ג':</span>
+                      <span className="text-red-600">"0"</span>
+                    </div>
+                    <div className="flex justify-between border-b border-stone-200 pb-1">
+                      <span className="font-bold">נתרן &lt; 5מ"ג:</span>
+                      <span className="text-red-600">"0"</span>
+                    </div>
+                  </div>
+                </div>
+                <div className="bg-stone-50 p-4 rounded-xl border border-stone-100">
+                  <p className="font-black text-stone-800 mb-2 flex items-center gap-2">
+                    <span className="w-1.5 h-4 bg-blue-500 rounded-full" />
+                    חישוב אנרגיה (Formula):
+                  </p>
+                  <p
+                    className="font-mono text-[10px] bg-white p-3 rounded-lg border border-stone-200 text-left shadow-inner text-blue-700"
+                    dir="ltr"
+                  >
+                    (P*4) + (C_net*4) + (F*9) + (Pol*2.4) + (Alc*7) + (Fib*2)
+                  </p>
+                  <p className="text-[9px] mt-2 text-stone-400 font-medium">
+                    * החישוב מתבצע לפי מקדמי המרה רשמיים לאבות המזון.
+                  </p>
+                </div>
+              </div>
+            </motion.div>
+          </div>
+        )}
+
+        {/* Step Completion Badge */}
+        <div className="p-4 bg-emerald-50/20 border border-emerald-100 rounded-2xl flex items-center justify-between">
+          <div className="flex items-center gap-2 text-emerald-800 text-xs font-black">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+            <span>דוח אנליזה ובקרת תאימות רגולטורית הופק בהצלחה</span>
+          </div>
+          <span className="text-[11px] font-bold text-emerald-600 bg-emerald-100 px-3 py-1 rounded-full">
+            שלב 11 הושלם
+          </span>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
-      className="flex flex-col gap-6 sm:gap-8 w-full max-w-full transition-all duration-500 mx-auto px-2 sm:px-6"
+      className="flex flex-col gap-3 sm:gap-4 w-full max-w-full transition-all duration-500 mx-auto px-1 sm:px-2"
       dir="rtl"
     >
       <AnimatePresence></AnimatePresence>
@@ -7075,15 +8060,29 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
             className="pdf-header"
             style={{ textAlign: "center", marginBottom: "20px" }}
           >
-            <h1
-              style={{
-                fontSize: "24pt",
-                fontWeight: "black",
-                margin: "0 0 10px 0",
-              }}
-            >
-              {recipeName}
-            </h1>
+            {showCommercialNameOnLabel && recipeName && (
+              <h1
+                style={{
+                  fontSize: "24pt",
+                  fontWeight: "black",
+                  margin: "0 0 6px 0",
+                }}
+              >
+                {recipeName}
+              </h1>
+            )}
+            {showFoodNameOnLabel && foodName && (
+              <div
+                style={{
+                  fontSize: showCommercialNameOnLabel && recipeName ? "15pt" : "24pt",
+                  fontWeight: "bold",
+                  color: showCommercialNameOnLabel && recipeName ? "#374151" : "#000000",
+                  margin: "0 0 10px 0",
+                }}
+              >
+                {foodName}
+              </div>
+            )}
             {isArabicEnabled && arabicName && (
               <h2
                 style={{
@@ -7099,8 +8098,8 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
               style={{ fontSize: "16pt", fontWeight: "bold", color: "#333" }}
             >
               {isArabicEnabled
-                ? `תכולה נטו / الوزن الصافي: ${getDisplayNetWeight()} ${isLiquid ? 'מ"ל / مل' : "גרם / غرام"}`
-                : `תכולה נטו: ${getDisplayNetWeight()} ${isLiquid ? 'מ"ל' : "גרם"}`}
+                ? getNetWeightDisplayDetails().textBi
+                : getNetWeightDisplayDetails().textHe}
             </div>
           </div>
 
@@ -7169,9 +8168,10 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                     return (
                       <tr
                         key={`pdf-nutr-${req.item_he}-${req.unit}-${idx}`}
-                        className={`${req.is_child ? "pdf-row-child" : "pdf-row-bold"}`}
+                        className={`${req.is_child ? "pdf-row-child" : "pdf-row-item"}`}
+                        style={{ fontWeight: "normal" }}
                       >
-                        <td key="pdf-cell-name" className="pdf-td">
+                        <td key="pdf-cell-name" className="pdf-td" style={{ fontWeight: "normal" }}>
                           <div
                             style={{
                               display: "flex",
@@ -7243,18 +8243,18 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                               })()}
                               <span
                                 style={{
-                                  fontWeight: req.is_child ? "normal" : "bold",
+                                  fontWeight: "normal",
                                 }}
                               >
-                                {String(req.item_he).includes(`(${unitHe})`)
-                                  ? String(req.item_he)
-                                  : `${req.item_he}${unitHe ? ` (${unitHe})` : ""}`}
+                                {formatNutrientNameWithUnit(req.item_he, unitHe)}
                               </span>
                             </div>
                             {isArabicEnabled && labelAr && (
                               <span className="ar-text">
-                                {labelAr}{" "}
-                                {nutrient?.unitAr ? `(${nutrient.unitAr})` : ""}
+                                {labelAr}
+                                {formatNutrientArabicUnit(req.item_he, nutrient?.unitAr, unitHe)
+                                  ? ` ${formatNutrientArabicUnit(req.item_he, nutrient?.unitAr, unitHe)}`
+                                  : ""}
                               </span>
                             )}
                           </div>
@@ -7314,16 +8314,17 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
       {/* Label Building Data Section */}
       <div
         id="label-building-data"
-        className="bg-white rounded-[1.5rem] border border-stone-200 shadow-md p-4 sm:p-6 mt-4"
+        className="bg-white rounded-[1.5rem] border border-stone-200 shadow-md p-2.5 sm:p-3.5 mt-1"
       >
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b-2 border-stone-100 mb-8">
-          <div className="flex items-center gap-3">
-            <FileText className="w-7 h-7 text-emerald-600" />
-            <h3 className="text-xl font-bold font-rubik text-stone-900">
-              תצוגה מקדימה לתווית
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2.5 border-b border-stone-200/80 mb-3">
+          <div className="flex items-center gap-2">
+            <FileText className="w-5 h-5 text-emerald-600" />
+            <h3 className="text-base md:text-lg font-bold font-rubik text-stone-900">
+              בניית תווית
             </h3>
           </div>
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-3 flex-wrap">
+            {renderStandardSelector()}
             <label className="flex items-center gap-2.5 bg-stone-50 hover:bg-stone-100 border border-stone-200 px-4 py-2 rounded-full cursor-pointer transition-colors shadow-sm">
               <input
                 type="checkbox"
@@ -7341,7 +8342,202 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
           </div>
         </div>
 
+        {/* Net Weight in Final Package Control Box */}
+        <div className="mb-4 bg-gradient-to-r from-emerald-50/70 via-stone-50 to-emerald-50/40 border border-emerald-200/80 rounded-2xl p-3 sm:p-4 shadow-sm">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-sm shrink-0">
+                <Scale className="w-4 h-4" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h4 className="text-sm font-black text-stone-900">
+                    תכולה נטו באריזה הסופית
+                  </h4>
+                  {effectivePackageNetWeight > 0 && (
+                    <span className="text-[10px] bg-emerald-100 text-emerald-800 font-black px-2 py-0.5 rounded-full">
+                      מותאם אישית לתווית
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-stone-500 font-medium mt-0.5">
+                  ערך זה מוצג תחת &quot;תכולה נטו&quot; בתווית המוצר הסופית ונשמר עם נתוני התווית.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 self-end sm:self-center shrink-0">
+              <div className="flex items-center gap-1.5 bg-white border border-stone-300 rounded-xl px-2.5 py-1.5 shadow-inner">
+                <span className="text-xs font-bold text-stone-500">ערך:</span>
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  dir="ltr"
+                  value={toolbarNetInput}
+                  onChange={(e) => {
+                    setToolbarNetInput(e.target.value);
+                    const val = e.target.value.trim();
+                    if (val === '') {
+                      onPackageNetWeightChange?.(0, currentNetUnit);
+                    } else {
+                      const parsed = parseFloat(val);
+                      if (!isNaN(parsed) && parsed >= 0) {
+                        let storedVal = 0;
+                        if (isLiquid) {
+                          const d = recipeDensity && recipeDensity > 0 ? recipeDensity : 1;
+                          const ml = currentNetUnit === 'l' ? parsed * 1000 : parsed;
+                          storedVal = ml * d;
+                        } else {
+                          storedVal = currentNetUnit === 'kg' ? parsed * 1000 : parsed;
+                        }
+                        onPackageNetWeightChange?.(Math.round(storedVal * 10) / 10, currentNetUnit);
+                      }
+                    }
+                  }}
+                  className="w-24 text-left font-black text-stone-900 text-sm focus:outline-none px-1"
+                  placeholder="0"
+                />
+              </div>
+
+              {/* Unit Toggle: kg/g for solid, ml/l for liquid */}
+              <div className="flex items-center gap-1 bg-white border border-stone-300 p-1 rounded-xl shadow-xs">
+                {!isLiquid ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => handleUnitToggle('g')}
+                      className={`px-2.5 py-1 text-xs font-black rounded-lg transition-all ${
+                        currentNetUnit === 'g'
+                          ? 'bg-emerald-600 text-white shadow-xs'
+                          : 'text-stone-600 hover:bg-stone-100'
+                      }`}
+                      title="יחידות בגרם (ג')"
+                    >
+                      גרם
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleUnitToggle('kg')}
+                      className={`px-2.5 py-1 text-xs font-black rounded-lg transition-all ${
+                        currentNetUnit === 'kg'
+                          ? 'bg-emerald-600 text-white shadow-xs'
+                          : 'text-stone-600 hover:bg-stone-100'
+                      }`}
+                      title="יחידות בקילוגרם (ק&quot;ג)"
+                    >
+                      ק&quot;ג
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => handleUnitToggle('ml')}
+                      className={`px-2.5 py-1 text-xs font-black rounded-lg transition-all ${
+                        currentNetUnit === 'ml'
+                          ? 'bg-emerald-600 text-white shadow-xs'
+                          : 'text-stone-600 hover:bg-stone-100'
+                      }`}
+                      title="יחידות במיליליטר (מ&quot;ל)"
+                    >
+                      מ&quot;ל
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleUnitToggle('l')}
+                      className={`px-2.5 py-1 text-xs font-black rounded-lg transition-all ${
+                        currentNetUnit === 'l'
+                          ? 'bg-emerald-600 text-white shadow-xs'
+                          : 'text-stone-600 hover:bg-stone-100'
+                      }`}
+                      title="יחידות בליטר"
+                    >
+                      ליטר
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+
         <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+          {/* הגדרות תצוגת שמות בתווית */}
+          <div className="col-span-1 md:col-span-2 space-y-3 bg-stone-50/70 p-4 sm:p-5 rounded-2xl border border-stone-200/80 shadow-xs">
+            <div className="flex items-center justify-between border-b border-stone-200/80 pb-3">
+              <div className="flex items-center gap-2">
+                <Tag className="w-4 h-4 text-emerald-600" />
+                <h5 className="text-xs font-black text-stone-800 tracking-wide">
+                  הגדרות תצוגת שמות בתווית הסימון
+                </h5>
+              </div>
+              <span className="text-[10px] font-bold text-stone-500 bg-white border border-stone-200 px-2 py-0.5 rounded-md">
+                הגדרת שם מסחרי ושם מזון
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              {/* מתג שם מתכון מסחרי */}
+              <label className="flex items-start gap-3 p-3.5 rounded-xl border border-stone-200/70 bg-white hover:border-emerald-300 cursor-pointer transition-all shadow-xs group">
+                <div className="relative mt-0.5">
+                  <input
+                    type="checkbox"
+                    checked={showCommercialNameOnLabel}
+                    onChange={(e) =>
+                      setShowCommercialNameOnLabel?.(e.target.checked)
+                    }
+                    className="sr-only peer"
+                  />
+                  <div className="w-8 h-4.5 bg-stone-200 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-0.5 after:left-[2px] after:bg-white after:rounded-full after:h-3.5 after:w-3.5 after:transition-all peer-checked:bg-emerald-600 shadow-inner"></div>
+                </div>
+                <div className="flex-1 text-right">
+                  <div className="text-xs font-black text-stone-800 flex items-center justify-between">
+                    <span>הצג שם מתכון מסחרי בתווית</span>
+                    <span className="text-[9px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded">
+                      תמיד ראשון בתווית
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-stone-600 mt-1 font-bold truncate">
+                    "{recipeName || 'ללא שם'}"
+                  </p>
+                  <p className="text-[10px] text-stone-400 mt-0.5">
+                    אם סומן, יוצג תמיד ראשון בראש התווית בגופן מודגש.
+                  </p>
+                </div>
+              </label>
+
+              {/* מתג שם מזון על פי התקן */}
+              <label className="flex items-start gap-3 p-3.5 rounded-xl border border-stone-200/70 bg-white hover:border-emerald-300 cursor-pointer transition-all shadow-xs group">
+                <div className="relative mt-0.5">
+                  <input
+                    type="checkbox"
+                    checked={showFoodNameOnLabel}
+                    onChange={(e) =>
+                      setShowFoodNameOnLabel?.(e.target.checked)
+                    }
+                    className="sr-only peer"
+                  />
+                  <div className="w-8 h-4.5 bg-stone-200 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-0.5 after:left-[2px] after:bg-white after:rounded-full after:h-3.5 after:w-3.5 after:transition-all peer-checked:bg-emerald-600 shadow-inner"></div>
+                </div>
+                <div className="flex-1 text-right">
+                  <div className="text-xs font-black text-stone-800 flex items-center justify-between">
+                    <span>הצג שם מזון (על פי התקן) בתווית</span>
+                    <span className="text-[9px] font-bold text-stone-600 bg-stone-100 px-1.5 py-0.5 rounded">
+                      שם חוקי
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-emerald-800 mt-1 font-bold truncate">
+                    "{foodName || 'טרם הוזן שם מזון'}"
+                  </p>
+                  <p className="text-[10px] text-stone-400 mt-0.5">
+                    יוצג ישירות מתחת לשם המתכון המסחרי (או ככותרת ראשית במידה והשם המסחרי כבוי).
+                  </p>
+                </div>
+              </label>
+            </div>
+          </div>
+
           {/* Ingredients List Preview */}
           <div className="space-y-4">
             <div className="flex items-center gap-3">
@@ -7481,12 +8677,12 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
               {selectedDeclarations.length > 0 ? (
                 <div className="space-y-2">
                   <div className="grid grid-cols-1 gap-1.5 max-h-60 overflow-y-auto pr-1">
-                    {selectedDeclarations.map((id) => {
+                    {selectedDeclarations.map((id, idx) => {
                       const decl = declarations.find((d) => d.id === id);
                       const text = decl?.text || id;
                       return (
                         <div
-                          key={id}
+                          key={`decl-sel-${id}-${idx}`}
                           className="flex items-start gap-2 text-xs text-stone-700 bg-white p-2.5 rounded-lg border border-stone-200 shadow-sm"
                         >
                           <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 mt-1.5 shrink-0" />
@@ -7646,6 +8842,42 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                 {isPrintFopEnabled
                   ? "סמלי בריאות אדומים וירוקים יצורפו להדפסה (אם המתכון חורג או אם סומן ידנית)"
                   : "סמלי בריאות אדומים וירוקים לא יודפסו"}
+              </p>
+            </div>
+          </div>
+
+          {/* Font & Label Size Standards Print Toggle */}
+          <div className="space-y-4">
+            <div className="flex items-center gap-3">
+              <div className="flex items-center gap-2">
+                <Scale className="w-4 h-4 text-stone-400" />
+                <h5 className="text-[11px] font-black text-stone-600 uppercase tracking-widest">
+                  תקני גודל גופן וגודל תווית ב-PDF
+                </h5>
+              </div>
+              <div className="w-px h-3.5 bg-stone-200" />
+              <label className="flex items-center gap-2 cursor-pointer group">
+                <div className="relative">
+                  <input
+                    type="checkbox"
+                    checked={effectivePrintFontStandards}
+                    onChange={(e) => handleTogglePrintFontStandards(e.target.checked)}
+                    className="sr-only peer"
+                  />
+                  <div className="w-8 h-4.5 bg-stone-100 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-0.5 after:left-[2px] after:bg-white after:rounded-full after:h-3.5 after:w-3.5 after:transition-all peer-checked:bg-emerald-600 shadow-inner"></div>
+                </div>
+                <span className="text-[10px] font-black text-stone-400 uppercase tracking-tighter">
+                  פעיל בייצוא PDF
+                </span>
+              </label>
+            </div>
+            <div
+              className={`bg-stone-50/50 p-5 rounded-2xl border border-stone-100 shadow-sm transition-all min-h-[80px] flex items-center ${!effectivePrintFontStandards ? "opacity-40 grayscale" : ""}`}
+            >
+              <p className="text-[11px] font-bold text-stone-500 italic leading-relaxed">
+                {effectivePrintFontStandards
+                  ? "טבלת תקני גודל גופן מזערי וגודל תווית תצורף כחלק מהדוח בייצוא ה-PDF"
+                  : "טבלת תקני גודל גופן מזערי וגודל תווית לא תצורף לדוח בייצוא ה-PDF"}
               </p>
             </div>
           </div>
@@ -8358,6 +9590,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                         <span>תצוגת SVG וקטורית להורדה</span>
                       </button>
 
+
                       {viewMode === "html" && (
                         <div className="flex items-center">
                           {isSaving ? (
@@ -8386,7 +9619,9 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
 
                     {/* Sizing controls bar for dynamic zoom */}
                     <div className="flex justify-center mb-6 no-print">
-                      <div className="bg-stone-50 border border-stone-250 rounded-2xl px-5 py-3 shadow-md flex items-center justify-center gap-4 w-auto max-w-full">
+                      <div className="bg-stone-50 border border-stone-250 rounded-2xl px-5 py-3 shadow-md flex items-center justify-center gap-4 w-auto max-w-full flex-wrap">
+                        {renderStandardSelector(true)}
+                        <div className="h-5 w-px bg-stone-200 hidden sm:block" />
                         <span className="text-stone-700 text-xs font-black">
                           גודל תצוגת תווית:
                         </span>
@@ -8426,6 +9661,26 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                         >
                           איפוס (100%)
                         </button>
+
+                        <div className="h-5 w-px bg-stone-200 hidden sm:block" />
+
+                        <label
+                          className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-black cursor-pointer transition-all select-none ${
+                            effectivePrintFontStandards
+                              ? "bg-emerald-50 border-emerald-200 text-emerald-900 hover:bg-emerald-100"
+                              : "bg-white border-stone-200 text-stone-600 hover:bg-stone-100"
+                          }`}
+                          onClick={(e) => e.stopPropagation()}
+                          title="בחר האם לכלול את תקני גודל גופן מזערי וגודל תווית כחלק מהדוח בייצוא PDF"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={effectivePrintFontStandards}
+                            onChange={(e) => handleTogglePrintFontStandards(e.target.checked)}
+                            className="w-4 h-4 accent-emerald-600 rounded cursor-pointer"
+                          />
+                          <span>כלול תקני גודל גופן וגודל תווית ב-PDF</span>
+                        </label>
                       </div>
                     </div>
 
@@ -8482,16 +9737,30 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                                       marginBottom: `${30 * zoomLevel}px`,
                                     }}
                                   >
-                                    <h2
-                                      className="font-black text-stone-900 leading-normal"
-                                      style={{
-                                        fontSize: `${36 * zoomLevel}px`,
-                                      }}
-                                    >
-                                      {recipeName}
+                                    <div className="space-y-1 mb-2">
+                                      {showCommercialNameOnLabel && recipeName && (
+                                        <h2
+                                          className="font-black text-stone-900 leading-tight"
+                                          style={{
+                                            fontSize: `${36 * zoomLevel}px`,
+                                          }}
+                                        >
+                                          {recipeName}
+                                        </h2>
+                                      )}
+                                      {showFoodNameOnLabel && foodName && (
+                                        <div
+                                          className={`${showCommercialNameOnLabel && recipeName ? 'font-bold text-stone-700 mt-1' : 'font-black text-stone-900 leading-tight'}`}
+                                          style={{
+                                            fontSize: showCommercialNameOnLabel && recipeName ? `${22 * zoomLevel}px` : `${36 * zoomLevel}px`,
+                                          }}
+                                        >
+                                          {foodName}
+                                        </div>
+                                      )}
                                       {isArabicEnabled && arabicName && (
                                         <span
-                                          className="block text-stone-400 mt-2"
+                                          className="block text-stone-400 mt-1.5"
                                           dir="rtl"
                                           style={{
                                             fontSize: `${20 * zoomLevel}px`,
@@ -8500,16 +9769,9 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                                           {arabicName}
                                         </span>
                                       )}
-                                    </h2>
-                                    <div
-                                      className="font-black text-stone-600 tracking-tight mt-2"
-                                      style={{
-                                        fontSize: `${18 * zoomLevel}px`,
-                                      }}
-                                    >
-                                      {isArabicEnabled
-                                        ? `תכולה נטו / الوزن الصافي: ${getDisplayNetWeight()} ${isLiquid ? 'מ"ל / @' : "גרם / غرام"}`.replace('@', 'مل')
-                                        : `תכולה נטו: ${getDisplayNetWeight()} ${isLiquid ? 'מ"ל' : "גרם"}`}
+                                    </div>
+                                    <div className="flex justify-center w-full">
+                                      {renderEditableNetWeightOnLabel()}
                                     </div>
                                     {!isPrintLabelEnabled && (
                                       <p
@@ -8568,7 +9830,11 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                                             }}
                                           >
                                             <div className="flex flex-col">
-                                              <span>סימון תזונתי</span>
+                                              <span>
+                                                {activeStandard === '1169'
+                                                  ? 'מידע תזונתי'
+                                                  : 'סימון תזונתי'}
+                                              </span>
                                               {isArabicEnabled && (
                                                 <span
                                                   style={{
@@ -8576,7 +9842,9 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                                                     color: "#666",
                                                   }}
                                                 >
-                                                  بطاقة المعلومات الغذائية
+                                                  {activeStandard === '1169'
+                                                    ? 'المعلومات الغذائية'
+                                                    : 'بطاقة المعلومات الغذائية'}
                                                 </span>
                                               )}
                                             </div>
@@ -8636,7 +9904,9 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                                           const nutrient = ALL_NUTRIENTS.find(
                                             (n) => n.labelHe === req.item_he,
                                           );
-                                          const labelAr = nutrient?.labelAr;
+                                          const labelAr = (activeStandard === '1169' && STANDARD_1169_ARABIC_LABELS[req.item_he])
+                                            ? STANDARD_1169_ARABIC_LABELS[req.item_he]
+                                            : nutrient?.labelAr;
 
                                           return (
                                             <tr
@@ -8644,9 +9914,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                                               className={`transition-colors`}
                                               style={{
                                                 borderBottom: `${1 * zoomLevel}px solid rgba(0,0,0,0.1)`,
-                                                fontWeight: req.is_child
-                                                  ? "normal"
-                                                  : "bold",
+                                                fontWeight: "normal",
                                                 backgroundColor: req.is_child
                                                   ? "rgba(0,0,0,0.01)"
                                                   : "transparent",
@@ -8662,6 +9930,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                                                   color: !req.is_child
                                                     ? "#1c1917"
                                                     : "#57534e",
+                                                  fontWeight: "normal",
                                                 }}
                                               >
                                                 <div className="nutrient-row flex items-center justify-between gap-4">
@@ -8732,26 +10001,22 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                                                       }
                                                       return null;
                                                     })()}
-                                                    <span className="label-he flex-1">
-                                                      {String(
-                                                        req.item_he,
-                                                      ).includes(`(${unitHe})`)
-                                                        ? String(req.item_he)
-                                                        : `${req.item_he}${unitHe ? ` (${unitHe})` : ""}`}
+                                                    <span className="label-he flex-1 font-normal">
+                                                      {formatNutrientNameWithUnit(req.item_he, unitHe)}
                                                     </span>
                                                   </div>
                                                   {isArabicEnabled &&
                                                     labelAr && (
                                                       <span
-                                                        className="label-ar text-stone-400 font-bold whitespace-nowrap"
+                                                        className="label-ar text-stone-400 font-normal whitespace-nowrap"
                                                         dir="rtl"
                                                         style={{
                                                           fontSize: `${12 * zoomLevel}px`,
                                                         }}
                                                       >
-                                                        {labelAr}{" "}
-                                                        {nutrient?.unitAr
-                                                          ? `(${nutrient.unitAr})`
+                                                        {labelAr}
+                                                        {formatNutrientArabicUnit(req.item_he, nutrient?.unitAr, unitHe)
+                                                          ? ` ${formatNutrientArabicUnit(req.item_he, nutrient?.unitAr, unitHe)}`
                                                           : ""}
                                                       </span>
                                                     )}
@@ -8789,11 +10054,17 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                                                     >
                                                       <div className="flex flex-col items-center relative">
                                                         <span>
-                                                          {getLabelValue(
-                                                            req as LabelRequirement,
-                                                            item.size,
-                                                            item.id,
-                                                          ) || "-"}
+                                                          {(() => {
+                                                            let val = getLabelValue(
+                                                              req as LabelRequirement,
+                                                              item.size,
+                                                              item.id,
+                                                            ) || "-";
+                                                            if (activeStandard === '1169' && val !== "-") {
+                                                              val = formatStandardNutrientValue('1169', req.item_he, val, isArabicEnabled) || val;
+                                                            }
+                                                            return val;
+                                                          })()}
                                                         </span>
                                                         <span className="absolute -top-4 left-1/2 -translate-x-1/2 text-[8px] text-emerald-600 font-extrabold opacity-0 group-hover/cell:opacity-100 transition-opacity whitespace-nowrap bg-emerald-50 px-1 py-0.5 rounded no-print">
                                                           פירוט
@@ -8828,6 +10099,17 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                                       false,
                                       zoomLevel,
                                     )}
+                                    <div 
+                                      className="pt-2 mt-2 border-t border-stone-200/60 text-center text-stone-400 font-medium select-none"
+                                      style={{ fontSize: `${9.5 * zoomLevel}px` }}
+                                    >
+                                      <span>תווית מזון תקנית</span>
+                                      {isArabicEnabled && (
+                                        <span className="mr-1 text-stone-400" dir="rtl">
+                                          / ملصق غذائي
+                                        </span>
+                                      )}
+                                    </div>
                                   </div>
 
                                   {/* Convert HTML view to PDF download action bar */}
@@ -8882,6 +10164,23 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                       * הערכים המחושבים עשויים להשתנות בהתאם לתהליך הבישול
                       והייבוש הסופי.
                     </div>
+
+                    {/* Statutory Font Sizes & Label Sizing Frame - Placed Before Notes */}
+                    {renderFontStandardsFrame(1)}
+
+                    {effectiveLabelNotes.trim().length > 0 && (
+                      <div
+                        className="mt-6 bg-white p-6 sm:p-8 rounded-[2.5rem] border-2 border-black/80 shadow-md text-right flex flex-col items-stretch w-full"
+                        dir="rtl"
+                      >
+                        <div className="font-black text-base sm:text-lg text-stone-900 border-b-2 border-stone-900/15 pb-2.5 mb-3">
+                          הערות:
+                        </div>
+                        <div className="font-bold text-sm sm:text-base text-stone-900 whitespace-pre-wrap break-words leading-relaxed">
+                          {effectiveLabelNotes.trim()}
+                        </div>
+                      </div>
+                    )}
 
                     <div className="mt-12 flex justify-center no-print pb-10">
                       <button
@@ -8959,7 +10258,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                             הסדר המחייב:
                           </p>
                           <ul className="list-disc list-inside space-y-2 pr-4">
-                            <li>אנרגיה (קק"ל)</li>
+                            <li>אנרגיה (קלוריות)</li>
                             <li>סך השומנים (גרם)</li>
                             <li>חומצות שומן רוויות (גרם)</li>
                             <li>חומצות שומן טראנס (גרם)</li>
@@ -9089,7 +10388,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
             onClick={() => !isInternalExpanded && setIsInternalExpanded(true)}
           >
             {/* Header for Expand/Collapse Control */}
-            <div className="flex items-center justify-between border-b-2 border-black pb-3 mb-5">
+            <div className="flex items-center justify-between border-b-2 border-black pb-3 mb-5 gap-2 flex-wrap">
               <div className="flex items-center gap-2">
                 <div className="w-8 h-8 bg-emerald-500 rounded-lg flex items-center justify-center text-white">
                   <LayoutGrid className="w-4 h-4" />
@@ -9098,19 +10397,22 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                   {isInternalExpanded ? "תצוגה מורחבת" : "תצוגה מקוצרת"}
                 </span>
               </div>
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setIsInternalExpanded(!isInternalExpanded);
-                }}
-                className="p-2 hover:bg-stone-100 rounded-xl transition-all"
-              >
-                {isInternalExpanded ? (
-                  <ChevronDown className="w-5 h-5" />
-                ) : (
-                  <ChevronUp className="w-5 h-5 text-stone-300" />
-                )}
-              </button>
+              <div className="flex items-center gap-2">
+                {renderStandardSelector(true)}
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setIsInternalExpanded(!isInternalExpanded);
+                  }}
+                  className="p-2 hover:bg-stone-100 rounded-xl transition-all"
+                >
+                  {isInternalExpanded ? (
+                    <ChevronDown className="w-5 h-5" />
+                  ) : (
+                    <ChevronUp className="w-5 h-5 text-stone-300" />
+                  )}
+                </button>
+              </div>
             </div>
 
             {isInternalExpanded ? (
@@ -9165,10 +10467,29 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                         >
                           איפוס (100%)
                         </button>
+
                       </div>
 
                       {/* Action Buttons: Export PDF and Return to Collapsed View */}
                       <div className="flex items-center gap-3 w-full md:w-auto justify-end flex-wrap">
+                        <label
+                          className={`inline-flex items-center gap-2 px-3.5 py-2.5 rounded-2xl border text-xs font-black cursor-pointer transition-all select-none ${
+                            effectivePrintFontStandards
+                              ? "bg-emerald-50 border-emerald-200 text-emerald-900 hover:bg-emerald-100/80"
+                              : "bg-white border-stone-200 text-stone-600 hover:bg-stone-100"
+                          }`}
+                          onClick={(e) => e.stopPropagation()}
+                          title="בחר האם לכלול את תקני גודל גופן מזערי וגודל תווית כחלק מהדוח בייצוא PDF"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={effectivePrintFontStandards}
+                            onChange={(e) => handleTogglePrintFontStandards(e.target.checked)}
+                            className="w-4 h-4 accent-emerald-600 rounded cursor-pointer"
+                          />
+                          <span>כלול תקני גודל גופן וגודל תווית ב-PDF</span>
+                        </label>
+
                         {isSaving ? (
                           <div className="flex items-center gap-2 text-stone-450 text-xs font-bold px-4 py-3 bg-stone-100 rounded-2xl border border-stone-200">
                             <Loader2 className="w-4 h-4 animate-spin text-emerald-600" />
@@ -9257,6 +10578,13 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                           /* HTML VIEW modeled exactly like portal dynamic zoom scaling */
                           <div
                             ref={htmlLabelRef}
+                            className="flex flex-col items-stretch w-full gap-5"
+                            style={{
+                              backgroundColor: "#ffffff",
+                              width: "100%",
+                            }}
+                          >
+                          <div
                             className="bg-white p-6 sm:p-10 rounded-[2.5rem] border-2 border-black/80 shadow-md text-right flex flex-col items-stretch w-full"
                             style={{
                               backgroundColor: "#ffffff",
@@ -9269,16 +10597,30 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                                 marginBottom: `${30 * zoomLevel}px`,
                               }}
                             >
-                              <h2
-                                className="font-black text-stone-900 leading-normal"
-                                style={{
-                                  fontSize: `${36 * zoomLevel}px`,
-                                }}
-                              >
-                                {recipeName}
+                              <div className="space-y-1 mb-2">
+                                {showCommercialNameOnLabel && recipeName && (
+                                  <h2
+                                    className="font-black text-stone-900 leading-tight"
+                                    style={{
+                                      fontSize: `${36 * zoomLevel}px`,
+                                    }}
+                                  >
+                                    {recipeName}
+                                  </h2>
+                                )}
+                                {showFoodNameOnLabel && foodName && (
+                                  <div
+                                    className={`${showCommercialNameOnLabel && recipeName ? 'font-bold text-stone-700 mt-1' : 'font-black text-stone-900 leading-tight'}`}
+                                    style={{
+                                      fontSize: showCommercialNameOnLabel && recipeName ? `${22 * zoomLevel}px` : `${36 * zoomLevel}px`,
+                                    }}
+                                  >
+                                    {foodName}
+                                  </div>
+                                )}
                                 {isArabicEnabled && arabicName && (
                                   <span
-                                    className="block text-stone-400 mt-2"
+                                    className="block text-stone-400 mt-1.5"
                                     dir="rtl"
                                     style={{
                                       fontSize: `${20 * zoomLevel}px`,
@@ -9287,16 +10629,9 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                                     {arabicName}
                                   </span>
                                 )}
-                              </h2>
-                              <div
-                                className="font-black text-stone-600 tracking-tight mt-2"
-                                style={{
-                                  fontSize: `${18 * zoomLevel}px`,
-                                }}
-                              >
-                                {isArabicEnabled
-                                  ? `תכולה נטו / الوزن الصافي: ${getDisplayNetWeight()} ${isLiquid ? 'מ"ל / @' : "גרם / غرام"}`.replace('@', 'مل')
-                                  : `תכולה נטו: ${getDisplayNetWeight()} ${isLiquid ? 'מ"ל' : "גרם"}`}
+                              </div>
+                              <div className="flex justify-center w-full">
+                                {renderEditableNetWeightOnLabel()}
                               </div>
                               {!isPrintLabelEnabled && (
                                 <p
@@ -9355,7 +10690,11 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                                       }}
                                     >
                                       <div className="flex flex-col">
-                                        <span>סימון תזונתי</span>
+                                        <span>
+                                          {activeStandard === '1169'
+                                            ? 'מידע תזונתי'
+                                            : 'סימון תזונתי'}
+                                        </span>
                                         {isArabicEnabled && (
                                           <span
                                             style={{
@@ -9363,7 +10702,9 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                                               color: "#666",
                                             }}
                                           >
-                                            بطاقة المعلومات الغذائية
+                                            {activeStandard === '1169'
+                                              ? 'المعلومات الغذائية'
+                                              : 'بطاقة المعلومات الغذائية'}
                                           </span>
                                         )}
                                       </div>
@@ -9423,7 +10764,9 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                                     const nutrient = ALL_NUTRIENTS.find(
                                       (n) => n.labelHe === req.item_he,
                                     );
-                                    const labelAr = nutrient?.labelAr;
+                                    const labelAr = (activeStandard === '1169' && STANDARD_1169_ARABIC_LABELS[req.item_he])
+                                      ? STANDARD_1169_ARABIC_LABELS[req.item_he]
+                                      : nutrient?.labelAr;
 
                                     return (
                                       <tr
@@ -9431,9 +10774,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                                         className="transition-colors hover:bg-stone-50/20"
                                         style={{
                                           borderBottom: `${1 * zoomLevel}px solid rgba(0,0,0,0.1)`,
-                                          fontWeight: req.is_child
-                                            ? "normal"
-                                            : "bold",
+                                          fontWeight: "normal",
                                           backgroundColor: req.is_child
                                             ? "rgba(0,0,0,0.01)"
                                             : "transparent",
@@ -9449,6 +10790,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                                             color: !req.is_child
                                               ? "#1c1917"
                                               : "#57534e",
+                                            fontWeight: "normal",
                                           }}
                                         >
                                           <div className="nutrient-row flex items-center justify-between gap-4">
@@ -9519,26 +10861,22 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                                                 }
                                                 return null;
                                               })()}
-                                              <span className="label-he flex-1 font-black">
-                                                {String(
-                                                  req.item_he,
-                                                ).includes(`(${unitHe})`)
-                                                  ? String(req.item_he)
-                                                  : `${req.item_he}${unitHe ? ` (${unitHe})` : ""}`}
+                                              <span className="label-he flex-1 font-normal">
+                                                {formatNutrientNameWithUnit(req.item_he, unitHe)}
                                               </span>
                                             </div>
                                             {isArabicEnabled &&
                                               labelAr && (
                                                 <span
-                                                  className="label-ar text-stone-400 font-bold whitespace-nowrap"
+                                                  className="label-ar text-stone-400 font-normal whitespace-nowrap"
                                                   dir="rtl"
                                                   style={{
                                                     fontSize: `${12 * zoomLevel}px`,
                                                   }}
                                                 >
-                                                  {labelAr}{" "}
-                                                  {nutrient?.unitAr
-                                                    ? `(${nutrient.unitAr})`
+                                                  {labelAr}
+                                                  {formatNutrientArabicUnit(req.item_he, nutrient?.unitAr, unitHe)
+                                                    ? ` ${formatNutrientArabicUnit(req.item_he, nutrient?.unitAr, unitHe)}`
                                                     : ""}
                                                 </span>
                                               )}
@@ -9575,11 +10913,17 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                                               >
                                                 <div className="flex flex-col items-center relative">
                                                   <span>
-                                                    {getLabelValue(
-                                                      req as LabelRequirement,
-                                                      item.size,
-                                                      item.id,
-                                                    ) || "-"}
+                                                    {(() => {
+                                                      let val = getLabelValue(
+                                                        req as LabelRequirement,
+                                                        item.size,
+                                                        item.id,
+                                                      ) || "-";
+                                                      if (activeStandard === '1169' && val !== "-") {
+                                                        val = formatStandardNutrientValue('1169', req.item_he, val, isArabicEnabled) || val;
+                                                      }
+                                                      return val;
+                                                    })()}
                                                   </span>
                                                   <span className="absolute -top-4 left-1/2 -translate-x-1/2 text-[8px] text-emerald-600 font-extrabold opacity-0 group-hover/cell:opacity-100 transition-opacity whitespace-nowrap bg-emerald-50 px-1 py-0.5 rounded no-print">
                                                     פירוט
@@ -9614,12 +10958,122 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
                                 false,
                                 zoomLevel,
                               )}
+                              <div 
+                                className="pt-2 mt-2 border-t border-stone-200/60 text-center text-stone-400 font-medium select-none"
+                                style={{ fontSize: `${9.5 * zoomLevel}px` }}
+                              >
+                                <span>תווית מזון תקנית</span>
+                                {isArabicEnabled && (
+                                  <span className="mr-1 text-stone-400" dir="rtl">
+                                    / ملصق غذائي
+                                  </span>
+                                )}
+                              </div>
                             </div>
                             {/* Hidden SVG wrapper to ensure svgRef.current is always populated for vector PDF download even in HTML mode */}
                             <div className="hidden border-0 p-0 m-0 w-0 h-0 overflow-hidden absolute pointer-events-none opacity-0 select-none -z-50">
                               {rawSvg}
                             </div>
                           </div>
+
+                          {/* Statutory Font Sizes & Label Sizing Standards Frame (IS 1145 Table 1) - Included in PDF export */}
+                          {renderFontStandardsFrame(zoomLevel)}
+
+                          {/* User Notes Section below Label Preview - Included in PDF export when text exists */}
+                          <div
+                            data-export-hide={!effectiveLabelNotes.trim() ? "true" : undefined}
+                            className={`bg-white p-6 sm:p-8 rounded-[2.5rem] border-2 border-black/80 shadow-md text-right flex flex-col items-stretch w-full transition-all ${
+                              !effectiveLabelNotes.trim() ? "no-print export-hide-pdf" : ""
+                            }`}
+                            style={{
+                              backgroundColor: "#ffffff",
+                              width: "100%",
+                            }}
+                          >
+                            <div className="flex items-center justify-between border-b-2 border-stone-900/15 pb-2.5 mb-3">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span
+                                  className="font-black text-stone-900"
+                                  style={{ fontSize: `${16 * zoomLevel}px` }}
+                                >
+                                  הערות:
+                                </span>
+                                <span className="no-print export-hide-pdf text-[11px] font-bold text-stone-400">
+                                  (ישמר בקובץ יצוא PDF במידה וקיים טקסט)
+                                </span>
+                              </div>
+                              {effectiveLabelNotes.trim().length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleUpdateLabelNotes("")}
+                                  className="no-print export-hide-pdf text-xs font-bold text-stone-400 hover:text-red-600 px-2.5 py-1 rounded-lg hover:bg-red-50 transition-colors cursor-pointer"
+                                >
+                                  נקה הערות
+                                </button>
+                              )}
+                            </div>
+                            <textarea
+                              value={effectiveLabelNotes}
+                              onChange={(e) => handleUpdateLabelNotes(e.target.value)}
+                              placeholder="הוסף הערות מתחת לתצוגת התווית..."
+                              rows={3}
+                              className="no-print export-hide-pdf w-full bg-stone-50/70 hover:bg-stone-50 focus:bg-white border border-stone-200 focus:border-stone-900 rounded-2xl p-3.5 font-bold text-stone-900 placeholder:text-stone-400 outline-none transition-all resize-y leading-relaxed"
+                              style={{ fontSize: `${14 * zoomLevel}px` }}
+                              dir="rtl"
+                            />
+                            {effectiveLabelNotes.trim().length > 0 && (
+                              <div
+                                data-export-show="true"
+                                className="export-show-pdf hidden font-bold text-stone-900 whitespace-pre-wrap break-words leading-relaxed text-right"
+                                style={{ fontSize: `${14 * zoomLevel}px` }}
+                                dir="rtl"
+                              >
+                                {effectiveLabelNotes.trim()}
+                              </div>
+                            )}
+                          </div>
+                          </div>
+                        )}
+
+                        {viewMode === "svg" && (
+                          <div className="flex flex-col w-full gap-5">
+                            {renderFontStandardsFrame(1)}
+                            <div
+                              className="bg-white p-6 sm:p-8 rounded-[2.5rem] border-2 border-black/80 shadow-md text-right flex flex-col items-stretch w-full transition-all"
+                              style={{
+                                backgroundColor: "#ffffff",
+                                width: "100%",
+                              }}
+                            >
+                            <div className="flex items-center justify-between border-b-2 border-stone-900/15 pb-2.5 mb-3">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="font-black text-base text-stone-900">
+                                  הערות:
+                                </span>
+                                <span className="text-[11px] font-bold text-stone-400">
+                                  (ישמר בקובץ יצוא PDF במידה וקיים טקסט)
+                                </span>
+                              </div>
+                              {effectiveLabelNotes.trim().length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleUpdateLabelNotes("")}
+                                  className="text-xs font-bold text-stone-400 hover:text-red-600 px-2.5 py-1 rounded-lg hover:bg-red-50 transition-colors cursor-pointer"
+                                >
+                                  נקה הערות
+                                </button>
+                              )}
+                            </div>
+                            <textarea
+                              value={effectiveLabelNotes}
+                              onChange={(e) => handleUpdateLabelNotes(e.target.value)}
+                              placeholder="הוסף הערות מתחת לתצוגת התווית..."
+                              rows={3}
+                              className="w-full bg-stone-50/70 hover:bg-stone-50 focus:bg-white border border-stone-200 focus:border-stone-900 rounded-2xl p-3.5 text-sm font-bold text-stone-900 placeholder:text-stone-400 outline-none transition-all resize-y leading-relaxed"
+                              dir="rtl"
+                            />
+                          </div>
+                        </div>
                         )}
 
                         {/* Export Action Bar removed per UX/UI feedback */}
@@ -9704,45 +11158,36 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
         </div>
 
         {/* Vertical Stack: Audit Report followed by Label Explanation Panel (מדריך חוקי סימון תזונתי) */}
+        {!hideAuditReport && (
         <div 
           id="audit-report-section" 
-          className={`rounded-[2.5rem] border-2 transition-all duration-500 overflow-hidden bg-white mt-12 mb-10 no-print max-w-7xl mx-auto w-full ${
+          className={`rounded-2xl border-2 transition-all duration-300 overflow-hidden bg-white mt-3 mb-3 no-print max-w-7xl mx-auto w-full ${
             activeStep === 'audit_report' 
-              ? 'border-emerald-500 shadow-[0_10px_30px_rgba(16,185,129,0.08)] ring-4 ring-emerald-500/10' 
-              : 'border-stone-200/80 shadow-md'
+              ? 'border-emerald-500 shadow-[0_10px_30px_rgba(16,185,129,0.08)] ring-2 ring-emerald-500/20' 
+              : 'border-stone-200 shadow-xs'
           }`}
         >
           {/* Step Header */}
-          <div className={`p-6 border-b text-right flex items-center justify-between transition-all duration-500 ${
-            activeStep === 'audit_report' ? 'bg-gradient-to-r from-emerald-50/50 via-emerald-50/30 to-emerald-50/10 border-emerald-100' : 'bg-stone-50/80 border-stone-100'
-          }`}>
+          <div 
+            onClick={() => onFocusSection && onFocusSection('audit_report')}
+            className={`py-1.5 px-4 border-b text-right flex items-center justify-between transition-all duration-300 cursor-pointer ${
+              activeStep === 'audit_report' ? 'bg-gradient-to-r from-emerald-50/50 via-emerald-50/30 to-emerald-50/10 border-emerald-200' : 'bg-stone-50/80 hover:bg-stone-100 border-stone-100'
+            }`}
+          >
             <div className="flex items-center gap-3">
-              <div className={`w-10 h-10 rounded-2xl flex items-center justify-center border font-bold transition-all duration-500 ${
-                activeStep === 'audit_report' ? 'bg-emerald-600 border-emerald-500 text-white shadow-md shadow-emerald-100' : 'bg-white border-stone-200 text-stone-600'
-              }`}>
-                10
-              </div>
-              <div>
-                <span className="text-[10px] font-black uppercase tracking-widest text-stone-400 block text-right">שלב 10 מתוך 10</span>
-                <h3 className="text-base font-black text-stone-800 text-right">דוח אנליזה ובקרת תאימות רגולטורית</h3>
-              </div>
+              <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+              <h3 className="text-sm font-black text-stone-800 text-right">דוח אנליזה ובקרת תאימות רגולטורית</h3>
             </div>
-            <div className="flex items-center gap-2">
-              <span className={`text-[10px] font-black px-3 py-1 rounded-full ${
-                activeStep === 'audit_report' ? 'bg-emerald-100 text-emerald-700 animate-pulse' : 'bg-stone-100 text-stone-500'
-              }`}>
-                {activeStep === 'audit_report' ? 'שלב פעיל' : 'מעבר לשלב'}
-              </span>
-            </div>
+
           </div>
 
-          <div className="p-6 md:p-8 space-y-8 text-right flex flex-col gap-8 w-full" dir="rtl">
+          <div className="p-3 md:p-4 space-y-4 text-right flex flex-col gap-4 w-full" dir="rtl">
             {/* Audit Report */}
             {ingredients && ingredients.length > 0 && (
               <div className="w-full text-right" dir="rtl">
                 <AuditReport 
                   recipeName={recipeName}
-                  netWeight={netWeight}
+                  netWeight={effectivePackageNetWeight !== undefined ? effectivePackageNetWeight : netWeight}
                   totalWeight={totalWeight}
                   selectedIngredients={ingredients}
                   containsAllergens={containsAllergens}
@@ -9863,10 +11308,9 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
         </div>
 
         {/* Step Footer */}
-        <div className={`p-6 border-t flex flex-col sm:flex-row items-center justify-between gap-4 transition-all duration-500 ${
+        <div className={`p-6 border-t flex flex-col sm:flex-row items-center justify-end gap-4 transition-all duration-500 ${
           activeStep === 'audit_report' ? 'bg-emerald-50/10 border-emerald-100' : 'bg-stone-50/40 border-stone-100'
         }`}>
-          <span className="text-xs font-bold text-stone-500">סוף שלב 10: דוח אנליזה ובקרת תאימות רגולטורית</span>
           <div className="flex items-center gap-2">
             <span className="text-xs font-black text-emerald-600 bg-emerald-50 px-4 py-2 rounded-xl border border-emerald-100 shadow-sm animate-pulse">
               כל השלבים הושלמו בהצלחה! המתכון מוכן לשימוש
@@ -9874,6 +11318,7 @@ export const NutritionLabel: React.FC<NutritionLabelProps> = ({
           </div>
         </div>
       </div>
+      )}
 
         {selectedIngredient &&
           createPortal(

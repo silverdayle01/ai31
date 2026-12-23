@@ -1,6 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Save, Plus, Trash2, Edit2, X, RefreshCw, AlertCircle, CheckCircle2, ChevronRight, ListOrdered } from 'lucide-react';
+import { 
+  getRegulatoryStandard, 
+  getStandardCodeHe, 
+  getStandardNameHe 
+} from '../utils/regulatoryStandard';
+import { authFetch } from '../utils/authFetch';
 
 interface MinimalMarkingValue {
   id: number;
@@ -19,6 +25,17 @@ export const MinimalMarkingMaintenance: React.FC = () => {
   // Form states for adding/editing
   const [formNutrientName, setFormNutrientName] = useState('');
   const [formMinimalValue, setFormMinimalValue] = useState('');
+  const [activeStd, setActiveStd] = useState(() => getRegulatoryStandard());
+
+  useEffect(() => {
+    const handleStdChange = () => setActiveStd(getRegulatoryStandard());
+    window.addEventListener('storage', handleStdChange);
+    window.addEventListener('regulatoryStandardChange', handleStdChange);
+    return () => {
+      window.removeEventListener('storage', handleStdChange);
+      window.removeEventListener('regulatoryStandardChange', handleStdChange);
+    };
+  }, []);
   const [editNutrientName, setEditNutrientName] = useState('');
   const [editMinimalValue, setEditMinimalValue] = useState('');
 
@@ -29,7 +46,7 @@ export const MinimalMarkingMaintenance: React.FC = () => {
   const fetchValues = async () => {
     try {
       setIsLoading(true);
-      const response = await fetch('/api/minimal-marking-values');
+      const response = await authFetch('/api/minimal-marking-values');
       if (!response.ok) {
         throw new Error(`HTTP error! status: ${response.status}`);
       }
@@ -55,7 +72,7 @@ export const MinimalMarkingMaintenance: React.FC = () => {
 
     try {
       setIsSaving(true);
-      const response = await fetch('/api/minimal-marking-values', {
+      const response = await authFetch('/api/minimal-marking-values', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -98,7 +115,7 @@ export const MinimalMarkingMaintenance: React.FC = () => {
 
     try {
       setActionId(id);
-      const response = await fetch(`/api/minimal-marking-values/${id}`, {
+      const response = await authFetch(`/api/minimal-marking-values/${id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -127,7 +144,7 @@ export const MinimalMarkingMaintenance: React.FC = () => {
 
     try {
       setActionId(id);
-      const response = await fetch(`/api/minimal-marking-values/${id}`, {
+      const response = await authFetch(`/api/minimal-marking-values/${id}`, {
         method: 'DELETE',
       });
 
@@ -162,7 +179,7 @@ export const MinimalMarkingMaintenance: React.FC = () => {
         <div>
           <h2 className="text-2xl font-black text-stone-900 tracking-tight">ערכים מזעריים לסימון תזונתי</h2>
           <p className="text-stone-400 text-xs font-bold uppercase tracking-widest mt-1">
-            ערכי סף לסימון לפי תקן ישראלי 1145
+            ערכי סף לסימון לפי {getStandardNameHe(activeStd)}
           </p>
         </div>
       </div>
@@ -350,7 +367,7 @@ export const MinimalMarkingMaintenance: React.FC = () => {
             <AlertCircle className="w-6 h-6" />
           </div>
           <div className="space-y-4">
-            <h4 className="text-lg font-black text-amber-900">דרישת סימון מזערי לפי תקן ישראלי 1145 חובה/רשות</h4>
+            <h4 className="text-lg font-black text-amber-900">דרישת סימון מזערי לפי {getStandardNameHe(activeStd)} חובה/רשות</h4>
             <div className="text-amber-800 text-sm leading-relaxed space-y-2 font-medium">
               <p>• רכיבים שיש לסמנם בטבלה כ-0 כאשר כמותם נמוכה מערך הסף, מוגדרים בתקנות סימון תזונתי.</p>
               <p>• ויטמינים ומינרלים אינם מסומנים אלא אם כן כמותם עולה על הערך המזערי המוגדר בתוספת השלישית.</p>

@@ -1,6 +1,6 @@
 export interface InternalFood {
   id: string;
-  source: "USDA" | "ISR" | "USER";
+  source: "USDA" | "ISR" | "USER" | string;
   sourceRecordId: number | string;
   data_type: string;
   name_en: string;

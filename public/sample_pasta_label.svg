@@ -1,0 +1,205 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 950" width="800" height="950" direction="rtl" style="background:#0f2b1d; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Rubik', 'Assistant', 'Heebo', Arial, sans-serif;">
+  <defs>
+    <filter id="pastaShadow" x="-5%" y="-3%" width="110%" height="108%" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#000000" flood-opacity="0.3" />
+    </filter>
+    <linearGradient id="pastaGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="100%" stop-color="#fbfbf7" />
+    </linearGradient>
+    <linearGradient id="pastaHeader" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#09311e" />
+      <stop offset="50%" stop-color="#14532d" />
+      <stop offset="100%" stop-color="#09311e" />
+    </linearGradient>
+    <linearGradient id="goldBar" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#d97706" />
+      <stop offset="50%" stop-color="#f59e0b" />
+      <stop offset="100%" stop-color="#d97706" />
+    </linearGradient>
+  </defs>
+
+  <!-- Label Box Container -->
+  <rect x="25" y="25" width="750" height="900" rx="16" fill="url(#pastaGrad)" stroke="#1e3a2b" stroke-width="3" filter="url(#pastaShadow)" />
+
+  <!-- Top Accent Bar -->
+  <rect x="25" y="25" width="750" height="14" rx="16 16 0 0" fill="url(#goldBar)" />
+
+  <!-- Brand Banner -->
+  <g transform="translate(0, 39)">
+    <rect x="25" y="0" width="750" height="110" fill="url(#pastaHeader)" />
+    <text x="400" y="48" font-size="28" font-weight="900" fill="#fef08a" text-anchor="middle" letter-spacing="1">פסטה הגליל • 100% חיטת דורום מובחרת</text>
+    <text x="400" y="82" font-size="20" font-weight="800" fill="#ffffff" text-anchor="middle">פסטה פוסילי (ברגים) • משקל נקי: 500 גרם ℮</text>
+  </g>
+
+  <!-- Sub-Header Ribbon -->
+  <rect x="25" y="149" width="750" height="34" fill="#064e3b" />
+  <text x="400" y="171" font-size="13" font-weight="700" fill="#d1fae5" text-anchor="middle">תווית מקור ישראלית בעברית לפי ת"י 1145 (סימון מזון ארוז מראש) • ייבוש איטי בשיטה מסורתית</text>
+
+  <!-- Status / Green Ribbon (ללא סימונים אדומים) -->
+  <g transform="translate(450, 195)">
+    <rect x="0" y="0" width="295" height="70" rx="10" fill="#f0fdf4" stroke="#86efac" stroke-width="1.5" />
+    <text x="280" y="26" font-size="12" font-weight="900" fill="#166534" text-anchor="end">בדיקת סמלי אזהרה אדומים (חזית):</text>
+    <text x="280" y="48" font-size="11" font-weight="700" fill="#15803d" text-anchor="end">✓ פטור מסימון אדום (סוכר, שומן רווי ונתרן נמוכים מהסף)</text>
+  </g>
+
+  <!-- Right Column in RTL: Ingredients, Allergens, Instructions, Producer -->
+  <g transform="translate(425, 275)">
+    <!-- Ingredients -->
+    <text x="320" y="20" font-size="15" font-weight="900" fill="#0f172a" text-anchor="end">רשימת רכיבים (לפי ת"י 1145):</text>
+    <rect x="0" y="30" width="320" height="85" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5" />
+    <text x="305" y="58" font-size="13.5" font-weight="600" fill="#1e293b" text-anchor="end">
+      <tspan x="305" dy="0">סמולינה מחיטת דורום (מכיל גלוטן),</tspan>
+      <tspan x="305" dy="24">מים.</tspan>
+    </text>
+
+    <!-- Allergens -->
+    <rect x="0" y="125" width="320" height="90" rx="10" fill="#fffbeb" stroke="#fde68a" stroke-width="1.5" />
+    <text x="305" y="150" font-size="12.5" font-weight="900" fill="#92400e" text-anchor="end">מידע על אלרגנים:</text>
+    <text x="305" y="174" font-size="12" font-weight="700" fill="#78350f" text-anchor="end">
+      <tspan x="305" dy="0">מכיל: גלוטן (חיטה).</tspan>
+      <tspan x="305" dy="20">עלול להכיל: סויה, חרדל.</tspan>
+    </text>
+
+    <!-- Cooking Instructions -->
+    <rect x="0" y="225" width="320" height="100" rx="10" fill="#f0fdf4" stroke="#bbf7d0" stroke-width="1.5" />
+    <text x="305" y="250" font-size="12.5" font-weight="900" fill="#166534" text-anchor="end">הוראות הכנה ובישול:</text>
+    <text x="305" y="272" font-size="11.5" font-weight="600" fill="#14532d" text-anchor="end">
+      <tspan x="305" dy="0">1. להרתיח 5 ליטר מים עם כף מלח שטוחה.</tspan>
+      <tspan x="305" dy="19">2. להוסיף את הפסטה למים הרותחים.</tspan>
+      <tspan x="305" dy="19">3. לבשל 9 דקות (אל דנטה) או 11 דקות (רך).</tspan>
+    </text>
+
+    <!-- Manufacturer & Kosher details in Israel -->
+    <rect x="0" y="335" width="320" height="150" rx="10" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.5" />
+    <text x="305" y="358" font-size="12" font-weight="800" fill="#0f172a" text-anchor="end">פרטי יצרן וכשרות:</text>
+    <text x="305" y="380" font-size="11.5" font-weight="500" fill="#334155" text-anchor="end">
+      <tspan x="305" dy="0">מיוצר בישראל ע"י: טחנות הגליל ומפעלי</tspan>
+      <tspan x="305" dy="18">פסטה בע"מ, אזור תעשייה ציפורית.</tspan>
+      <tspan x="305" dy="18">שירות לקוחות ארצי: 1-800-40-50-60</tspan>
+      <tspan x="305" dy="20" font-weight="700">הוראות אחסון: לשמור במקום מוצל, קריר ויבש.</tspan>
+      <tspan x="305" dy="20" font-weight="800" fill="#166534">כשר למהדרין פרווה בהשגחת בד"ץ מהדרין</tspan>
+      <tspan x="305" dy="16" font-weight="700" fill="#166534">וברשות הרבנות הראשית לישראל.</tspan>
+    </text>
+
+    <!-- Barcode 729 -->
+    <g transform="translate(60, 500)">
+      <rect x="0" y="0" width="195" height="55" fill="#ffffff" stroke="#cbd5e1" rx="6" />
+      <line x1="20" y1="8" x2="20" y2="40" stroke="#000000" stroke-width="3" />
+      <line x1="28" y1="8" x2="28" y2="40" stroke="#000000" stroke-width="1.5" />
+      <line x1="34" y1="8" x2="34" y2="40" stroke="#000000" stroke-width="4" />
+      <line x1="44" y1="8" x2="44" y2="40" stroke="#000000" stroke-width="2" />
+      <line x1="52" y1="8" x2="52" y2="40" stroke="#000000" stroke-width="3" />
+      <line x1="62" y1="8" x2="62" y2="40" stroke="#000000" stroke-width="1.5" />
+      <line x1="70" y1="8" x2="70" y2="40" stroke="#000000" stroke-width="3.5" />
+      <line x1="82" y1="8" x2="82" y2="40" stroke="#000000" stroke-width="2" />
+      <line x1="92" y1="8" x2="92" y2="40" stroke="#000000" stroke-width="4" />
+      <line x1="104" y1="8" x2="104" y2="40" stroke="#000000" stroke-width="2" />
+      <line x1="114" y1="8" x2="114" y2="40" stroke="#000000" stroke-width="3" />
+      <line x1="126" y1="8" x2="126" y2="40" stroke="#000000" stroke-width="1.5" />
+      <line x1="136" y1="8" x2="136" y2="40" stroke="#000000" stroke-width="3" />
+      <line x1="146" y1="8" x2="146" y2="40" stroke="#000000" stroke-width="4" />
+      <line x1="158" y1="8" x2="158" y2="40" stroke="#000000" stroke-width="2" />
+      <line x1="168" y1="8" x2="168" y2="40" stroke="#000000" stroke-width="3" />
+      <line x1="178" y1="8" x2="178" y2="40" stroke="#000000" stroke-width="2" />
+      <text x="97" y="50" font-size="10" font-family="monospace" font-weight="bold" fill="#000000" text-anchor="middle">7 290008 765432</text>
+    </g>
+  </g>
+
+  <!-- Left Column: Authentic Israeli Nutrition Table according to Standard 1145 -->
+  <g transform="translate(55, 195)">
+    <rect x="0" y="0" width="345" height="680" rx="10" fill="#ffffff" stroke="#064e3b" stroke-width="2.5" />
+
+    <!-- Nutrition Table Header (ת"י 1145) -->
+    <rect x="0" y="0" width="345" height="52" rx="8 8 0 0" fill="#064e3b" />
+    <text x="172" y="24" font-size="16" font-weight="900" fill="#ffffff" text-anchor="middle">סימון תזונתי ב-100 גרם מזון</text>
+    <text x="172" y="42" font-size="11.5" font-weight="700" fill="#a7f3d0" text-anchor="middle">(לפי תקן ישראלי ת"י 1145)</text>
+
+    <!-- Table Rows -->
+    <g transform="translate(0, 52)">
+      <!-- Row 1: Energy -->
+      <rect x="0" y="0" width="345" height="38" fill="#f8fafc" />
+      <text x="325" y="24" font-size="13" font-weight="900" fill="#0f172a" text-anchor="end">אנרגיה (קלוריות)</text>
+      <text x="20" y="24" font-size="14" font-weight="900" fill="#0f172a" text-anchor="start">355</text>
+      <line x1="0" y1="38" x2="345" y2="38" stroke="#cbd5e1" stroke-width="1.5" />
+
+      <!-- Row 2: Fat -->
+      <rect x="0" y="38" width="345" height="36" fill="#ffffff" />
+      <text x="325" y="62" font-size="13" font-weight="900" fill="#0f172a" text-anchor="end">סך השומנים (גרם)</text>
+      <text x="20" y="62" font-size="13.5" font-weight="900" fill="#0f172a" text-anchor="start">1.5</text>
+      <line x1="0" y1="74" x2="345" y2="74" stroke="#e2e8f0" stroke-width="1" />
+
+      <!-- Row 3: מתוכם -->
+      <rect x="0" y="74" width="345" height="26" fill="#f1f5f9" />
+      <text x="325" y="92" font-size="11.5" font-weight="900" fill="#334155" text-anchor="end">מתוכם:</text>
+      <line x1="0" y1="100" x2="345" y2="100" stroke="#cbd5e1" stroke-width="1" />
+
+      <!-- Row 4: Saturated Fat -->
+      <rect x="0" y="100" width="345" height="34" fill="#ffffff" />
+      <text x="305" y="122" font-size="12" font-weight="600" fill="#1e293b" text-anchor="end">חומצות שומן רוויות (גרם)</text>
+      <text x="20" y="122" font-size="12.5" font-weight="700" fill="#0f172a" text-anchor="start">0.3</text>
+      <line x1="20" y1="134" x2="325" y2="134" stroke="#f1f5f9" stroke-width="1" />
+
+      <!-- Row 5: Trans Fat (Mandatory in 1145!) -->
+      <rect x="0" y="134" width="345" height="34" fill="#ffffff" />
+      <text x="305" y="156" font-size="12" font-weight="600" fill="#1e293b" text-anchor="end">חומצות שומן טראנס (גרם)</text>
+      <text x="20" y="156" font-size="12" font-weight="700" fill="#0f172a" text-anchor="start">פחות מ-0.5</text>
+      <line x1="20" y1="168" x2="325" y2="168" stroke="#f1f5f9" stroke-width="1" />
+
+      <!-- Row 6: Cholesterol (Mandatory in 1145!) -->
+      <rect x="0" y="168" width="345" height="34" fill="#ffffff" />
+      <text x="305" y="190" font-size="12" font-weight="600" fill="#1e293b" text-anchor="end">כולסטרול (מ"ג)</text>
+      <text x="20" y="190" font-size="12" font-weight="700" fill="#0f172a" text-anchor="start">0</text>
+      <line x1="0" y1="202" x2="345" y2="202" stroke="#cbd5e1" stroke-width="1.5" />
+
+      <!-- Row 7: Sodium (Mandatory in 1145!) -->
+      <rect x="0" y="202" width="345" height="36" fill="#f8fafc" />
+      <text x="325" y="226" font-size="13" font-weight="900" fill="#0f172a" text-anchor="end">נתרן (מ"ג)</text>
+      <text x="20" y="226" font-size="13.5" font-weight="900" fill="#0f172a" text-anchor="start">5</text>
+      <line x1="0" y1="238" x2="345" y2="238" stroke="#cbd5e1" stroke-width="1.5" />
+
+      <!-- Row 8: Carbs -->
+      <rect x="0" y="238" width="345" height="36" fill="#ffffff" />
+      <text x="325" y="262" font-size="13" font-weight="900" fill="#0f172a" text-anchor="end">סך הפחמימות (גרם)</text>
+      <text x="20" y="262" font-size="13.5" font-weight="900" fill="#0f172a" text-anchor="start">72.0</text>
+      <line x1="0" y1="274" x2="345" y2="274" stroke="#e2e8f0" stroke-width="1" />
+
+      <!-- Row 9: מתוכן -->
+      <rect x="0" y="274" width="345" height="26" fill="#f1f5f9" />
+      <text x="325" y="292" font-size="11.5" font-weight="900" fill="#334155" text-anchor="end">מתוכן:</text>
+      <line x1="0" y1="300" x2="345" y2="300" stroke="#cbd5e1" stroke-width="1" />
+
+      <!-- Row 10: Sugars -->
+      <rect x="0" y="300" width="345" height="34" fill="#ffffff" />
+      <text x="305" y="322" font-size="12" font-weight="600" fill="#1e293b" text-anchor="end">סוכרים (גרם)</text>
+      <text x="20" y="322" font-size="12.5" font-weight="700" fill="#0f172a" text-anchor="start">3.2</text>
+      <line x1="20" y1="334" x2="325" y2="334" stroke="#f1f5f9" stroke-width="1" />
+
+      <!-- Row 11: Teaspoons of Sugar -->
+      <rect x="0" y="334" width="345" height="34" fill="#f8fafc" />
+      <text x="305" y="356" font-size="12" font-weight="600" fill="#334155" text-anchor="end">כפיות סוכר</text>
+      <text x="20" y="356" font-size="12.5" font-weight="700" fill="#334155" text-anchor="start">0.8 (פחות מ-1)</text>
+      <line x1="0" y1="368" x2="345" y2="368" stroke="#cbd5e1" stroke-width="1.5" />
+
+      <!-- Row 12: Fiber -->
+      <rect x="0" y="368" width="345" height="34" fill="#ffffff" />
+      <text x="325" y="390" font-size="12.5" font-weight="600" fill="#0f172a" text-anchor="end">סיבים תזונתיים (גרם)</text>
+      <text x="20" y="390" font-size="12.5" font-weight="700" fill="#0f172a" text-anchor="start">3.0</text>
+      <line x1="0" y1="402" x2="345" y2="402" stroke="#e2e8f0" stroke-width="1" />
+
+      <!-- Row 13: Protein -->
+      <rect x="0" y="402" width="345" height="36" fill="#ffffff" />
+      <text x="325" y="426" font-size="13" font-weight="900" fill="#0f172a" text-anchor="end">חלבונים (גרם)</text>
+      <text x="20" y="426" font-size="13.5" font-weight="900" fill="#0f172a" text-anchor="start">12.5</text>
+      <line x1="0" y1="438" x2="345" y2="438" stroke="#064e3b" stroke-width="2" />
+    </g>
+
+    <!-- Serving size note -->
+    <g transform="translate(15, 520)">
+      <rect x="0" y="0" width="315" height="75" rx="8" fill="#f1f5f9" stroke="#cbd5e1" />
+      <text x="300" y="24" font-size="11.5" font-weight="800" fill="#0f172a" text-anchor="end">מידע על מנת הגשה:</text>
+      <text x="300" y="44" font-size="11" font-weight="500" fill="#334155" text-anchor="end">גודל מנה מומלץ: 80 גרם (לפני בישול)</text>
+      <text x="300" y="62" font-size="11" font-weight="500" fill="#334155" text-anchor="end">מספר מנות באריזה: כ-6 מנות</text>
+    </g>
+  </g>
+</svg>

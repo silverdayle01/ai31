@@ -12,6 +12,13 @@ import {
 } from 'firebase/firestore';
 import { db } from '../firebase';
 import { Declaration } from '../types';
+import {
+  MaintenanceGroupContext,
+  MergedMaintenanceMeta,
+  saveMaintenanceRecord,
+  deleteMaintenanceRecord
+} from '../utils/groupMaintenance';
+import { notify } from '../utils/notification';
 import { 
   Plus, 
   Search, 
@@ -77,11 +84,18 @@ const DEFAULT_DECLARATIONS = [
 
 interface DeclarationManagerProps {
   readOnly?: boolean;
+  declarationsProp?: (Declaration & MergedMaintenanceMeta)[];
+  groupContext?: MaintenanceGroupContext;
 }
 
-export const DeclarationManager: React.FC<DeclarationManagerProps> = ({ readOnly = false }) => {
-  const [declarations, setDeclarations] = useState<Declaration[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+export const DeclarationManager: React.FC<DeclarationManagerProps> = ({
+  readOnly = false,
+  declarationsProp,
+  groupContext
+}) => {
+  const [localDeclarations, setLocalDeclarations] = useState<(Declaration & MergedMaintenanceMeta)[]>([]);
+  const declarations = declarationsProp !== undefined ? declarationsProp : localDeclarations;
+  const [isLoading, setIsLoading] = useState(declarationsProp === undefined);
   const [isSaving, setIsSaving] = useState(false);
   const [isSeeding, setIsSeeding] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -91,22 +105,26 @@ export const DeclarationManager: React.FC<DeclarationManagerProps> = ({ readOnly
   const [newForm, setNewForm] = useState<{ text: string; category: string; explanation: string }>({ text: '', category: '', explanation: '' });
 
   useEffect(() => {
+    if (declarationsProp !== undefined) {
+      setIsLoading(false);
+      return;
+    }
     const q = query(collection(db, 'declarations'), orderBy('text', 'asc'));
     const unsubscribe = onSnapshot(q, (snapshot) => {
       const data = snapshot.docs.map(doc => ({
         id: doc.id,
         ...doc.data()
       })) as Declaration[];
-      setDeclarations(data);
+      setLocalDeclarations(data);
       setIsLoading(false);
 
-      // Auto-seed if empty
-      if (snapshot.empty && !isSeeding) {
+      // Auto-seed if empty (SuperAdmin only)
+      if (snapshot.empty && !isSeeding && (!groupContext || groupContext.isSuperAdmin)) {
         autoSeed(data);
       }
     });
     return () => unsubscribe();
-  }, []);
+  }, [declarationsProp !== undefined]);
 
   const autoSeed = async (currentData: Declaration[]) => {
     setIsSeeding(true);
@@ -138,11 +156,12 @@ export const DeclarationManager: React.FC<DeclarationManagerProps> = ({ readOnly
     if (!newForm.text) return;
     setIsSaving(true);
     try {
-      await addDoc(collection(db, 'declarations'), newForm);
+      await saveMaintenanceRecord('declarations', newForm, null, groupContext);
       setNewForm({ text: '', category: '', explanation: '' });
       setShowAddForm(false);
-    } catch (error) {
+    } catch (error: any) {
       console.error('Error adding declaration:', error);
+      notify.error(error?.message || 'שגיאה בהוספת הצהרה');
     } finally {
       setIsSaving(false);
     }
@@ -152,10 +171,12 @@ export const DeclarationManager: React.FC<DeclarationManagerProps> = ({ readOnly
     if (!editForm.text) return;
     setIsSaving(true);
     try {
-      await updateDoc(doc(db, 'declarations', id), editForm);
+      const target = declarations.find(d => d.id === id) || { id };
+      await saveMaintenanceRecord('declarations', editForm, target, groupContext);
       setEditingId(null);
-    } catch (error) {
+    } catch (error: any) {
       console.error('Error updating declaration:', error);
+      notify.error(error?.message || 'שגיאה בעדכון הצהרה');
     } finally {
       setIsSaving(false);
     }
@@ -164,9 +185,11 @@ export const DeclarationManager: React.FC<DeclarationManagerProps> = ({ readOnly
   const handleDelete = async (id: string) => {
     if (!window.confirm('האם אתה בטוח שברצונך למחוק הצהרה זו?')) return;
     try {
-      await deleteDoc(doc(db, 'declarations', id));
-    } catch (error) {
+      const target = declarations.find(d => d.id === id) || { id };
+      await deleteMaintenanceRecord('declarations', target, groupContext);
+    } catch (error: any) {
       console.error('Error deleting declaration:', error);
+      notify.error(error?.message || 'לא ניתן למחוק הצהרת מערכת בסיסית.');
     }
   };
 

@@ -1,3 +1,4 @@
+import { authFetch } from '../../utils/authFetch';
 
 export interface PackagingRecommendation {
   packaging_type: 'box' | 'cylinder' | 'flat';
@@ -25,7 +26,7 @@ export interface ShelfLifeRecommendation {
 export class PackagingAiService {
   async recommendPackaging(name: string, description: string, weight: number): Promise<PackagingRecommendation | null> {
     try {
-      const response = await fetch('/api/ai/recommend-packaging', {
+      const response = await authFetch('/api/ai/recommend-packaging', {
         method: 'POST',
         headers: { 
           'Content-Type': 'application/json'
@@ -58,7 +59,7 @@ export class PackagingAiService {
 
   async recommendShelfLife(name: string, description: string, ingredients: string[], existingDeclarations: string[], availableDeclarations?: any[]): Promise<ShelfLifeRecommendation | null> {
     try {
-      const response = await fetch('/api/ai/recommend-shelf-life', {
+      const response = await authFetch('/api/ai/recommend-shelf-life', {
         method: 'POST',
         headers: { 
           'Content-Type': 'application/json'

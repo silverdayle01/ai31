@@ -38,6 +38,7 @@ export interface SubIngredient {
   showQidOnLabel?: boolean;
   showOnLabel?: boolean;
   weight?: number;
+  qidManualOverride?: boolean;
   storageConditions?: string;
 }
 
@@ -49,6 +50,7 @@ export interface Food {
   nameEn: string;
   nameHe: string;
   originalName?: string;
+  labelDisplayDescription?: string;
   description?: string;
   descriptionHe?: string | null;
   category: string;
@@ -60,6 +62,8 @@ export interface Food {
   manufacturerSupplier?: string;
   manufacturerRawMaterialName?: string;
   manufacturerSku?: string;
+  catalogItemCode?: string | number;
+  catalog_item_code?: string | number;
   publicationDate?: string;
   lastSyncedAt: any;
   nutrients?: FoodNutrient[];
@@ -74,6 +78,9 @@ export interface Food {
   userId?: string;
   isPublic?: boolean;
   sharedWith?: string[];
+  distributedTo?: string[]; // UIDs of users who have been granted update/edit permission by creator
+  group?: string; // Group name (e.g. 'יזמים')
+  groupId?: string; // Group document ID
   creatorName?: string;
   creatorEmail?: string;
   countryOfOrigin?: string;
@@ -83,6 +90,11 @@ export interface Food {
   shelfLifeUnit?: 'days' | 'months';
   foodCertifications?: string[];
   foodDeclarations?: string[];
+  isLocked?: boolean;
+  lockedByUid?: string;
+  lockedByName?: string;
+  lockedByEmail?: string;
+  lockedAt?: any;
 }
 
 export interface RecipeIngredient {
@@ -90,6 +102,7 @@ export interface RecipeIngredient {
   foodId: string;
   nameHe: string;
   originalName?: string;
+  labelDisplayDescription?: string;
   weight: number;
   nutrients: FoodNutrient[];
   water_100g?: number;
@@ -100,6 +113,7 @@ export interface RecipeIngredient {
   QUIDString?: string;
   showOnLabel?: boolean;
   showQidOnLabel?: boolean;
+  qidManualOverride?: boolean;
   originalNamesList?: string[];
   isServingScenario?: boolean;
   isAdditive?: boolean;
@@ -111,16 +125,34 @@ export interface RecipeIngredient {
   originalConversionDetail?: string;
   useConversion?: boolean;
   previousManualWeight?: number;
+  containsAllergens?: string[];
+  mayContainAllergens?: string[];
+  foodDeclarations?: string[];
+  declarations?: string[];
   grossPercentage?: number;
+  isGrossPercentageManual?: boolean;
   isFromSpec?: boolean;
+  normalizedWeight?: number;
+  originalIndex?: number;
+  originalNutrients?: FoodNutrient[];
+  nutrientOverrides?: Record<string, number>;
+  isReplaced?: boolean;
+  replacedByInstanceId?: string;
+  isReplacementForInstanceId?: string;
 }
 
 export interface Recipe {
   id?: string;
-  name: string;
+  name: string; // שם מתכון מסחרי
+  foodName?: string; // שם מתכון לתווית (שם מזון) על פי התקן
   nameArabic?: string;
   totalWeight: number;
+  totalNormalizedWeightOverride?: number;
   netWeight?: number;
+  packageNetWeight?: number;
+  packageNetWeightUnit?: 'g' | 'kg' | 'ml' | 'l';
+  ingredientWeightUnit?: 'g' | 'kg';
+  workspaceId?: string;
   ingredients: RecipeIngredient[];
   nutrientsSummary: Record<string, number>;
   userId: string;
@@ -134,7 +166,11 @@ export interface Recipe {
     servingSizes?: CustomServing[];
     showLabel: boolean;
     arabicEnabled?: boolean;
-    calorieCalculationMethod?: 'standard' | 'formulated';
+    showCommercialNameOnLabel?: boolean;
+    showFoodNameOnLabel?: boolean;
+    calorieCalculationMethod?: 'standard' | 'formulated' | 'lab';
+    packageNetWeight?: number;
+    packageNetWeightUnit?: 'g' | 'kg' | 'ml' | 'l';
     showNonMandatoryNutrients?: boolean;
     isDateOmitedWithImprintText?: boolean;
     printExpirationEnabled?: boolean;
@@ -145,8 +181,10 @@ export interface Recipe {
     printKosherEnabled?: boolean;
     printEntitiesEnabled?: boolean;
     printPreparationInstructionsEnabled?: boolean;
+    printFontStandardsEnabled?: boolean;
     useLabValues?: Record<string, boolean>;
     labValues?: Record<string, number>;
+    labelNotes?: string;
   };
   createdAt?: any;
   updatedAt?: any;
@@ -160,6 +198,7 @@ export interface Recipe {
   }>;
   // New weights and output fields
   servingDescription?: string;
+  servingProductDescription?: string;
   servingWeightGrams?: number;
   numServings?: number;
   productionDate?: string;
@@ -169,7 +208,10 @@ export interface Recipe {
   kosherType?: 'parve' | 'dairy' | 'meat' | null;
   sku?: string;
   projectName?: string;
+  companyName?: string;
+  company_name?: string;
   labelInstructions?: string;
+  labelNotes?: string;
   packagingWeightGrams?: number;
   useByDays?: number;
   shelf_life_after_opening_days?: number; // kept for legacy
@@ -177,6 +219,9 @@ export interface Recipe {
   entities?: EntityDetail[];
   isPublic?: boolean;
   sharedWith?: string[]; // Array of user UIDs
+  distributedTo?: string[]; // Array of user UIDs granted edit permissions by creator
+  group?: string; // Group name (e.g. 'יזמים')
+  groupId?: string; // Group document ID
   originalAuthorId?: string;
   isShelfLifeFromAi?: boolean;
   creatorName?: string;
@@ -191,6 +236,11 @@ export interface Recipe {
   isServingLiquid?: boolean;
   isComplianceApplied?: boolean;
   complianceResult?: any;
+  isLocked?: boolean;
+  lockedByUid?: string;
+  lockedByName?: string;
+  lockedByEmail?: string;
+  lockedAt?: any;
 }
 
 export interface CookingFactor {
@@ -222,7 +272,7 @@ export interface FoodCategory {
   evaporation_factor?: number; // Added for Water Loss calculation (0-1)
 }
 
-export type AppTab = 'dashboard' | 'recipes' | 'builder' | 'foods' | 'maintenance' | 'users' | 'settings' | 'help' | 'tickets' | 'quick-label';
+export type AppTab = 'dashboard' | 'recipes' | 'builder' | 'foods' | 'maintenance' | 'label-check' | 'users' | 'settings' | 'help' | 'tickets' | 'quick-label';
 
 export type PermissionType = 'none' | 'read' | 'write';
 
@@ -231,19 +281,41 @@ export interface UserPermissions {
   recipes: PermissionType;
   foods: PermissionType;
   maintenance: PermissionType;
+  labelCheck?: PermissionType;
   users: PermissionType;
   settings: PermissionType;
   help: PermissionType;
   tickets: PermissionType;
 }
 
+export interface GlobalUserSettings {
+  hideQuickLabel: boolean; // הסתרת תווית מהירה במפרט ובסרגל הצדי לכל המשתמשים
+  hideFoodsModuleForUsers: boolean; // הסתרת מאגר רכיבים למשתמשים רגילים
+  defaultRecipeLimit: number | null; // ברירת מחדל למגבלת יצירת מתכונים למשתמשים
+  disableExportForUsers: boolean; // חסימת ייצוא PDF והורדה למשתמשים רגילים
+  requireAdminRecipeApproval: boolean; // דרישת אישור מנהל לפרסום מתכונים
+  disableServingScenarioForUsers?: boolean; // ביטול/הסתרת עמודת תרחיש מנה בטבלת המתכון למשתמשים
+  allowStandardNameForUsers?: boolean; // אפשרות להוספת שם תקני לרכיבים למשתמשים (ברירת מחדל: false / לא ניתן להוסיף)
+  allowIngredientNutrientOverrides?: boolean; // אפשרות לעדכן ערכים תזונתיים וויטמינים ברכיבים באופן גורף (ברירת מחדל: false / לא לעדכן)
+  systemNoticeBanner?: string; // הודעה גורפת במערכת
+  updatedAt?: any;
+  updatedBy?: string;
+}
+
 export interface SystemUser {
   id: string;
   uid?: string;
   email: string;
+  username?: string;
+  linkedGmail?: string;
+  linkedPasswordUid?: string;
+  isLinkedGmailProfile?: boolean;
+  authMethod?: 'google' | 'password' | 'both';
+  isPreRegisteredByAdmin?: boolean;
+  passwordUpdatedAt?: any;
   displayName?: string;
   photoURL?: string;
-  role: 'admin' | 'user';
+  role: 'admin' | 'group_admin' | 'user';
   permissions?: UserPermissions;
   status?: 'active' | 'suspended';
   createdAt: any;
@@ -253,6 +325,20 @@ export interface SystemUser {
   isSupportAllowed?: boolean;
   subscriptionDuration?: number | null; // in days
   aiAnalysisCount?: number;
+  disableServingScenario?: boolean; // ביטול/הסתרת תרחיש מנה למשתמש ספציפי
+  allowStandardName?: boolean; // אפשרות להוספת שם תקני לרכיבים למשתמש ספציפי (ברירת מחדל: false)
+  allowIngredientNutrientOverrides?: boolean; // אפשרות לעדכן ערכים תזונתיים וויטמינים ברכיבים למשתמש ספציפי
+  group?: string; // Group name (e.g. 'יזמים')
+  groupId?: string; // Group ID (e.g. 'group-entrepreneurs')
+}
+
+export interface UserGroup {
+  id: string;
+  name: string;
+  description?: string;
+  isDefault?: boolean;
+  createdAt?: any;
+  updatedAt?: any;
 }
 
 export interface AdditiveLimit {
@@ -301,6 +387,19 @@ export interface Declaration {
   explanation?: string;
 }
 
+export interface BusinessProfile {
+  id: string;
+  name: string; // שם העסק / חברה מסחרית
+  orgId?: string; // ח.פ / תעודת רישום עסק
+  email?: string; // כתובת אימייל
+  phone?: string; // טלפון ליצירת קשר
+  address?: string; // כתובת
+  isDefault?: boolean; // ברירת מחדל שנבחרה על ידי המשתמש
+  notes?: string; // הערות
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 export interface EntityDetail {
   id: string;
   type: 'manufacturer' | 'marketer' | 'packer' | 'importer' | 'origin';
@@ -309,11 +408,42 @@ export interface EntityDetail {
   details?: string;
 }
 
-export interface Announcement {
-  id?: string;
-  title: string;
-  content: string;
-  createdAt: any;
-  createdBy?: string;
+export interface LabTestNutrientResult {
+  id: string;
+  analysisId: string;
+  nutrientCode: string;
+  value: number; // per 100g
 }
+
+export interface LabTestAnalysis {
+  id: string;
+  testId: string;
+  analysisNumber: string;
+  date: string;
+  labName: string;
+  pdfUrl?: string;
+}
+
+export interface LabTest {
+  id: string;
+  recipeId: string;
+  testName: string;
+  description: string;
+  createdAt: any;
+}
+
+export type RegulatoryRuleTarget = 'כללי' | 'רכיבים' | 'רכיבים תזונתיים';
+
+export interface RegulatoryRule {
+  id: number;
+  standard_number: '1145' | '1169' | '1145, 1169' | string; // מספר תקן 1145, 1169 או שניהם (1145, 1169)
+  target_category?: RegulatoryRuleTarget | string; // יעד להנחיה: כללי | רכיבים | רכיבים תזונתיים
+  rule_description: string; // תיאור הכלל
+  guideline: string; // הנחיה לבדיקה
+  is_active?: number | boolean; // סטטוס הכלל: 1/true = פעיל, 0/false = לא פעיל
+  updated_by: string; // משתמש שעדכן את הכלל
+  updated_at: string; // תאריך עדכון
+  created_at: string; // תאריך יצירה
+}
+
 

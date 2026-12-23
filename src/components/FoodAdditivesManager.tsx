@@ -33,6 +33,7 @@ interface FoodAdditivesManagerProps {
   categories: FoodCategory[];
   isAdmin: boolean;
   readOnly?: boolean;
+  groupContext?: import('../utils/groupMaintenance').MaintenanceGroupContext;
 }
 
 export const FoodAdditivesManager: React.FC<FoodAdditivesManagerProps> = ({ 
@@ -40,7 +41,8 @@ export const FoodAdditivesManager: React.FC<FoodAdditivesManagerProps> = ({
   limits, 
   categories,
   isAdmin,
-  readOnly = false
+  readOnly = false,
+  groupContext
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [filterCategory, setFilterCategory] = useState<string>('all');
@@ -273,20 +275,9 @@ export const FoodAdditivesManager: React.FC<FoodAdditivesManagerProps> = ({
         is_allergen: !!formData.is_allergen
       };
 
-      let additiveId = editingAdditive?.id;
-
-      if (additiveId) {
-        await updateDoc(doc(db, 'food_additives', additiveId), {
-          ...dataToSave,
-          updated_at: serverTimestamp()
-        });
-      } else {
-        const docRef = await addDoc(collection(db, 'food_additives'), {
-          ...dataToSave,
-          created_at: serverTimestamp()
-        });
-        additiveId = docRef.id;
-      }
+      const { saveMaintenanceRecord, deleteMaintenanceRecord } = await import('../utils/groupMaintenance');
+      const savedId = await saveMaintenanceRecord('food_additives', dataToSave, editingAdditive as any, groupContext);
+      const additiveId = editingAdditive?.id || savedId;
 
       // Sync limits
       if (additiveId) {
@@ -296,7 +287,9 @@ export const FoodAdditivesManager: React.FC<FoodAdditivesManagerProps> = ({
         // 2. Identify limits to delete (those in DB but not in form)
         const limitsToDelete = currentDbLimits.filter(dl => !limitFormData.find(fl => fl.id === dl.id));
         for (const dl of limitsToDelete) {
-          if (dl.id) await deleteDoc(doc(db, 'additive_limits', dl.id));
+          if (dl.id) {
+            await deleteMaintenanceRecord('additive_limits', dl as any, groupContext).catch(() => {});
+          }
         }
 
         // 3. Update or Add limits from form
@@ -305,25 +298,17 @@ export const FoodAdditivesManager: React.FC<FoodAdditivesManagerProps> = ({
             additive_id: additiveId,
             category_id: fl.category_id,
             max_level_mg_kg: fl.is_gmp ? 0 : Number(fl.max_level_mg_kg),
-            is_gmp: !!fl.is_gmp,
-            updated_at: serverTimestamp()
+            is_gmp: !!fl.is_gmp
           };
-
-          if (fl.id) {
-            await updateDoc(doc(db, 'additive_limits', fl.id), limitData);
-          } else {
-            await addDoc(collection(db, 'additive_limits'), {
-              ...limitData,
-              created_at: serverTimestamp()
-            });
-          }
+          const existingLimit = fl.id ? currentDbLimits.find(l => l.id === fl.id) : null;
+          await saveMaintenanceRecord('additive_limits', limitData, existingLimit as any, groupContext);
         }
       }
 
       setIsModalOpen(false);
-    } catch (err) {
+    } catch (err: any) {
       console.error('Error saving food additive:', err);
-      setError('שגיאה בשמירת הנתונים. נא לנסות שוב.');
+      setError(err?.message || 'שגיאה בשמירת הנתונים. נא לנסות שוב.');
     } finally {
       setIsSaving(false);
     }
@@ -332,11 +317,15 @@ export const FoodAdditivesManager: React.FC<FoodAdditivesManagerProps> = ({
   const handleDelete = async () => {
     if (!additiveToDelete?.id) return;
     setIsDeleting(true);
+    setError(null);
     try {
-      await deleteDoc(doc(db, 'food_additives', additiveToDelete.id));
+      const { deleteMaintenanceRecord } = await import('../utils/groupMaintenance');
+      await deleteMaintenanceRecord('food_additives', additiveToDelete as any, groupContext);
       setAdditiveToDelete(null);
-    } catch (error) {
-      console.error('Error deleting food additive:', error);
+    } catch (err: any) {
+      console.error('Error deleting food additive:', err);
+      setError(err?.message || 'לא ניתן למחוק תוסף מערכת בסיסי.');
+      setAdditiveToDelete(null);
     } finally {
       setIsDeleting(false);
     }
@@ -377,8 +366,8 @@ export const FoodAdditivesManager: React.FC<FoodAdditivesManagerProps> = ({
                 className="w-full h-full pr-10 pl-4 bg-white border border-stone-200 rounded-xl focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 outline-none transition-all font-bold text-sm appearance-none cursor-pointer"
               >
                 <option value="all">כל התפקידים הטכנולוגיים</option>
-                {additiveCategories.map(cat => (
-                  <option key={cat} value={cat}>{cat}</option>
+                {additiveCategories.map((cat, catIdx) => (
+                  <option key={`cat-${cat}-${catIdx}`} value={cat}>{cat}</option>
                 ))}
               </select>
             </div>

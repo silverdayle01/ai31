@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { Plus, Trash2, Search, X } from 'lucide-react';
 import { RecipeIngredient, Food, Recipe } from '../types';
 import { evaluateSearchMatch } from '../utils/search-engine';
+import { resolveIngredientNameFromFood } from '../utils/recipe-utils';
 
 export const QuickLabel: React.FC<{ 
   allFoods: Food[], 
@@ -45,12 +46,14 @@ export const QuickLabel: React.FC<{
 
   const addIngredient = (food: Food) => {
     console.log("addIngredient called with:", food);
-    const displayName = food.nameHe || (food.aliases?.he && food.aliases.he.length > 0 ? food.aliases.he[0] : food.nameHe);
+    const { targetName, labelDisplayDescription } = resolveIngredientNameFromFood(food);
+    const displayName = targetName || (food.aliases?.he && food.aliases.he.length > 0 ? food.aliases.he[0] : food.nameHe);
     
     setIngredients(prev => [...prev, { 
         instanceId: Date.now().toString() + Math.random().toString(),
         foodId: food.id, 
         nameHe: displayName, 
+        labelDisplayDescription: labelDisplayDescription || '',
         percentage: 0, 
         weight: 0,
         nutrients: food.nutrients || [],
@@ -114,12 +117,34 @@ export const QuickLabel: React.FC<{
     if (!searchQuery) return [];
     
     return allFoods
-      .map(f => ({
-        food: f,
-        matchResult: evaluateSearchMatch(searchQuery, [f.nameHe, f.nameEn, ...(f.aliases?.he || [])])
-      }))
-      .filter(item => item.matchResult.score > 0)
-      .sort((a, b) => b.matchResult.score - a.matchResult.score)
+      .map(f => {
+        const nameTargets = [f.nameHe, f.nameEn, f.originalName].filter(Boolean);
+        const aliasesList = f.aliases?.he || (Array.isArray(f.aliases) ? f.aliases : []);
+        const aliasTargets = Array.isArray(aliasesList) ? aliasesList.filter(Boolean) : [];
+
+        const nameEval = evaluateSearchMatch(searchQuery, nameTargets);
+        const aliasEval = evaluateSearchMatch(searchQuery, aliasTargets);
+
+        if (!nameEval.matched && !aliasEval.matched) return null;
+
+        const isNameMatch = nameEval.matched;
+        const score = isNameMatch ? nameEval.score : aliasEval.score;
+
+        return {
+          food: f,
+          isNameMatch,
+          score
+        };
+      })
+      .filter((item): item is NonNullable<typeof item> => item !== null)
+      .sort((a, b) => {
+        const aIsName = a.isNameMatch ? 1 : 0;
+        const bIsName = b.isNameMatch ? 1 : 0;
+        if (aIsName !== bIsName) {
+          return bIsName - aIsName;
+        }
+        return b.score - a.score;
+      })
       .map(item => item.food);
   }, [allFoods, searchQuery]);
 

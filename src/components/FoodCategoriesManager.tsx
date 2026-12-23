@@ -28,6 +28,12 @@ import {
 } from 'firebase/firestore';
 import { db, auth } from '../firebase';
 import { FoodCategory } from '../types';
+import {
+  MaintenanceGroupContext,
+  MergedMaintenanceMeta,
+  saveMaintenanceRecord,
+  deleteMaintenanceRecord
+} from '../utils/groupMaintenance';
 
 enum OperationType {
   CREATE = 'create',
@@ -64,22 +70,27 @@ interface FoodCategoriesManagerProps {
   isOpen: boolean;
   onClose: () => void;
   readOnly?: boolean;
+  categoriesProp?: (FoodCategory & MergedMaintenanceMeta)[];
+  groupContext?: MaintenanceGroupContext;
 }
 
 export const FoodCategoriesManager: React.FC<FoodCategoriesManagerProps> = ({ 
   isOpen, 
   onClose,
-  readOnly = false 
+  readOnly = false,
+  categoriesProp,
+  groupContext
 }) => {
-  const [categories, setCategories] = useState<FoodCategory[]>([]);
+  const [localCategories, setLocalCategories] = useState<(FoodCategory & MergedMaintenanceMeta)[]>([]);
+  const categories = categoriesProp !== undefined ? categoriesProp : localCategories;
   const [searchTerm, setSearchTerm] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [editingCategory, setEditingCategory] = useState<FoodCategory | null>(null);
+  const [editingCategory, setEditingCategory] = useState<(FoodCategory & MergedMaintenanceMeta) | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [isSeeding, setIsSeeding] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [categoryToDelete, setCategoryToDelete] = useState<FoodCategory | null>(null);
+  const [categoryToDelete, setCategoryToDelete] = useState<(FoodCategory & MergedMaintenanceMeta) | null>(null);
 
   const [formData, setFormData] = useState<Partial<FoodCategory>>({
     category_name_he: '',
@@ -87,15 +98,16 @@ export const FoodCategoriesManager: React.FC<FoodCategoriesManagerProps> = ({
   });
 
   useEffect(() => {
+    if (categoriesProp !== undefined) return;
     const q = query(collection(db, 'food_categories'), orderBy('category_name_he'));
     const unsubscribe = onSnapshot(q, (snapshot) => {
       const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as FoodCategory));
-      setCategories(data);
+      setLocalCategories(data);
     }, (err) => {
       handleFirestoreError(err, OperationType.LIST, 'food_categories');
     });
     return () => unsubscribe();
-  }, []);
+  }, [categoriesProp !== undefined]);
 
   const handleOpenModal = (category?: FoodCategory) => {
     setError(null);
@@ -134,21 +146,11 @@ export const FoodCategoriesManager: React.FC<FoodCategoriesManagerProps> = ({
         evaporation_factor: formData.evaporation_factor !== undefined ? Number(formData.evaporation_factor) : null
       };
 
-      if (editingCategory?.id) {
-        await updateDoc(doc(db, 'food_categories', editingCategory.id), {
-          ...dataToSave,
-          updated_at: serverTimestamp()
-        });
-      } else {
-        await addDoc(collection(db, 'food_categories'), {
-          ...dataToSave,
-          created_at: serverTimestamp()
-        });
-      }
+      await saveMaintenanceRecord('food_categories', dataToSave, editingCategory, groupContext);
       setIsModalOpen(false);
-    } catch (err) {
+    } catch (err: any) {
       console.error('Error saving food category:', err);
-      setError('שגיאה בשמירת הנתונים. נא לנסות שוב.');
+      setError(err?.message || 'שגיאה בשמירת הנתונים. נא לנסות שוב.');
     } finally {
       setIsSaving(false);
     }
@@ -157,11 +159,14 @@ export const FoodCategoriesManager: React.FC<FoodCategoriesManagerProps> = ({
   const handleDelete = async () => {
     if (!categoryToDelete?.id) return;
     setIsDeleting(true);
+    setError(null);
     try {
-      await deleteDoc(doc(db, 'food_categories', categoryToDelete.id));
+      await deleteMaintenanceRecord('food_categories', categoryToDelete, groupContext);
       setCategoryToDelete(null);
-    } catch (error) {
-      console.error('Error deleting food category:', error);
+    } catch (err: any) {
+      console.error('Error deleting food category:', err);
+      setError(err?.message || 'לא ניתן למחוק פריט זה.');
+      setCategoryToDelete(null);
     } finally {
       setIsDeleting(false);
     }

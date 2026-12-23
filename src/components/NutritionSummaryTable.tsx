@@ -21,8 +21,8 @@ export const NutritionSummaryTable: React.FC<any> = ({
         <thead className="bg-stone-100">
           <tr>
             <th className="p-1.5 text-[10px] font-black text-stone-600 uppercase tracking-wider">נוטריאנט</th>
-            <th className="p-1.5 text-[10px] font-black text-stone-600 uppercase tracking-wider text-center">לפני פחת</th>
-            <th className="p-1.5 text-[10px] font-black text-stone-600 uppercase tracking-wider text-center">אחרי פחת</th>
+            <th className="p-1.5 text-[10px] font-black text-stone-600 uppercase tracking-wider text-center">לפני הכנה</th>
+            <th className="p-1.5 text-[10px] font-black text-stone-600 uppercase tracking-wider text-center">לאחר הכנה</th>
             <th className="p-1.5 text-[10px] font-black text-stone-600 uppercase tracking-wider text-center">מעבדה</th>
             <th className="p-1.5 text-[10px] font-black text-stone-600 uppercase tracking-wider text-center">ערך סופי</th>
             <th className="p-1.5 text-[10px] font-black text-stone-600 uppercase tracking-wider text-center">ערך לתווית</th>

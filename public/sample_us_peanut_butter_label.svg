@@ -1,0 +1,204 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 1050" width="800" height="1050" style="background:#f4efe6; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;">
+  <!-- Realistic label drop shadow and border -->
+  <defs>
+    <filter id="shadow" x="-5%" y="-3%" width="110%" height="108%" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#000000" flood-opacity="0.18" />
+    </filter>
+    <linearGradient id="jarLabelGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fffdfa" />
+      <stop offset="100%" stop-color="#f5efe6" />
+    </linearGradient>
+    <linearGradient id="headerGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#8b1e0f" />
+      <stop offset="50%" stop-color="#b8321c" />
+      <stop offset="100%" stop-color="#8b1e0f" />
+    </linearGradient>
+  </defs>
+
+  <!-- Main Label Body -->
+  <rect x="25" y="25" width="750" height="1000" rx="16" fill="url(#jarLabelGrad)" stroke="#d5c8b5" stroke-width="2" filter="url(#shadow)" />
+
+  <!-- Top Brand Banner -->
+  <rect x="25" y="25" width="750" height="110" rx="16" fill="url(#headerGrad)" />
+  <rect x="25" y="115" width="750" height="20" fill="#b8321c" />
+  
+  <text x="400" y="70" font-size="34" font-weight="900" fill="#ffffff" text-anchor="middle" letter-spacing="2">SUN VALLEY™</text>
+  <text x="400" y="105" font-size="18" font-weight="700" fill="#fed7aa" text-anchor="middle" letter-spacing="4">CLASSIC AMERICAN CREAMY PEANUT BUTTER</text>
+
+  <!-- Golden Sub-Banner -->
+  <rect x="25" y="135" width="750" height="35" fill="#d97706" />
+  <text x="400" y="159" font-size="14" font-weight="800" fill="#ffffff" text-anchor="middle" letter-spacing="2">MADE WITH 100% USA GROWN ROASTED PEANUTS • GLUTEN FREE</text>
+
+  <!-- Main Columns: Left (Product Info & Ingredients) | Right (FDA Nutrition Facts) -->
+  
+  <!-- LEFT COLUMN: Product description, Ingredients, Allergens, Barcode -->
+  <g transform="translate(60, 200)">
+    <!-- Stamp / Icon -->
+    <rect x="0" y="0" width="310" height="50" rx="8" fill="#fef3c7" stroke="#f59e0b" stroke-width="1.5" />
+    <text x="15" y="31" font-size="15" font-weight="800" fill="#92400e">★ ALL NATURAL RECIPE ★</text>
+    <text x="210" y="32" font-size="16" font-weight="900" fill="#b45309">Ⓤ KOSHER</text>
+
+    <!-- Net Content Callout -->
+    <rect x="0" y="65" width="310" height="42" rx="6" fill="#1e293b" />
+    <text x="155" y="92" font-size="16" font-weight="900" fill="#f8fafc" text-anchor="middle" letter-spacing="1">NET WT. 16 OZ. (1 LB) 454g ℮</text>
+
+    <!-- Ingredients Title -->
+    <text x="0" y="140" font-size="16" font-weight="900" fill="#0f172a" letter-spacing="0.5">INGREDIENTS / INGRÉDIENTS:</text>
+    
+    <!-- Ingredients Text Block -->
+    <rect x="0" y="150" width="310" height="175" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1" />
+    <text x="12" y="174" font-size="13" font-weight="700" fill="#1e293b" width="285">
+      <tspan x="12" dy="0">ROASTED PEANUTS (90%), SUGAR,</tspan>
+      <tspan x="12" dy="20">HYDROGENATED VEGETABLE OIL</tspan>
+      <tspan x="12" dy="20">(COTTONSEED, SOYBEAN AND RAPESEED</tspan>
+      <tspan x="12" dy="20">OIL) TO PREVENT SEPARATION, SALT.</tspan>
+      <tspan x="12" dy="30" font-weight="900" fill="#b91c1c">CONTAINS: PEANUTS, SOY.</tspan>
+      <tspan x="12" dy="22" font-weight="700" fill="#475569">MAY CONTAIN: TREE NUTS (ALMONDS,</tspan>
+      <tspan x="12" dy="20" font-weight="700" fill="#475569">PECANS, CASHEWS), SESAME.</tspan>
+    </text>
+
+    <!-- Storage Instructions -->
+    <rect x="0" y="340" width="310" height="75" rx="6" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1" />
+    <text x="12" y="362" font-size="12" font-weight="800" fill="#0f172a">STORAGE INSTRUCTIONS:</text>
+    <text x="12" y="382" font-size="11" font-weight="500" fill="#475569">
+      <tspan x="12" dy="0">Store in a cool, dry and dark place.</tspan>
+      <tspan x="12" dy="16">No refrigeration needed once opened.</tspan>
+    </text>
+
+    <!-- Manufacturer details -->
+    <text x="0" y="445" font-size="11" font-weight="800" fill="#334155">MANUFACTURED BY:</text>
+    <text x="0" y="462" font-size="11" font-weight="600" fill="#475569">SUN VALLEY NUT COMPANY INC.</text>
+    <text x="0" y="478" font-size="11" font-weight="500" fill="#64748b">2840 E. INDUSTRIAL WAY, FRESNO, CA 93725 USA</text>
+    <text x="0" y="494" font-size="11" font-weight="800" fill="#0369a1">PRODUCT OF THE UNITED STATES OF AMERICA</text>
+
+    <!-- UPC Barcode Graphic -->
+    <g transform="translate(10, 525)">
+      <rect x="-10" y="-10" width="290" height="95" fill="#ffffff" stroke="#94a3b8" stroke-width="1" rx="4" />
+      <!-- Barcode lines -->
+      <path d="M 10 5 L 10 60 M 14 5 L 14 60 M 20 5 L 20 60 M 26 5 L 26 60 M 30 5 L 30 60 M 38 5 L 38 60 M 42 5 L 42 60 M 50 5 L 50 60 M 54 5 L 54 60 M 62 5 L 62 60 M 70 5 L 70 60 M 76 5 L 76 60 M 82 5 L 82 60 M 88 5 L 88 60 M 96 5 L 96 60 M 102 5 L 102 60 M 110 5 L 110 60 M 114 5 L 114 60 M 122 5 L 122 60 M 128 5 L 128 60 M 134 5 L 134 60 M 140 5 L 140 60 M 148 5 L 148 60 M 154 5 L 154 60 M 162 5 L 162 60 M 168 5 L 168 60 M 174 5 L 174 60 M 182 5 L 182 60 M 190 5 L 190 60 M 196 5 L 196 60 M 202 5 L 202 60 M 210 5 L 210 60 M 216 5 L 216 60 M 224 5 L 224 60 M 232 5 L 232 60 M 238 5 L 238 60 M 244 5 L 244 60 M 250 5 L 250 60" stroke="#000000" stroke-width="2.5" />
+      <text x="135" y="78" font-size="14" font-family="monospace" font-weight="700" fill="#000000" text-anchor="middle">0 48000 24190 6</text>
+    </g>
+
+    <!-- Best Before stamp simulation -->
+    <rect x="0" y="640" width="310" height="40" rx="6" fill="#f1f5f9" stroke="#94a3b8" stroke-dasharray="4 2" />
+    <text x="15" y="664" font-size="12" font-weight="700" font-family="monospace" fill="#334155">BEST BY: 14 OCT 2027  LOT: US74A09</text>
+  </g>
+
+  <!-- RIGHT COLUMN: Official US FDA Nutrition Facts Panel -->
+  <g transform="translate(410, 200)">
+    <!-- White FDA Box with heavy border -->
+    <rect x="0" y="0" width="330" height="780" fill="#ffffff" stroke="#000000" stroke-width="4" rx="2" />
+    
+    <!-- Title -->
+    <text x="165" y="42" font-size="36" font-weight="900" fill="#000000" text-anchor="middle" font-family="'Arial Black', Arial, sans-serif">Nutrition Facts</text>
+    
+    <!-- Servings per container line -->
+    <text x="12" y="70" font-size="14" font-weight="600" fill="#000000">14 servings per container</text>
+    
+    <!-- Serving Size line -->
+    <text x="12" y="94" font-size="16" font-weight="900" fill="#000000">Serving size</text>
+    <text x="318" y="94" font-size="16" font-weight="900" fill="#000000" text-anchor="end">2 Tbsp (32g)</text>
+    
+    <!-- Thick Bar -->
+    <rect x="12" y="104" width="306" height="10" fill="#000000" />
+    
+    <!-- Amount per serving -->
+    <text x="12" y="128" font-size="12" font-weight="900" fill="#000000">Amount per serving</text>
+    
+    <!-- Calories -->
+    <text x="12" y="162" font-size="28" font-weight="900" fill="#000000">Calories</text>
+    <text x="318" y="162" font-size="42" font-weight="900" fill="#000000" text-anchor="end" font-family="'Arial Black', Arial, sans-serif">190</text>
+    
+    <!-- Medium Bar -->
+    <rect x="12" y="174" width="306" height="5" fill="#000000" />
+    
+    <!-- % Daily Value header -->
+    <text x="318" y="193" font-size="12" font-weight="900" fill="#000000" text-anchor="end">% Daily Value*</text>
+    <line x1="12" y1="200" x2="318" y2="200" stroke="#000000" stroke-width="1" />
+    
+    <!-- Total Fat -->
+    <text x="12" y="220" font-size="14" font-weight="900" fill="#000000">Total Fat <tspan font-weight="400">16g</tspan></text>
+    <text x="318" y="220" font-size="14" font-weight="900" fill="#000000" text-anchor="end">21%</text>
+    <line x1="12" y1="228" x2="318" y2="228" stroke="#000000" stroke-width="1" />
+    
+    <!-- Saturated Fat (High!) -->
+    <text x="28" y="247" font-size="13" font-weight="400" fill="#000000">Saturated Fat 3.5g</text>
+    <text x="318" y="247" font-size="14" font-weight="900" fill="#000000" text-anchor="end">18%</text>
+    <line x1="12" y1="254" x2="318" y2="254" stroke="#000000" stroke-width="1" />
+    
+    <!-- Trans Fat -->
+    <text x="28" y="272" font-size="13" font-weight="400" fill="#000000">Trans Fat 0g</text>
+    <line x1="12" y1="279" x2="318" y2="279" stroke="#000000" stroke-width="1" />
+    
+    <!-- Cholesterol -->
+    <text x="12" y="298" font-size="14" font-weight="900" fill="#000000">Cholesterol <tspan font-weight="400">0mg</tspan></text>
+    <text x="318" y="298" font-size="14" font-weight="900" fill="#000000" text-anchor="end">0%</text>
+    <line x1="12" y1="305" x2="318" y2="305" stroke="#000000" stroke-width="1" />
+    
+    <!-- Sodium -->
+    <text x="12" y="324" font-size="14" font-weight="900" fill="#000000">Sodium <tspan font-weight="400">135mg</tspan></text>
+    <text x="318" y="324" font-size="14" font-weight="900" fill="#000000" text-anchor="end">6%</text>
+    <line x1="12" y1="331" x2="318" y2="331" stroke="#000000" stroke-width="1" />
+    
+    <!-- Total Carbohydrate -->
+    <text x="12" y="350" font-size="14" font-weight="900" fill="#000000">Total Carbohydrate <tspan font-weight="400">7g</tspan></text>
+    <text x="318" y="350" font-size="14" font-weight="900" fill="#000000" text-anchor="end">3%</text>
+    <line x1="12" y1="357" x2="318" y2="357" stroke="#000000" stroke-width="1" />
+    
+    <!-- Dietary Fiber -->
+    <text x="28" y="376" font-size="13" font-weight="400" fill="#000000">Dietary Fiber 2g</text>
+    <text x="318" y="376" font-size="14" font-weight="900" fill="#000000" text-anchor="end">7%</text>
+    <line x1="12" y1="383" x2="318" y2="383" stroke="#000000" stroke-width="1" />
+    
+    <!-- Total Sugars -->
+    <text x="28" y="402" font-size="13" font-weight="400" fill="#000000">Total Sugars 3g</text>
+    <line x1="12" y1="409" x2="318" y2="409" stroke="#000000" stroke-width="1" />
+    
+    <!-- Added Sugars -->
+    <text x="44" y="428" font-size="12" font-weight="400" fill="#000000">Includes 2g Added Sugars</text>
+    <text x="318" y="428" font-size="14" font-weight="900" fill="#000000" text-anchor="end">4%</text>
+    <line x1="12" y1="435" x2="318" y2="435" stroke="#000000" stroke-width="1" />
+    
+    <!-- Protein -->
+    <text x="12" y="456" font-size="14" font-weight="900" fill="#000000">Protein <tspan font-weight="400">8g</tspan></text>
+    
+    <!-- Heavy Bar -->
+    <rect x="12" y="466" width="306" height="8" fill="#000000" />
+    
+    <!-- Micronutrients -->
+    <text x="12" y="488" font-size="12" font-weight="400" fill="#000000">Vitamin D 0mcg</text>
+    <text x="318" y="488" font-size="12" font-weight="400" fill="#000000" text-anchor="end">0%</text>
+    <line x1="12" y1="496" x2="318" y2="496" stroke="#000000" stroke-width="1" />
+    
+    <text x="12" y="514" font-size="12" font-weight="400" fill="#000000">Calcium 15mg</text>
+    <text x="318" y="514" font-size="12" font-weight="400" fill="#000000" text-anchor="end">2%</text>
+    <line x1="12" y1="522" x2="318" y2="522" stroke="#000000" stroke-width="1" />
+    
+    <text x="12" y="540" font-size="12" font-weight="400" fill="#000000">Iron 0.8mg</text>
+    <text x="318" y="540" font-size="12" font-weight="400" fill="#000000" text-anchor="end">4%</text>
+    <line x1="12" y1="548" x2="318" y2="548" stroke="#000000" stroke-width="1" />
+    
+    <text x="12" y="566" font-size="12" font-weight="400" fill="#000000">Potassium 210mg</text>
+    <text x="318" y="566" font-size="12" font-weight="400" fill="#000000" text-anchor="end">4%</text>
+    
+    <!-- Medium Bar -->
+    <rect x="12" y="576" width="306" height="4" fill="#000000" />
+    
+    <!-- Footnote -->
+    <text x="12" y="596" font-size="10" font-weight="400" fill="#333333">
+      <tspan x="12" dy="0">* The % Daily Value (DV) tells you how much a</tspan>
+      <tspan x="12" dy="13">nutrient in a serving of food contributes to a daily</tspan>
+      <tspan x="12" dy="13">diet. 2,000 calories a day is used for general</tspan>
+      <tspan x="12" dy="13">nutrition advice.</tspan>
+    </text>
+
+    <!-- Per 100g Calculation Badge for Importers (Helper) -->
+    <rect x="12" y="665" width="306" height="98" rx="8" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.5" />
+    <text x="24" y="688" font-size="12" font-weight="900" fill="#1e40af">ⓘ IMPORT ANALYSIS / חישוב יבואן ל-100 גרם:</text>
+    <text x="24" y="707" font-size="11" font-weight="700" fill="#1e3a8a">
+      <tspan x="24" dy="0">• אנרגיה: 590 קק"ל / 2469 קג"א</tspan>
+      <tspan x="24" dy="16">• שומן רווי: 10.5 גרם (מעל הסף 4.0ג ⭢ מדבקה אדומה!)</tspan>
+      <tspan x="24" dy="16">• סוכרים: 9.5 גרם (תקין) | נתרן: 420 מ"ג (תקין)</tspan>
+    </text>
+  </g>
+</svg>

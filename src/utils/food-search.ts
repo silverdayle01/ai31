@@ -1,6 +1,6 @@
 
 import { InternalFood } from '../services/usda/internal-types';
-import { evaluateSearchMatch } from './search-engine';
+import { evaluateSearchMatch, sanitizeFoodAliases } from './search-engine';
 
 export interface SearchQuery {
   main_ingredient: string;
@@ -18,6 +18,7 @@ export interface SearchMatch {
   interpreted_meaning: string;
   relevance_score: number;
   reason: string;
+  matchedByName?: boolean;
 }
 
 export interface SearchResult {
@@ -342,46 +343,62 @@ export function parseFoodDescription(description: string): Partial<SearchQuery> 
 
 export function scoreMatch(query: SearchQuery, food: any, translatedTerm?: string): SearchMatch {
   const foodDesc = food.nameEn || food.description || '';
-  const foodNameHe = food.nameHe || '';
-  const aliasesHe = food.aliases?.he || (Array.isArray(food.aliases) ? food.aliases : []);
+  const foodNameHe = food.nameHe || (food as any).name_he || '';
   const foodOriginalName = food.originalName || food.original_name || '';
+  const foodManufName = food.manufacturerRawMaterialName || (food as any).manufacturer_raw_material_name || '';
+  const foodLabelDesc = food.labelDisplayDescription || (food as any).label_display_description || '';
+  const foodDescHe = food.descriptionHe || (food as any).description_he || '';
   
   const queryText = query.original_query || '';
   
-  const targets = [foodNameHe, foodDesc, ...aliasesHe];
-  if (foodOriginalName) targets.push(foodOriginalName);
-  if (food.category) targets.push(food.category);
-  
-  const evalResult = evaluateSearchMatch(queryText, targets);
+  const nameTargets = [foodNameHe, foodDesc, foodOriginalName, foodManufName, foodLabelDesc, foodDescHe].filter(Boolean);
 
-  if (!evalResult.matched) {
-    return { food, interpreted_meaning: foodDesc, relevance_score: 0, reason: 'אין התאמה' };
+  const aliasTargets = sanitizeFoodAliases(foodNameHe, food.aliases);
+  const otherTargets = [food.category].filter(Boolean);
+
+  const nameEval = evaluateSearchMatch(queryText, nameTargets);
+  const aliasEval = evaluateSearchMatch(queryText, aliasTargets);
+  const otherEval = evaluateSearchMatch(queryText, otherTargets);
+
+  const matched = nameEval.matched || aliasEval.matched || otherEval.matched;
+
+  if (!matched) {
+    return { food, interpreted_meaning: foodDesc, relevance_score: 0, reason: 'אין התאמה', matchedByName: false };
   }
 
-  let score = evalResult.score;
-  const reasons: string[] = ['התאמת חיפוש תקנית'];
+  const isNameMatch = nameEval.matched;
+  const isAliasMatch = !isNameMatch && aliasEval.matched;
+
+  let baseScore = isNameMatch ? nameEval.score : (aliasEval.matched ? aliasEval.score : otherEval.score);
+  const reasons: string[] = [isNameMatch ? 'התאמה לפי שם רכיב' : (isAliasMatch ? 'התאמה לפי כינוי נוסף' : 'התאמת חיפוש')];
 
   const parsedFood = parseFoodDescription(foodDesc);
 
   if (query.processing && parsedFood.processing) {
     if (query.processing === parsedFood.processing) {
-      score += 30;
+      baseScore += 30;
       reasons.push('מצב עיבוד תואם');
     }
   }
 
   if (query.subtype && parsedFood.subtype) {
     if (query.subtype === parsedFood.subtype) {
-      score += 30;
+      baseScore += 30;
       reasons.push('תת-סוג תואם');
     }
   }
 
+  // Guaranteed tier separation:
+  // Matches by ingredient name (+100,000) strictly appear ahead of matches by additional aliases (+10,000)
+  const tierBoost = isNameMatch ? 100000 : (isAliasMatch ? 10000 : 0);
+  const finalScore = baseScore + tierBoost;
+
   return {
     food,
     interpreted_meaning: foodDesc,
-    relevance_score: score,
-    reason: reasons.join(', ')
+    relevance_score: finalScore,
+    reason: reasons.join(', '),
+    matchedByName: isNameMatch
   };
 }
 
@@ -390,7 +407,22 @@ export function smartSearch(queryText: string, foods: any[], translatedTerm?: st
   const matches = foods
     .map(food => scoreMatch(query, food, translatedTerm))
     .filter(match => match.relevance_score > 0)
-    .sort((a, b) => b.relevance_score - a.relevance_score);
+    .sort((a, b) => {
+      // 1. Prioritize results matching by ingredient name first, then by additional aliases
+      const aIsName = a.matchedByName ? 1 : 0;
+      const bIsName = b.matchedByName ? 1 : 0;
+      if (aIsName !== bIsName) {
+        return bIsName - aIsName;
+      }
+      // 2. Sort by relevance score within the same tier
+      if (b.relevance_score !== a.relevance_score) {
+        return b.relevance_score - a.relevance_score;
+      }
+      // 3. Fallback to alphabetical sorting by name
+      const nameA = (a.food.nameHe || a.food.nameEn || '').toLowerCase().trim();
+      const nameB = (b.food.nameHe || b.food.nameEn || '').toLowerCase().trim();
+      return nameA.localeCompare(nameB);
+    });
 
   const topMatches = matches;
   

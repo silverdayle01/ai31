@@ -13,7 +13,8 @@ import {
   Info,
   CheckCircle2,
   AlertCircle,
-  Tag
+  Tag,
+  Layers
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
@@ -26,19 +27,27 @@ import {
 } from 'firebase/firestore';
 import { db } from '../firebase';
 import { AllergenMaster, AllergenKeyword } from '../types';
+import { ALLERGEN_SUB_ITEMS } from '../constants/allergens';
+import {
+  MaintenanceGroupContext,
+  saveMaintenanceRecord,
+  deleteMaintenanceRecord
+} from '../utils/groupMaintenance';
 
 interface AllergenManagerProps {
   allergens: AllergenMaster[];
   keywords: AllergenKeyword[];
   isAdmin: boolean;
   readOnly?: boolean;
+  groupContext?: MaintenanceGroupContext;
 }
 
 export const AllergenManager: React.FC<AllergenManagerProps> = ({ 
   allergens, 
   keywords, 
   isAdmin,
-  readOnly = false
+  readOnly = false,
+  groupContext
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -110,20 +119,10 @@ export const AllergenManager: React.FC<AllergenManagerProps> = ({
     setError(null);
     setIsSaving(true);
     try {
-      if (editingAllergen?.id) {
-        await updateDoc(doc(db, 'allergens_master', editingAllergen.id), {
-          ...allergenFormData,
-          updated_at: serverTimestamp()
-        });
-      } else {
-        await addDoc(collection(db, 'allergens_master'), {
-          ...allergenFormData,
-          created_at: serverTimestamp()
-        });
-      }
+      await saveMaintenanceRecord('allergens_master', allergenFormData, editingAllergen as any, groupContext);
       setIsModalOpen(false);
-    } catch (err) {
-      setError('שגיאה בשמירת האלרגן');
+    } catch (err: any) {
+      setError(err?.message || 'שגיאה בשמירת האלרגן');
       console.error(err);
     } finally {
       setIsSaving(false);
@@ -135,21 +134,15 @@ export const AllergenManager: React.FC<AllergenManagerProps> = ({
     if (!selectedAllergenId) return;
     setIsSaving(true);
     try {
-      if (editingKeyword?.id) {
-        await updateDoc(doc(db, 'allergen_keywords', editingKeyword.id), {
-          ...keywordFormData,
-          updated_at: serverTimestamp()
-        });
-      } else {
-        await addDoc(collection(db, 'allergen_keywords'), {
-          ...keywordFormData,
-          allergen_id: selectedAllergenId,
-          created_at: serverTimestamp()
-        });
-      }
+      await saveMaintenanceRecord(
+        'allergen_keywords',
+        { ...keywordFormData, allergen_id: selectedAllergenId },
+        editingKeyword as any,
+        groupContext
+      );
       setIsKeywordModalOpen(false);
-    } catch (err) {
-      setError('שגיאה בשמירת מילת המפתח');
+    } catch (err: any) {
+      setError(err?.message || 'שגיאה בשמירת מילת המפתח');
       console.error(err);
     } finally {
       setIsSaving(false);
@@ -159,8 +152,10 @@ export const AllergenManager: React.FC<AllergenManagerProps> = ({
   const handleDeleteKeyword = async (id: string) => {
     if (!confirm('האם למחוק מילת מפתח זו?')) return;
     try {
-      await deleteDoc(doc(db, 'allergen_keywords', id));
-    } catch (err) {
+      const target = keywords.find(k => k.id === id) || { id };
+      await deleteMaintenanceRecord('allergen_keywords', target as any, groupContext);
+    } catch (err: any) {
+      setError(err?.message || 'לא ניתן למחוק מילת מפתח בסיסית של המערכת.');
       console.error(err);
     }
   };
@@ -228,7 +223,15 @@ export const AllergenManager: React.FC<AllergenManagerProps> = ({
                         {allergen.eu_ref_code.split(' ').pop()}
                       </div>
                       <div>
-                        <p className="font-bold text-stone-900">{allergen.name_he}</p>
+                        <div className="flex items-center gap-2">
+                          <p className="font-bold text-stone-900">{allergen.name_he}</p>
+                          {allergen.id && ALLERGEN_SUB_ITEMS[allergen.id] && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-amber-50 text-amber-800 border border-amber-200/80 rounded-md text-[10px] font-bold">
+                              <Layers className="w-2.5 h-2.5 text-amber-600" />
+                              {ALLERGEN_SUB_ITEMS[allergen.id].length} תתי-אלרגנים
+                            </span>
+                          )}
+                        </div>
                         <p className="text-[10px] text-stone-400 font-bold uppercase tracking-wide">{allergen.name_en}</p>
                       </div>
                     </div>
@@ -270,6 +273,38 @@ export const AllergenManager: React.FC<AllergenManagerProps> = ({
                 {expandedId === allergen.id && (
                   <tr>
                     <td colSpan={5} className="px-12 py-6 bg-stone-50/50 border-b border-stone-100 shadow-inner">
+                      {/* Official Sub-Allergens (Annex II) */}
+                      {allergen.id && ALLERGEN_SUB_ITEMS[allergen.id] && ALLERGEN_SUB_ITEMS[allergen.id].length > 0 && (
+                        <div className="mb-6 bg-white p-5 rounded-2xl border border-stone-200 shadow-xs">
+                          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 mb-3.5">
+                            <h4 className="text-xs font-black text-stone-900 flex items-center gap-2">
+                              <Layers className="w-4 h-4 text-amber-600" />
+                              <span>תתי-אלרגנים רשמיים (Annex II EU 1169 / ת"י 1145)</span>
+                              <span className="text-[11px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">
+                                {ALLERGEN_SUB_ITEMS[allergen.id].length} פריטים מוגדרים
+                              </span>
+                            </h4>
+                            <span className="text-[10px] text-stone-500 font-bold bg-stone-50 px-2.5 py-1 rounded-lg border border-stone-200">
+                              ניתן לסמן את כל הקבוצה או תתי-אלרגנים ספציפיים בהגדרות מפעל/קו ייצור
+                            </span>
+                          </div>
+                          
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2.5">
+                            {ALLERGEN_SUB_ITEMS[allergen.id].map(sub => (
+                              <div key={sub.id} className="p-3 rounded-xl border border-stone-150 bg-stone-50/70 hover:bg-stone-50 transition-colors flex items-center justify-between gap-2">
+                                <div className="space-y-0.5 min-w-0">
+                                  <span className="font-extrabold text-xs text-stone-900 block truncate">{sub.name_he}</span>
+                                  <span className="text-[10px] text-stone-400 font-bold block truncate uppercase">{sub.name_en}</span>
+                                </div>
+                                <span className="text-[10px] font-mono font-bold bg-white text-stone-600 border border-stone-200 px-2 py-0.5 rounded shrink-0">
+                                  {sub.eu_ref_code}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
                       <div className="flex items-center justify-between mb-4">
                         <h4 className="text-[10px] font-black text-stone-400 uppercase tracking-[0.2em] flex items-center gap-2">
                           <Tag className="w-3 h-3" />

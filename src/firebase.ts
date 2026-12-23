@@ -1,6 +1,10 @@
-import { initializeApp } from 'firebase/app';
+import { initializeApp, getApps } from 'firebase/app';
 import { getAuth } from 'firebase/auth';
-import { initializeFirestore, getFirestore } from 'firebase/firestore';
+import { 
+  initializeFirestore, 
+  getFirestore, 
+  memoryLocalCache
+} from 'firebase/firestore';
 import localConfig from '../firebase-applet-config.json';
 
 // Support for environment variables (useful for Vercel deployment)
@@ -23,11 +27,6 @@ const firebaseConfig = {
 };
 
 // Initialize Firebase SDK
-console.log("Firebase Config:", {
-  projectId: firebaseConfig.projectId,
-  authDomain: firebaseConfig.authDomain,
-  databaseId: localConfig.firestoreDatabaseId
-});
 const app = initializeApp(firebaseConfig);
 
 // Get Firestore instance
@@ -36,39 +35,27 @@ const dbId = (firestoreDatabaseId && firestoreDatabaseId !== "" && firestoreData
   ? firestoreDatabaseId 
   : undefined;
 
-// Use initializeFirestore with experimentalForceLongPolling to bypass WebSocket blocks (Avast/iFrame)
-const firestoreSettings = { 
-  experimentalForceLongPolling: true,
-  experimentalAutoDetectLongPolling: false,
-} as any;
-
-console.log("Initializing Firestore with dbId:", dbId || "(default)", "and settings:", firestoreSettings);
-console.log("Full Firebase Config being used:", { ...firebaseConfig, apiKey: firebaseConfig.apiKey?.substring(0, 5) + "..." });
+// Use memoryLocalCache to prevent IndexedDB multi-tab TargetState corruption (ID: ca9 / ID: b815) in Firestore 12.x
+const firestoreSettings = {
+  localCache: memoryLocalCache(),
+  experimentalAutoDetectLongPolling: true,
+};
 
 let dbInstance;
 try {
-  // Try with settings first
-  // Signature: initializeFirestore(app, settings, databaseId?)
   if (dbId) {
     dbInstance = initializeFirestore(app, firestoreSettings, dbId);
   } else {
     dbInstance = initializeFirestore(app, firestoreSettings);
   }
-  console.log("Firestore initialized successfully with settings.");
 } catch (error: any) {
-  console.error("Error initializing Firestore with settings:", error);
-  
-  // If it's already initialized, just get the existing instance
   if (error?.code === 'failed-precondition') {
-    console.log("Firestore already initialized, getting existing instance.");
     dbInstance = dbId ? getFirestore(app, dbId) : getFirestore(app);
   } else {
-    // Fallback to basic initialization
     try {
       dbInstance = dbId ? getFirestore(app, dbId) : getFirestore(app);
-      console.log("Firestore initialized with fallback (no settings).");
     } catch (fallbackError) {
-      console.error("Critical error: Firestore failed to initialize even with fallback:", fallbackError);
+      console.error("Critical error: Firestore failed to initialize:", fallbackError);
       throw fallbackError;
     }
   }
@@ -77,3 +64,16 @@ try {
 export const db = dbInstance;
 
 export const auth = getAuth(app);
+
+const SECONDARY_APP_NAME = 'admin-user-provisioning';
+
+/**
+ * Returns an isolated Firebase Auth instance on a secondary FirebaseApp so an Admin
+ * can create or update username/password user credentials without affecting their own session.
+ */
+export function getSecondaryAuth() {
+  const existing = getApps().find((a) => a.name === SECONDARY_APP_NAME);
+  const secondaryApp = existing || initializeApp(firebaseConfig, SECONDARY_APP_NAME);
+  return getAuth(secondaryApp);
+}
+

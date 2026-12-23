@@ -128,6 +128,15 @@ const INGREDIENT_MAP: Record<string, { he: string, gender: 'm' | 'f', isProduce?
   'maple syrup': { he: 'סירופ מייפל', gender: 'm' },
   'agave nectar': { he: 'סירופ אגבה', gender: 'm' },
   'date syrup': { he: 'סילאן', gender: 'm' },
+  'coconut water': { he: 'מי קוקוס', gender: 'm', isPlural: true },
+  'coconut milk': { he: 'חלב קוקוס', gender: 'm' },
+  'coconut cream': { he: 'קרם קוקוס', gender: 'm' },
+  'coconut': { he: 'קוקוס', gender: 'm' },
+  'rose water': { he: 'מי ורדים', gender: 'm', isPlural: true },
+  'waterchestnuts': { he: 'ערמוני מים', gender: 'm', isPlural: true },
+  'waterchestnut': { he: 'ערמוני מים', gender: 'm', isPlural: true },
+  'watercress': { he: 'גרגיר נחלים', gender: 'm' },
+  'watermelon': { he: 'אבטיח', gender: 'm', isProduce: true },
   'sugar': { he: 'סוכר', gender: 'm' },
   'salt': { he: 'מלח', gender: 'm' },
   'water': { he: 'מים', gender: 'm' },
@@ -420,13 +429,23 @@ export function generateHebrewAliases(description: string): string[] {
   const parts = description.toLowerCase().split(',').map(p => p.trim());
   const mainEn = parts[0];
   
-  // 1. Identify components
+  // 1. Identify components (sort keys by length descending so multi-word phrases like 'coconut water' match before 'water')
   let mainEnKey = '';
   let mainInfo = INGREDIENT_MAP[mainEn];
   if (mainInfo) {
     mainEnKey = mainEn;
   } else {
-    for (const [en, info] of Object.entries(INGREDIENT_MAP)) {
+    const sortedEntries = Object.entries(INGREDIENT_MAP).sort((a, b) => b[0].length - a[0].length);
+    for (const [en, info] of sortedEntries) {
+      if (en === 'water') {
+        // Only match pure water, never 'coconut water', 'rose water', 'in water', etc.
+        if (mainEn === 'water' || mainEn === 'tap water' || mainEn === 'drinking water' || mainEn === 'mineral water' || mainEn === 'bottled water') {
+          mainInfo = info;
+          mainEnKey = en;
+          break;
+        }
+        continue;
+      }
       if (mainEn === en || mainEn.includes(` ${en}`) || mainEn.includes(`${en} `)) {
         mainInfo = info;
         mainEnKey = en;

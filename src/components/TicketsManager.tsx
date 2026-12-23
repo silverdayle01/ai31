@@ -13,6 +13,7 @@ import {
 } from 'firebase/firestore';
 import { db, auth } from '../firebase';
 import { Recipe } from '../types';
+import { safeLocalStorageGetJSON, safeLocalStorageSetJSON } from '../utils/safeStorage';
 import { 
   MessageSquare, 
   BookOpen, 
@@ -26,7 +27,8 @@ import {
   Lock,
   User,
   Calendar,
-  Megaphone
+  Megaphone,
+  Users
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 
@@ -92,18 +94,34 @@ export interface Ticket {
   
   // New fields for admin-created general tickets and threads
   isGeneral?: boolean;
-  targetType?: 'all' | 'specific';
+  targetType?: 'all' | 'group' | 'specific';
   createdBy?: 'admin' | 'user';
   messages?: TicketMessage[];
+  group?: string;
+  groupId?: string;
+  targetGroup?: string;
 }
 
 interface TicketsManagerProps {
   isAdmin: boolean;
+  isSuperAdmin?: boolean;
   recipes: Recipe[];
   systemUsers?: any[];
+  currentUserProfile?: any;
+  groups?: { id: string; name: string; description?: string; isDefault?: boolean }[];
 }
 
-export default function TicketsManager({ isAdmin, recipes, systemUsers = [] }: TicketsManagerProps) {
+export default function TicketsManager({ 
+  isAdmin, 
+  isSuperAdmin = false,
+  recipes, 
+  systemUsers = [],
+  currentUserProfile,
+  groups = []
+}: TicketsManagerProps) {
+  const userGroup = currentUserProfile?.group || 'יזמים';
+  const userGroupId = currentUserProfile?.groupId || 'group-entrepreneurs';
+
   const [tickets, setTickets] = useState<Ticket[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -116,10 +134,33 @@ export default function TicketsManager({ isAdmin, recipes, systemUsers = [] }: T
   const [formSuccess, setFormSuccess] = useState(false);
   const [isFormOpen, setIsFormOpen] = useState(false);
 
-  // Admin ticket form states
-  const [adminTicketType, setAdminTicketType] = useState<'all' | 'specific'>('all');
+  // Group-isolated user list (Group Admins can ONLY message members of their own group)
+  const groupMembers = React.useMemo(() => {
+    if (isSuperAdmin) return systemUsers;
+    return systemUsers.filter((u) => {
+      const uGroup = u.group || 'יזמים';
+      const uGroupId = u.groupId || '';
+      return uGroup === userGroup || (userGroupId && uGroupId === userGroupId);
+    });
+  }, [systemUsers, isSuperAdmin, userGroup, userGroupId]);
+
+  // Admin ticket form states (always scoped to a group or a specific member in the group — never cross-group 'all')
+  const [adminTicketType, setAdminTicketType] = useState<'group' | 'specific'>('group');
+  const [adminSelectedGroup, setAdminSelectedGroup] = useState<string>(
+    isSuperAdmin ? (groups[0]?.name || userGroup) : userGroup
+  );
   const [adminSelectedUserId, setAdminSelectedUserId] = useState('');
   const [adminSubject, setAdminSubject] = useState('');
+
+  // Keep Group Admin locked to their own group
+  useEffect(() => {
+    if (!isSuperAdmin) {
+      setAdminSelectedGroup(userGroup);
+      setSelectedGroupFilter(userGroup);
+    } else if (!adminSelectedGroup && groups.length > 0) {
+      setAdminSelectedGroup(groups[0].name);
+    }
+  }, [isSuperAdmin, userGroup, groups]);
 
   // Reply state
   const [replyText, setReplyText] = useState<{ [ticketId: string]: string }>({});
@@ -127,17 +168,11 @@ export default function TicketsManager({ isAdmin, recipes, systemUsers = [] }: T
 
   // Filters
   const [filterStatus, setFilterStatus] = useState<'all' | 'open' | 'closed'>('all');
+  const [selectedGroupFilter, setSelectedGroupFilter] = useState<string>(isSuperAdmin ? 'all' : userGroup);
 
   // Load read broadcast tickets from localStorage
   useEffect(() => {
-    const saved = localStorage.getItem('read_broadcast_tickets');
-    if (saved) {
-      try {
-        setReadBroadcastTickets(JSON.parse(saved));
-      } catch (e) {
-        console.error('Failed to parse read broadcast tickets', e);
-      }
-    }
+    setReadBroadcastTickets(safeLocalStorageGetJSON<string[]>('read_broadcast_tickets', []));
   }, []);
 
   useEffect(() => {
@@ -149,19 +184,55 @@ export default function TicketsManager({ isAdmin, recipes, systemUsers = [] }: T
 
     setLoading(true);
 
+    const getTimeMs = (t: any) => {
+      if (!t?.createdAt) return 0;
+      if (typeof t.createdAt?.toMillis === 'function') return t.createdAt.toMillis();
+      if (typeof t.createdAt?.seconds === 'number') return t.createdAt.seconds * 1000;
+      const ms = new Date(t.createdAt).getTime();
+      return isNaN(ms) ? 0 : ms;
+    };
+
+    const isTicketInUserGroup = (t: Ticket) => {
+      if (t.targetType === 'all') return false;
+      const tGroup = t.group || '';
+      const tGroupId = t.groupId || '';
+      const tTargetGroup = t.targetGroup || '';
+      if (tGroupId && userGroupId && tGroupId === userGroupId) return true;
+      if (tGroup && tGroup === userGroup) return true;
+      if (tTargetGroup && tTargetGroup === userGroup) return true;
+      return false;
+    };
+
+    const markBroadcastsRead = (list: Ticket[]) => {
+      if (isAdmin) return;
+      const currentRead = safeLocalStorageGetJSON<string[]>('read_broadcast_tickets', []);
+      const localReadToSave = [...currentRead];
+      let updatedLocal = false;
+      list.forEach((t) => {
+        if (t.id && (t.userId === 'group' || t.userId === 'all' || t.targetType === 'group')) {
+          if (!localReadToSave.includes(t.id)) {
+            localReadToSave.push(t.id);
+            updatedLocal = true;
+          }
+        }
+      });
+      if (updatedLocal) {
+        setReadBroadcastTickets(localReadToSave);
+        safeLocalStorageSetJSON('read_broadcast_tickets', localReadToSave);
+        window.dispatchEvent(new Event('read_broadcast_tickets_updated'));
+      }
+    };
+
     try {
-      if (isAdmin) {
-        // Admins can see all tickets, ordered by newest first
+      // Only SuperAdmin queries tickets across all groups (and can view per-group).
+      // Group Admins and regular users query STRICTLY within their own group only.
+      if (isSuperAdmin) {
         const q = query(collection(db, 'tickets'), orderBy('createdAt', 'desc'));
         const unsubscribe = onSnapshot(q, (snapshot) => {
-          const ticketList: Ticket[] = [];
-          snapshot.forEach((docSnap) => {
-            const data = docSnap.data();
-            ticketList.push({
-              id: docSnap.id,
-              ...data
-            } as Ticket);
-          });
+          const ticketList: Ticket[] = snapshot.docs.map(docSnap => ({
+            id: docSnap.id,
+            ...docSnap.data()
+          } as Ticket));
           setTickets(ticketList);
           setLoading(false);
           setError(null);
@@ -171,88 +242,58 @@ export default function TicketsManager({ isAdmin, recipes, systemUsers = [] }: T
           setLoading(false);
         });
         return () => unsubscribe();
-      } else {
-        // Users can see their own tickets OR tickets targeting 'all'
-        const qUser = query(
-          collection(db, 'tickets'), 
-          where('userId', '==', user.uid),
-          orderBy('createdAt', 'desc')
-        );
-        const qAll = query(
-          collection(db, 'tickets'),
-          where('userId', '==', 'all'),
-          orderBy('createdAt', 'desc')
-        );
+      }
 
-        let userList: Ticket[] = [];
-        let allList: Ticket[] = [];
-
-        const updateCombinedList = () => {
-          const combined = [...userList, ...allList];
-          combined.sort((a, b) => {
-            const timeA = a.createdAt?.seconds ? a.createdAt.seconds * 1000 : new Date(a.createdAt).getTime() || 0;
-            const timeB = b.createdAt?.seconds ? b.createdAt.seconds * 1000 : new Date(b.createdAt).getTime() || 0;
-            return timeB - timeA;
-          });
-          setTickets(combined);
-          setLoading(false);
-          setError(null);
-
-          // Mark broadcast tickets as read locally
-          const localReadToSave = [...readBroadcastTickets];
-          let updatedLocal = false;
-
-          combined.forEach((t) => {
-            if (t.id && t.userId === 'all') {
-              if (!localReadToSave.includes(t.id)) {
-                localReadToSave.push(t.id);
-                updatedLocal = true;
-              }
+      const buckets = new Map<string, Map<string, Ticket>>();
+      const mergeAndPublish = () => {
+        const merged = new Map<string, Ticket>();
+        buckets.forEach((bucket) => {
+          bucket.forEach((item, key) => {
+            if (isTicketInUserGroup(item)) {
+              merged.set(key, item);
             }
           });
+        });
+        const sorted = Array.from(merged.values()).sort((a, b) => getTimeMs(b) - getTimeMs(a));
+        setTickets(sorted);
+        markBroadcastsRead(sorted);
+        setLoading(false);
+        setError(null);
+      };
 
-          if (updatedLocal) {
-            setReadBroadcastTickets(localReadToSave);
-            localStorage.setItem('read_broadcast_tickets', JSON.stringify(localReadToSave));
-            window.dispatchEvent(new Event('read_broadcast_tickets_updated'));
-          }
-        };
-
-        const unsubUser = onSnapshot(qUser, (snapshot) => {
-          userList = [];
-          snapshot.forEach((docSnap) => {
-            userList.push({ id: docSnap.id, ...docSnap.data() } as Ticket);
+      const subscribeBucket = (bucketKey: string, q: any) => {
+        buckets.set(bucketKey, new Map());
+        return onSnapshot(q, (snapshot: any) => {
+          const nextMap = new Map<string, Ticket>();
+          snapshot.docs.forEach((docSnap: any) => {
+            nextMap.set(docSnap.id, { id: docSnap.id, ...docSnap.data() } as Ticket);
           });
-          updateCombinedList();
+          buckets.set(bucketKey, nextMap);
+          mergeAndPublish();
         }, (err) => {
-          console.error("Error listening to user tickets:", err);
-          setError('שגיאה בטעינת פניות אישיות');
+          handleFirestoreError(err, OperationType.LIST, 'tickets');
+          setError('שגיאה בטעינת פניות מהשרת');
           setLoading(false);
         });
+      };
 
-        const unsubAll = onSnapshot(qAll, (snapshot) => {
-          allList = [];
-          snapshot.forEach((docSnap) => {
-            allList.push({ id: docSnap.id, ...docSnap.data() } as Ticket);
-          });
-          updateCombinedList();
-        }, (err) => {
-          console.error("Error listening to broadcast tickets:", err);
-          setError('שגיאה בטעינת פניות כלליות');
-          setLoading(false);
-        });
-
-        return () => {
-          unsubUser();
-          unsubAll();
-        };
+      const unsubs = [
+        subscribeBucket('group', query(collection(db, 'tickets'), where('group', '==', userGroup))),
+        subscribeBucket('targetGroup', query(collection(db, 'tickets'), where('targetGroup', '==', userGroup)))
+      ];
+      if (userGroupId) {
+        unsubs.push(
+          subscribeBucket('groupId', query(collection(db, 'tickets'), where('groupId', '==', userGroupId)))
+        );
       }
+
+      return () => unsubs.forEach(u => u());
     } catch (err) {
       console.error(err);
       setError('שגיאה בהתחברות למסד הנתונים');
       setLoading(false);
     }
-  }, [isAdmin, readBroadcastTickets]);
+  }, [isAdmin, isSuperAdmin, userGroup, userGroupId]);
 
   const handleCreateTicket = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -261,16 +302,16 @@ export default function TicketsManager({ isAdmin, recipes, systemUsers = [] }: T
 
     if (isAdmin) {
       if (!adminSubject.trim() || !questionText.trim()) {
-        alert('אנא הזן נושא ותוכן לפנייה');
+        setError('אנא הזן נושא ותוכן לפנייה');
         return;
       }
       if (adminTicketType === 'specific' && !adminSelectedUserId) {
-        alert('אנא בחר משתמש יעד');
+        setError('אנא בחר משתמש יעד מתוך הקבוצה');
         return;
       }
     } else {
       if (!selectedRecipeId || !questionText.trim()) {
-        alert('אנא בחר מתכון והזן שאלה');
+        setError('אנא בחר מתכון והזן שאלה');
         return;
       }
     }
@@ -282,30 +323,72 @@ export default function TicketsManager({ isAdmin, recipes, systemUsers = [] }: T
       let ticketData;
 
       if (isAdmin) {
-        const targetUser = adminTicketType === 'specific' 
-          ? systemUsers.find(u => u.id === adminSelectedUserId || u.uid === adminSelectedUserId)
-          : null;
+        if (adminTicketType === 'group') {
+          const effectiveGroupName = isSuperAdmin ? (adminSelectedGroup || userGroup) : userGroup;
+          const matchedGroup = groups.find(g => g.name === effectiveGroupName);
+          const effectiveGroupId = isSuperAdmin
+            ? (matchedGroup?.id || userGroupId)
+            : userGroupId;
 
-        ticketData = {
-          recipeId: 'general',
-          recipeName: adminSubject.trim(),
-          question: questionText.trim(),
-          status: 'open' as const,
-          userId: adminTicketType === 'all' ? 'all' : adminSelectedUserId,
-          userEmail: adminTicketType === 'all' ? '' : (targetUser?.email || ''),
-          userName: adminTicketType === 'all' ? 'כל המשתמשים' : (targetUser?.displayName || targetUser?.email || 'משתמש'),
-          adminReply: '',
-          userRead: false,
-          isGeneral: true,
-          targetType: adminTicketType,
-          createdBy: 'admin' as const,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp()
-        };
+          ticketData = {
+            recipeId: 'general',
+            recipeName: adminSubject.trim(),
+            question: questionText.trim(),
+            status: 'open' as const,
+            userId: 'group',
+            userEmail: '',
+            userName: `קבוצת ${effectiveGroupName}`,
+            group: effectiveGroupName,
+            groupId: effectiveGroupId,
+            targetGroup: effectiveGroupName,
+            adminReply: '',
+            userRead: false,
+            isGeneral: true,
+            targetType: 'group' as const,
+            createdBy: 'admin' as const,
+            createdByUid: user.uid,
+            createdByName: currentUserProfile?.displayName || user.displayName || user.email || 'מנהל קבוצה',
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp()
+          };
+        } else {
+          const targetUser = groupMembers.find(u => u.id === adminSelectedUserId || u.uid === adminSelectedUserId);
+          if (!targetUser) {
+            setError('לא ניתן לשלוח הודעה למשתמש שאינו שייך לקבוצה שלך.');
+            setSubmitting(false);
+            return;
+          }
+          const targetGroupName = isSuperAdmin ? (targetUser.group || userGroup) : userGroup;
+          const targetGroupId = isSuperAdmin
+            ? (targetUser.groupId || groups.find(g => g.name === targetGroupName)?.id || userGroupId)
+            : userGroupId;
+
+          ticketData = {
+            recipeId: 'general',
+            recipeName: adminSubject.trim(),
+            question: questionText.trim(),
+            status: 'open' as const,
+            userId: targetUser.uid || targetUser.id || adminSelectedUserId,
+            userEmail: targetUser.email || '',
+            userName: targetUser.displayName || targetUser.email || 'משתמש',
+            group: targetGroupName,
+            groupId: targetGroupId,
+            targetGroup: targetGroupName,
+            adminReply: '',
+            userRead: false,
+            isGeneral: true,
+            targetType: 'specific' as const,
+            createdBy: 'admin' as const,
+            createdByUid: user.uid,
+            createdByName: currentUserProfile?.displayName || user.displayName || user.email || 'מנהל קבוצה',
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp()
+          };
+        }
       } else {
         const attachedRecipe = recipes.find(r => r.id === selectedRecipeId);
         if (!attachedRecipe) {
-          alert('המתכון שנבחר לא נמצא');
+          setError('המתכון שנבחר לא נמצא');
           setSubmitting(false);
           return;
         }
@@ -317,10 +400,14 @@ export default function TicketsManager({ isAdmin, recipes, systemUsers = [] }: T
           status: 'open' as const,
           userId: user.uid,
           userEmail: user.email || '',
-          userName: user.displayName || user.email || 'משתמש',
+          userName: currentUserProfile?.displayName || user.displayName || user.email || 'משתמש',
+          group: userGroup,
+          groupId: userGroupId,
+          targetGroup: userGroup,
           adminReply: '',
           userRead: true,
           isGeneral: false,
+          targetType: 'specific' as const,
           createdBy: 'user' as const,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp()
@@ -333,7 +420,7 @@ export default function TicketsManager({ isAdmin, recipes, systemUsers = [] }: T
       setSelectedRecipeId('');
       setAdminSubject('');
       setAdminSelectedUserId('');
-      setAdminTicketType('all');
+      setAdminTicketType('group');
       setFormSuccess(true);
       setTimeout(() => setFormSuccess(false), 3000);
       setIsFormOpen(false);
@@ -468,8 +555,12 @@ export default function TicketsManager({ isAdmin, recipes, systemUsers = [] }: T
   };
 
   const filteredTickets = tickets.filter(t => {
-    if (filterStatus === 'all') return true;
-    return t.status === filterStatus;
+    if (filterStatus !== 'all' && t.status !== filterStatus) return false;
+    if (isSuperAdmin && selectedGroupFilter !== 'all') {
+      const tGroup = t.group || 'יזמים';
+      if (tGroup !== selectedGroupFilter) return false;
+    }
+    return true;
   });
 
   const formatDate = (timestamp: any) => {
@@ -488,15 +579,25 @@ export default function TicketsManager({ isAdmin, recipes, systemUsers = [] }: T
     <div className="space-y-6 max-w-6xl mx-auto" id="tickets-manager-root">
       {/* Header section */}
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-white p-6 rounded-2xl border border-slate-100 shadow-sm">
-        <div>
-          <h1 className="text-2xl font-black text-slate-800 flex items-center gap-2">
-            <MessageSquare className="w-7 h-7 text-blue-600" />
-            מערכת פניות ותמיכה
-          </h1>
-          <p className="text-sm text-slate-500 mt-1">
-            {isAdmin 
-              ? 'ניהול פניות שירות ומענה לשאלות משתמשים לגבי מתכונים וסימון תזונתי' 
-              : 'שאל את מנהל המערכת שאלות מקצועיות לגבי המתכון, חישוב הערכים או עמידה בתקנים'
+        <div className="space-y-1">
+          <div className="flex items-center gap-3 flex-wrap">
+            <h1 className="text-2xl font-black text-slate-800 flex items-center gap-2">
+              <MessageSquare className="w-7 h-7 text-blue-600" />
+              מערכת פניות והודעות
+            </h1>
+            {!isSuperAdmin && (
+              <span className="px-3 py-1 bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-full text-xs font-black flex items-center gap-1.5">
+                <Users className="w-3.5 h-3.5 text-indigo-600" />
+                קבוצת {userGroup} בלבד
+              </span>
+            )}
+          </div>
+          <p className="text-sm text-slate-500">
+            {isSuperAdmin 
+              ? 'ניהול פניות והודעות לפי קבוצות (הפרדה מלאה בין קבוצות)'
+              : isAdmin
+              ? `ניהול הודעות, פניות ותמיכה בתוך קבוצת ${userGroup} בלבד`
+              : `הודעות ופניות משותפות בתוך קבוצת ${userGroup} בלבד`
             }
           </p>
         </div>
@@ -506,7 +607,7 @@ export default function TicketsManager({ isAdmin, recipes, systemUsers = [] }: T
           className="flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl transition-all shadow-md shadow-blue-100 text-sm"
         >
           {isFormOpen ? <X className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
-          פנייה חדשה
+          {isAdmin ? 'הודעה / פנייה חדשה בקבוצה' : 'פנייה חדשה'}
         </button>
       </div>
 
@@ -536,17 +637,17 @@ export default function TicketsManager({ isAdmin, recipes, systemUsers = [] }: T
                 <div className="space-y-4">
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
-                      <label className="block text-xs font-bold text-slate-500 mb-1">נמען הפנייה *</label>
-                      <div className="flex gap-4 p-2 bg-slate-50 rounded-xl border border-slate-200">
+                      <label className="block text-xs font-bold text-slate-500 mb-1">נמען ההודעה (בתוך הקבוצה בלבד) *</label>
+                      <div className="flex flex-wrap gap-4 p-2.5 bg-slate-50 rounded-xl border border-slate-200">
                         <label className="flex items-center gap-2 text-xs font-black text-slate-700 cursor-pointer">
                           <input 
                             type="radio" 
                             name="targetType" 
-                            checked={adminTicketType === 'all'} 
-                            onChange={() => setAdminTicketType('all')} 
+                            checked={adminTicketType === 'group'} 
+                            onChange={() => setAdminTicketType('group')} 
                             className="text-blue-600 focus:ring-blue-100"
                           />
-                          כל המשתמשים
+                          {isSuperAdmin ? 'קבוצה ספציפית' : `כל חברי קבוצת ${userGroup}`}
                         </label>
                         <label className="flex items-center gap-2 text-xs font-black text-slate-700 cursor-pointer">
                           <input 
@@ -556,14 +657,39 @@ export default function TicketsManager({ isAdmin, recipes, systemUsers = [] }: T
                             onChange={() => setAdminTicketType('specific')} 
                             className="text-blue-600 focus:ring-blue-100"
                           />
-                          משתמש ספציפי
+                          {isSuperAdmin ? 'משתמש ספציפי' : `משתמש ספציפי בקבוצת ${userGroup}`}
                         </label>
                       </div>
                     </div>
 
+                    {adminTicketType === 'group' && (
+                      <div>
+                        <label className="block text-xs font-bold text-slate-500 mb-1">קבוצת יעד *</label>
+                        {isSuperAdmin ? (
+                          <select
+                            required
+                            value={adminSelectedGroup}
+                            onChange={(e) => setAdminSelectedGroup(e.target.value)}
+                            className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-100 focus:border-blue-500 outline-none transition-all text-sm bg-slate-50 font-bold"
+                          >
+                            {groups.map(g => (
+                              <option key={g.id} value={g.name}>קבוצת {g.name}</option>
+                            ))}
+                          </select>
+                        ) : (
+                          <div className="flex items-center gap-2 px-3 py-2.5 bg-indigo-50/70 border border-indigo-200 rounded-xl text-xs font-bold text-indigo-900">
+                            <Lock className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                            <span>קבוצת <strong>{userGroup}</strong> (בתוך הקבוצה שלך בלבד)</span>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
                     {adminTicketType === 'specific' && (
                       <div>
-                        <label className="block text-xs font-bold text-slate-500 mb-1">בחר משתמש יעד *</label>
+                        <label className="block text-xs font-bold text-slate-500 mb-1">
+                          {isSuperAdmin ? 'בחר משתמש יעד *' : `בחר משתמש מתוך קבוצת ${userGroup} *`}
+                        </label>
                         <select
                           required
                           value={adminSelectedUserId}
@@ -571,9 +697,9 @@ export default function TicketsManager({ isAdmin, recipes, systemUsers = [] }: T
                           className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-100 focus:border-blue-500 outline-none transition-all text-sm bg-slate-50 font-bold"
                         >
                           <option value="">-- בחר משתמש מהרשימה --</option>
-                          {systemUsers.map(u => (
+                          {groupMembers.map(u => (
                             <option key={u.id || u.uid} value={u.id || u.uid}>
-                              {u.displayName || u.email || 'משתמש ללא שם'} ({u.email || 'ללא אימייל'})
+                              {u.displayName || u.email || 'משתמש ללא שם'} ({u.email || 'ללא אימייל'}) {isSuperAdmin && u.group ? `[${u.group}]` : ''}
                             </option>
                           ))}
                         </select>
@@ -582,13 +708,13 @@ export default function TicketsManager({ isAdmin, recipes, systemUsers = [] }: T
                   </div>
 
                   <div>
-                    <label className="block text-xs font-bold text-slate-500 mb-1">נושא הפנייה / הודעה כללית *</label>
+                    <label className="block text-xs font-bold text-slate-500 mb-1">נושא ההודעה / הפנייה *</label>
                     <input
                       type="text"
                       required
                       value={adminSubject}
                       onChange={(e) => setAdminSubject(e.target.value)}
-                      placeholder="הזן את נושא הפנייה (לדוגמה: הנחיות חדשות לעבודה, עדכון נהלים או פנייה אישית)"
+                      placeholder="הזן את נושא ההודעה (לדוגמה: הנחיות עבודה לקבוצה, עדכון נהלים או פנייה אישית)"
                       className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-100 focus:border-blue-500 outline-none transition-all text-sm bg-slate-50 font-bold"
                     />
                   </div>
@@ -608,6 +734,14 @@ export default function TicketsManager({ isAdmin, recipes, systemUsers = [] }: T
                         <option key={recipe.id} value={recipe.id}>{recipe.name}</option>
                       ))}
                     </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-500 mb-1">שיוך לקבוצה</label>
+                    <div className="flex items-center gap-2 px-3 py-2.5 bg-indigo-50/70 border border-indigo-200 rounded-xl text-xs font-bold text-indigo-900">
+                      <Users className="w-4 h-4 text-indigo-600 shrink-0" />
+                      <span>קבוצת <strong>{userGroup}</strong> (משותף לחברי הקבוצה)</span>
+                    </div>
                   </div>
                 </div>
               )}
@@ -660,22 +794,47 @@ export default function TicketsManager({ isAdmin, recipes, systemUsers = [] }: T
 
       {/* Navigation / Filters bar */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-slate-100 pb-3">
-        <div className="flex gap-2">
-          {(['all', 'open', 'closed'] as const).map((status) => (
-            <button
-              key={status}
-              onClick={() => setFilterStatus(status)}
-              className={`px-3 py-1.5 text-xs font-black rounded-lg transition-all ${
-                filterStatus === status 
-                  ? 'bg-slate-800 text-white' 
-                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-              }`}
-            >
-              {status === 'all' && 'כל הפניות'}
-              {status === 'open' && 'פניות פתוחות'}
-              {status === 'closed' && 'פניות סגורות'}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex gap-2">
+            {(['all', 'open', 'closed'] as const).map((status) => (
+              <button
+                key={status}
+                onClick={() => setFilterStatus(status)}
+                className={`px-3 py-1.5 text-xs font-black rounded-lg transition-all ${
+                  filterStatus === status 
+                    ? 'bg-slate-800 text-white' 
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                {status === 'all' && 'כל הפניות'}
+                {status === 'open' && 'פניות פתוחות'}
+                {status === 'closed' && 'פניות סגורות'}
+              </button>
+            ))}
+          </div>
+
+          {/* Group Filter for SuperAdmin ONLY */}
+          {isSuperAdmin && (
+            <div className="flex items-center gap-2 bg-indigo-50/80 border border-indigo-200 px-3 py-1 rounded-xl">
+              <Users className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+              <span className="text-xs font-black text-indigo-950">סינון לפי קבוצה:</span>
+              <select
+                value={selectedGroupFilter}
+                onChange={(e) => setSelectedGroupFilter(e.target.value)}
+                className="bg-white border border-indigo-300 rounded-lg px-2.5 py-1 text-xs font-black text-indigo-900 outline-none cursor-pointer"
+              >
+                <option value="all">כל הקבוצות ({tickets.length})</option>
+                {groups.map(g => {
+                  const count = tickets.filter(t => (t.group || 'יזמים') === g.name).length;
+                  return (
+                    <option key={g.id} value={g.name}>
+                      קבוצת {g.name} ({count})
+                    </option>
+                  );
+                })}
+              </select>
+            </div>
+          )}
         </div>
 
         <div className="text-xs font-bold text-slate-400">
@@ -735,14 +894,17 @@ export default function TicketsManager({ isAdmin, recipes, systemUsers = [] }: T
                     {ticket.isGeneral && (
                       <span className="px-2.5 py-1 text-xs font-black rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 flex items-center gap-1">
                         <Megaphone className="w-3.5 h-3.5 text-indigo-500" />
-                        {ticket.userId === 'all' ? 'הודעה כללית לכולם' : 'פנייה יזומה מהמנהל'}
+                        {ticket.targetType === 'group' || ticket.userId === 'group' || ticket.userId === 'all'
+                          ? `הודעה לחברי קבוצת ${ticket.group || userGroup}`
+                          : 'פנייה יזומה מהמנהל'}
                       </span>
                     )}
 
                     {(() => {
+                      const isGroupBroadcast = ticket.targetType === 'group' || ticket.userId === 'group' || ticket.userId === 'all';
                       const isUnread = isAdmin
-                        ? (ticket.status === 'open' && !ticket.adminReply)
-                        : (ticket.userId === 'all'
+                        ? (ticket.status === 'open' && ticket.createdBy !== 'admin' && !ticket.adminReply)
+                        : (isGroupBroadcast
                             ? !readBroadcastTickets.includes(ticket.id!)
                             : ticket.userRead === false);
                       return isUnread ? (
@@ -760,6 +922,12 @@ export default function TicketsManager({ isAdmin, recipes, systemUsers = [] }: T
                     <span className="flex items-center gap-1 text-xs text-slate-500 font-bold bg-white px-2 py-0.5 rounded-md border border-slate-100">
                       <BookOpen className="w-3.5 h-3.5 text-blue-500" />
                       מתכון: <strong className="text-slate-800">{ticket.recipeName}</strong>
+                    </span>
+
+                    {/* Group Badge */}
+                    <span className="px-2.5 py-1 text-xs font-black rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 flex items-center gap-1">
+                      <Users className="w-3 h-3 text-indigo-600" />
+                      קבוצת {ticket.group || 'יזמים'}
                     </span>
                   </div>
 

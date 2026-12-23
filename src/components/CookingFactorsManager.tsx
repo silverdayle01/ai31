@@ -32,6 +32,12 @@ import {
 import { db, auth } from '../firebase';
 import { CookingFactor } from '../types';
 import DEFAULT_COOKING_FACTORS from '../constants/cooking_factors.json';
+import {
+  MaintenanceGroupContext,
+  MergedMaintenanceMeta,
+  saveMaintenanceRecord,
+  deleteMaintenanceRecord
+} from '../utils/groupMaintenance';
 
 enum OperationType {
   CREATE = 'create',
@@ -68,23 +74,28 @@ interface CookingFactorsManagerProps {
   isOpen: boolean;
   onClose: () => void;
   readOnly?: boolean;
+  factorsProp?: (CookingFactor & MergedMaintenanceMeta)[];
+  groupContext?: MaintenanceGroupContext;
 }
 
 export const CookingFactorsManager: React.FC<CookingFactorsManagerProps> = ({ 
   isOpen, 
   onClose,
-  readOnly = false 
+  readOnly = false,
+  factorsProp,
+  groupContext
 }) => {
-  const [factors, setFactors] = useState<CookingFactor[]>([]);
+  const [localFactors, setLocalFactors] = useState<(CookingFactor & MergedMaintenanceMeta)[]>([]);
+  const factors = factorsProp !== undefined ? factorsProp : localFactors;
   const [searchTerm, setSearchTerm] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [editingFactor, setEditingFactor] = useState<CookingFactor | null>(null);
+  const [editingFactor, setEditingFactor] = useState<(CookingFactor & MergedMaintenanceMeta) | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [isSeeding, setIsSeeding] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isOffline, setIsOffline] = useState(false);
-  const [factorToDelete, setFactorToDelete] = useState<CookingFactor | null>(null);
+  const [factorToDelete, setFactorToDelete] = useState<(CookingFactor & MergedMaintenanceMeta) | null>(null);
 
   const [formData, setFormData] = useState<Partial<CookingFactor>>({
     process_name_he: '',
@@ -95,6 +106,7 @@ export const CookingFactorsManager: React.FC<CookingFactorsManagerProps> = ({
   });
 
   useEffect(() => {
+    if (factorsProp !== undefined) return;
     const testConnection = async () => {
       try {
         await getDocFromServer(doc(db, '_connection_test_', 'ping'));
@@ -123,12 +135,12 @@ export const CookingFactorsManager: React.FC<CookingFactorsManagerProps> = ({
         }
       });
       
-      setFactors(uniqueFactors);
+      setLocalFactors(uniqueFactors);
     }, (err) => {
       handleFirestoreError(err, OperationType.LIST, 'cooking_factors');
     });
     return () => unsubscribe();
-  }, []);
+  }, [factorsProp !== undefined]);
 
   const handleOpenModal = (factor?: CookingFactor) => {
     setError(null);
@@ -178,21 +190,11 @@ export const CookingFactorsManager: React.FC<CookingFactorsManagerProps> = ({
         description: formData.description || ''
       };
 
-      if (editingFactor?.id) {
-        await updateDoc(doc(db, 'cooking_factors', editingFactor.id), {
-          ...dataToSave,
-          updated_at: serverTimestamp()
-        });
-      } else {
-        await addDoc(collection(db, 'cooking_factors'), {
-          ...dataToSave,
-          created_at: serverTimestamp()
-        });
-      }
+      await saveMaintenanceRecord('cooking_factors', dataToSave, editingFactor, groupContext);
       setIsModalOpen(false);
-    } catch (err) {
+    } catch (err: any) {
       console.error('Error saving cooking factor:', err);
-      setError('שגיאה בשמירת הנתונים. נא לנסות שוב.');
+      setError(err?.message || 'שגיאה בשמירת הנתונים. נא לנסות שוב.');
     } finally {
       setIsSaving(false);
     }
@@ -201,11 +203,14 @@ export const CookingFactorsManager: React.FC<CookingFactorsManagerProps> = ({
   const handleDelete = async () => {
     if (!factorToDelete?.id) return;
     setIsDeleting(true);
+    setError(null);
     try {
-      await deleteDoc(doc(db, 'cooking_factors', factorToDelete.id));
+      await deleteMaintenanceRecord('cooking_factors', factorToDelete, groupContext);
       setFactorToDelete(null);
-    } catch (error) {
-      console.error('Error deleting cooking factor:', error);
+    } catch (err: any) {
+      console.error('Error deleting cooking factor:', err);
+      setError(err?.message || 'לא ניתן למחוק פריט זה.');
+      setFactorToDelete(null);
     } finally {
       setIsDeleting(false);
     }

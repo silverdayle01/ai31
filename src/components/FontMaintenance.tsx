@@ -1,6 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Save, RefreshCw, AlertCircle, CheckCircle2, ChevronRight, Ruler } from 'lucide-react';
+import { 
+  getRegulatoryStandard, 
+  getStandardCodeHe, 
+  getStandardNameHe 
+} from '../utils/regulatoryStandard';
+import { authFetch } from '../utils/authFetch';
 
 interface FontStandard {
   id: number;
@@ -19,6 +25,17 @@ export const FontMaintenance: React.FC = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState<number | null>(null);
   const [message, setMessage] = useState<{ type: 'success' | 'error', text: string } | null>(null);
+  const [activeStd, setActiveStd] = useState(() => getRegulatoryStandard());
+
+  useEffect(() => {
+    const handleStdChange = () => setActiveStd(getRegulatoryStandard());
+    window.addEventListener('storage', handleStdChange);
+    window.addEventListener('regulatoryStandardChange', handleStdChange);
+    return () => {
+      window.removeEventListener('storage', handleStdChange);
+      window.removeEventListener('regulatoryStandardChange', handleStdChange);
+    };
+  }, []);
 
   useEffect(() => {
     fetchStandards();
@@ -27,7 +44,7 @@ export const FontMaintenance: React.FC = () => {
   const fetchStandards = async () => {
     try {
       setIsLoading(true);
-      const response = await fetch('/api/font-standards');
+      const response = await authFetch('/api/font-standards');
       if (!response.ok) {
         throw new Error(`HTTP error! status: ${response.status}`);
       }
@@ -51,7 +68,7 @@ export const FontMaintenance: React.FC = () => {
 
     try {
       setIsSaving(id);
-      const response = await fetch(`/api/font-standards/${id}`, {
+      const response = await authFetch(`/api/font-standards/${id}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(standard),
@@ -91,7 +108,7 @@ export const FontMaintenance: React.FC = () => {
         </div>
         <div>
           <h2 className="text-2xl font-black text-stone-900 tracking-tight">תחזוקת תקני גודל גופן</h2>
-          <p className="text-stone-400 text-xs font-bold uppercase tracking-widest mt-1">ניהול והגדרת גדלי חובה לפי משקל אריזה (SI 1145)</p>
+          <p className="text-stone-400 text-xs font-bold uppercase tracking-widest mt-1">ניהול והגדרת גדלי חובה לפי משקל אריזה (SI {activeStd})</p>
         </div>
       </div>
 
@@ -229,9 +246,9 @@ export const FontMaintenance: React.FC = () => {
             <AlertCircle className="w-6 h-6" />
           </div>
           <div className="space-y-4">
-            <h4 className="text-lg font-black text-amber-900">הנחיות רגולטוריות (SI 1145)</h4>
+            <h4 className="text-lg font-black text-amber-900">הנחיות רגולטוריות (SI {activeStd})</h4>
             <div className="text-amber-800 text-sm leading-relaxed space-y-2 font-medium">
-              <p>• גדלי הגופן המוגדרים מעלה הנם גדלי המינימום הנדרשים לפי תקן ישראלי 1145.</p>
+              <p>• גדלי הגופן המוגדרים מעלה הנם גדלי המינימום הנדרשים לפי {getStandardNameHe(activeStd)}.</p>
               <p>• הגובה נמדד לפי גובה האות הקטנה ביותר במילה (למעט סופיות).</p>
               <p>• רכיבים ואלרגנים חייבים להופיע באותו גודל גופן מינימלי בהתאם למשקל האריזה.</p>
               <p>• במוצרים קטנים במיוחד, ייתכנו פטורים מסוימים או דרישות מחמירות יותר - יש להיוועץ באיש רגולציה.</p>

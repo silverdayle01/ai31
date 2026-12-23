@@ -1,9 +1,20 @@
 import React from 'react';
 import { Download } from 'lucide-react';
-import { RecipeIngredient, SubIngredient } from '../types';
+import { RecipeIngredient, SubIngredient, Food } from '../types';
 import { LabelRequirement } from '../constants/labelingRequirements';
 import { ALL_NUTRIENTS } from '../constants/nutrients';
-import { formatAdditiveName, mergeIngredientsByOriginalName } from './recipe-utils';
+import { formatAdditiveName, mergeIngredientsByOriginalName, getCleanLabelIngredientName, cleanParentheticalNotes } from './recipe-utils';
+import {
+  NutritionStandard,
+  formatStandardNutrientValue,
+  STANDARD_1169_ARABIC_LABELS,
+  formatNutrientNameWithUnit,
+  formatNutrientArabicUnit
+} from './nutritionStandardUtils';
+import {
+  getAllergenKeywordsForContains,
+  highlightAllergensInHtmlString,
+} from './allergenUtils';
 
 const formatSubIngredientsPlainSVG = (
   subs: SubIngredient[], 
@@ -41,8 +52,9 @@ const formatSubIngredientsPlainSVG = (
         nestedSubText = ` (${formatSubIngredientsPlainSVG(s.subIngredients, allergenUsageLocal, isIngInProdNameLocal)})`;
       }
 
+      const cleanName = cleanParentheticalNotes(s.nameHe);
       normalSubItems.push({
-        text: `${s.nameHe}${qidValue}${nestedSubText}`,
+        text: `${cleanName}${qidValue}${nestedSubText}`,
         isAllergen: !!isAllergen,
         weight: s.weight || s.weightPer100g || 0
       });
@@ -69,16 +81,22 @@ const formatSubIngredientsPlainSVG = (
 };
 
 export interface SvgLabelGeneratorProps {
+  standard?: NutritionStandard;
   flatDims: { width: number; height: number };
   recipeName: string;
+  foodName?: string;
+  showCommercialNameOnLabel?: boolean;
+  showFoodNameOnLabel?: boolean;
   arabicName?: string;
   isArabicEnabled: boolean;
   netWeight?: number;
   totalWeight: number;
   isLiquid: boolean;
+  packageNetWeightUnit?: 'g' | 'kg' | 'ml' | 'l';
   isPrintIngredientsEnabled: boolean;
   ingredients: RecipeIngredient[];
-  isIngredientInProductName?: (name: string) => boolean;
+  foods?: Food[];
+  isIngredientInProductName?: (name: string, currentName?: string, standardName?: string) => boolean;
   allergenUsage: any;
   containsAllergens: string[];
   mayContainAllergens: string[];
@@ -143,21 +161,27 @@ const translateUnit = (unit: string) => {
   if (u === 'g') return "ג'";
   if (u === 'mg') return 'מ"ג';
   if (u === 'mcg' || u === 'ug') return 'מק"ג';
-  if (u === 'kcal') return 'קק"ל';
+  if (u === 'kcal' || u === 'קק"ל' || u.includes('קילוג\'אול') || u.includes('קלוריות') || u.includes('kj')) return 'קלוריות';
   return unit;
 };
 
 export const renderSvgLabelFromProps = (props: SvgLabelGeneratorProps) => {
   const {
+    standard = '1145',
     flatDims,
     recipeName,
+    foodName,
+    showCommercialNameOnLabel = true,
+    showFoodNameOnLabel = true,
     arabicName,
     isArabicEnabled,
     netWeight,
     totalWeight,
     isLiquid,
+    packageNetWeightUnit,
     isPrintIngredientsEnabled,
     ingredients,
+    foods,
     isIngredientInProductName,
     allergenUsage,
     containsAllergens,
@@ -261,6 +285,11 @@ export const renderSvgLabelFromProps = (props: SvgLabelGeneratorProps) => {
   const cleanSvgForEmbedding = (svgStr: string, width: number, height: number) => {
     if (!svgStr) return '';
     let cleaned = svgStr
+      .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, '')
+      .replace(/<foreignObject[\s\S]*?>[\s\S]*?<\/foreignObject>/gi, '')
+      .replace(/<iframe[\s\S]*?>[\s\S]*?<\/iframe>/gi, '')
+      .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+      .replace(/(href|xlink:href)\s*=\s*(?:"\s*javascript:[^"]*"|'\s*javascript:[^']*')/gi, '')
       .replace(/width="[0-9%pxtem]+"|width='[0-9%pxtem]+'/g, `width="${width}"`)
       .replace(/height="[0-9%pxtem]+"|height='[0-9%pxtem]+'/g, `height="${height}"`);
     return cleaned;
@@ -272,7 +301,8 @@ export const renderSvgLabelFromProps = (props: SvgLabelGeneratorProps) => {
     let cursorY = 25 * scale; // Initial padding margin
     
     const addSection = (id: string, height: number, element: React.ReactNode) => {
-      sections.push({ id, y: cursorY, height, element });
+      const uniqueId = `section-${sections.length}-${id}`;
+      sections.push({ id: uniqueId, y: cursorY, height, element });
       cursorY += height;
     };
 
@@ -303,8 +333,24 @@ export const renderSvgLabelFromProps = (props: SvgLabelGeneratorProps) => {
     // SECTION 1: Product Title & Net weight Information
     let titleBlockHeight = 0;
     const titleSize = 20 * scale;
-    const titleY = cursorY + titleSize;
-    titleBlockHeight += titleSize + 5 * scale;
+    const subtitleSize = 14 * scale;
+    let titleY = 0;
+    let foodY = 0;
+
+    const showCommercial = showCommercialNameOnLabel && !!recipeName;
+    const showFood = showFoodNameOnLabel;
+
+    if (showCommercial) {
+      titleY = cursorY + titleBlockHeight + titleSize;
+      titleBlockHeight += titleSize + 4 * scale;
+    }
+
+    if (showFood) {
+      const isSub = showCommercial;
+      const fSize = isSub ? subtitleSize : titleSize;
+      foodY = cursorY + titleBlockHeight + fSize;
+      titleBlockHeight += fSize + 5 * scale;
+    }
     
     let arabSize = 13 * scale;
     let arabY = 0;
@@ -322,17 +368,67 @@ export const renderSvgLabelFromProps = (props: SvgLabelGeneratorProps) => {
 
     addSection('פרטי_מוצר_כותרת', titleBlockHeight, (
       <g key="title-block">
-        <text x={baseWidth / 2} y={titleY} textAnchor="middle" fontSize={titleSize} fontWeight="700" fill="#000000" direction="rtl" style={{ direction: 'rtl' }}>
-          {recipeName}
-        </text>
+        {showCommercial && (
+          <text x={baseWidth / 2} y={titleY} textAnchor="middle" fontSize={titleSize} fontWeight="700" fill="#000000" direction="rtl" style={{ direction: 'rtl' }}>
+            {recipeName}
+          </text>
+        )}
+        {showFood && foodName && (
+          <text 
+            x={baseWidth / 2} 
+            y={foodY} 
+            textAnchor="middle" 
+            fontSize={showCommercial ? subtitleSize : titleSize} 
+            fontWeight={showCommercial ? "600" : "700"} 
+            fill={showCommercial ? "#292524" : "#000000"} 
+            direction="rtl" 
+            style={{ direction: 'rtl' }}
+          >
+            {foodName}
+          </text>
+        )}
         {isArabicEnabled && arabicName && (
           <text x={baseWidth / 2} y={arabY} textAnchor="middle" fontSize={arabSize} fontWeight="400" fill="#666666" direction="rtl" style={{ direction: 'rtl' }}>
             {arabicName}
           </text>
         )}
-        <text x={baseWidth / 2} y={weightY} textAnchor="middle" fontSize={weightSize} fontWeight="700" fill="#333333" direction="rtl" style={{ direction: 'rtl' }}>
-          תכולה נטו: {netWeight || totalWeight} {isLiquid ? 'מ"ל' : 'גרם'}
-        </text>
+        {(() => {
+          const activeUnit = isLiquid ? (packageNetWeightUnit === 'l' ? 'l' : 'ml') : (packageNetWeightUnit === 'kg' ? 'kg' : 'g');
+          const rawVal = netWeight || totalWeight || 0;
+          let formattedVal = '0';
+          let unitHe = isLiquid ? 'מ"ל' : 'גרם';
+          let unitAr = isLiquid ? 'مل' : 'غرام';
+
+          if (isLiquid) {
+            if (activeUnit === 'l') {
+              formattedVal = parseFloat((rawVal / 1000).toFixed(3)).toString();
+              unitHe = 'ליטר';
+              unitAr = 'لتر';
+            } else {
+              formattedVal = Math.round(rawVal).toString();
+              unitHe = 'מ"ל';
+              unitAr = 'مل';
+            }
+          } else {
+            if (activeUnit === 'kg') {
+              formattedVal = parseFloat((rawVal / 1000).toFixed(3)).toString();
+              unitHe = 'ק"ג';
+              unitAr = 'كغم';
+            } else {
+              formattedVal = Math.round(rawVal).toString();
+              unitHe = 'גרם';
+              unitAr = 'غرام';
+            }
+          }
+
+          return (
+            <text x={baseWidth / 2} y={weightY} textAnchor="middle" fontSize={weightSize} fontWeight="700" fill="#333333" direction="rtl" style={{ direction: 'rtl' }}>
+              {isArabicEnabled
+                ? `תכולה נטו / الوزن الصافي: ${formattedVal} ${unitHe} / ${unitAr}`
+                : `תכולה נטו: ${formattedVal} ${unitHe}`}
+            </text>
+          );
+        })()}
         <line x1="24" y1={lineY} x2={baseWidth - 24} y2={lineY} stroke="#000000" strokeWidth="1.5" />
       </g>
     ));
@@ -358,18 +454,23 @@ export const renderSvgLabelFromProps = (props: SvgLabelGeneratorProps) => {
             const isAllergenCheck = allergenUsage && Object.values(allergenUsage).some((usage: any) => {
               return namesToCheck.some(name => usage.contains?.has(name));
             });
-            const needsQid = isIngredientInProductName ? namesToCheck.some(name => isIngredientInProductName(name)) : false;
+            const needsQid = isIngredientInProductName ? namesToCheck.some(name => isIngredientInProductName(name, undefined, ing.originalName)) : false;
             const qidBase = netWeight && netWeight > 0 ? netWeight : totalWeight;
             const qidPct = Math.round((ing.weight / (qidBase || 1)) * 100);
             const qidValue = needsQid ? ` (${qidPct}%)` : '';
             
+            const cleanName = getCleanLabelIngredientName(ing, foods);
             let subText = '';
-            if (ing.subIngredients && ing.subIngredients.length > 0) {
+            if (!ing.labelDisplayDescription && ing.subIngredients && ing.subIngredients.length > 0) {
               subText = ` (${formatSubIngredientsPlainSVG(ing.subIngredients, allergenUsage, isIngredientInProductName)})`;
             }
             
+            const displayLabelText = ing.labelDisplayDescription && ing.labelDisplayDescription.trim()
+              ? `${cleanName}${ing.showQidOnLabel === true && !cleanName.includes(`${qidPct}%`) ? qidValue : ''}`
+              : `${cleanName}${qidValue}${subText}`;
+
             processedGroups.push({
-              text: `${ing.nameHe}${qidValue}${subText}`,
+              text: displayLabelText,
               isAllergen: isAllergenCheck,
               weight: ing.weight,
               isServingScenario: !!ing.isServingScenario
@@ -378,7 +479,7 @@ export const renderSvgLabelFromProps = (props: SvgLabelGeneratorProps) => {
         });
         
         Object.entries(additiveGroups).forEach(([role, group]) => {
-          const names = group.map(ing => formatAdditiveName(ing.nameHe, ing.eNumber)).join(', ');
+          const names = group.map(ing => formatAdditiveName(ing.nameHe, ing.eNumber).trim()).join(', ');
           
           const isAnyAllergen = allergenUsage && group.some(ing => {
             const namesToCheck = ing.originalNamesList && ing.originalNamesList.length > 0
@@ -402,7 +503,16 @@ export const renderSvgLabelFromProps = (props: SvgLabelGeneratorProps) => {
           .filter(item => !item.isServingScenario)
           .sort((a, b) => b.weight - a.weight);
 
-        const standardSortedText = standardItems.map(item => item.isAllergen ? `<strong>${item.text}</strong>` : item.text).join(', ');
+        const isStandard1169 = standard === '1169';
+        const cleanContains = resolveLabelAllergenIds(containsAllergens || [], recipeName);
+        const cleanMayContain = resolveLabelAllergenIds(mayContainAllergens || [], recipeName).filter(id => !cleanContains.includes(id));
+        const allergenKeywordsForContains = isStandard1169
+          ? getAllergenKeywordsForContains(cleanContains, allergens)
+          : [];
+
+        const standardSortedText = isStandard1169
+          ? standardItems.map(item => highlightAllergensInHtmlString(item.text.trim(), allergenKeywordsForContains)).join(', ') + '.'
+          : standardItems.map(item => item.text.trim()).join(', ') + '.';
         const ingredientsTextCombined = 'רכיבים: ' + standardSortedText;
         
         const ingredientsFontSize = 12 * scale;
@@ -451,35 +561,62 @@ export const renderSvgLabelFromProps = (props: SvgLabelGeneratorProps) => {
     const showAllergens = isPrintAllergensEnabled && (containsAllergens || mayContainAllergens);
     if (showAllergens) {
       const cleanContains = resolveLabelAllergenIds(containsAllergens || [], recipeName);
-      const cleanMayContain = resolveLabelAllergenIds(mayContainAllergens || [], recipeName);
-      if (cleanContains.length > 0 || cleanMayContain.length > 0) {
-        const getNames = (ids: string[]) => ids.map(id => getAllergenDisplayNameHe(id, allergens || [])).join(', ');
-        
-        let arrText: string[] = [];
-        if (cleanContains.length > 0) {
-          arrText.push(`מכיל: ${getNames(cleanContains)}`);
-        }
+      const cleanMayContain = resolveLabelAllergenIds(mayContainAllergens || [], recipeName).filter(id => !cleanContains.includes(id));
+      const isStandard1169 = standard === '1169';
+
+      if (isStandard1169) {
+        // Under 1169: Only show allergen header and "עלול להכיל" if there are items in mayContain
         if (cleanMayContain.length > 0) {
-          arrText.push(`עלול להכיל: ${getNames(cleanMayContain)}`);
+          const getNames = (ids: string[]) => ids.map(id => getAllergenDisplayNameHe(id, allergens || [])).join(', ');
+          const combinedAllergensText = 'מידע על אלרגנים: <strong>עלול להכיל: ' + getNames(cleanMayContain) + '</strong>';
+          const allergenFontSize = 12 * scale;
+          const allergenSpacing = 16 * scale;
+          const allergenLines = localWrapText(combinedAllergensText, allergenFontSize);
+          
+          let algHeight = 0;
+          const lineElements = allergenLines.map((line, idx) => {
+            const lY = cursorY + algHeight + allergenFontSize;
+            algHeight += allergenSpacing;
+            return renderFormattedTextLine(line, baseWidth - 24, lY, `allergens-l-${idx}`, allergenFontSize.toFixed(1), "end", "#000000");
+          });
+          algHeight += 10 * scale;
+          addSection('אלרגנים', algHeight, (
+            <g key="allergens-grid-eu">
+              {lineElements}
+            </g>
+          ));
         }
-        const localAllergenTextBody = arrText.join(' | ');
-        const combinedAllergensText = 'מידע על אלרגנים: <strong>' + localAllergenTextBody + '</strong>';
-        const allergenFontSize = 12 * scale;
-        const allergenSpacing = 16 * scale;
-        const allergenLines = localWrapText(combinedAllergensText, allergenFontSize);
-        
-        let algHeight = 0;
-        const lineElements = allergenLines.map((line, idx) => {
-          const lY = cursorY + algHeight + allergenFontSize;
-          algHeight += allergenSpacing;
-          return renderFormattedTextLine(line, baseWidth - 24, lY, `allergens-l-${idx}`, allergenFontSize.toFixed(1), "end", "#000000");
-        });
-        algHeight += 10 * scale;
-        addSection('אלרגנים', algHeight, (
-          <g key="allergens-grid">
-            {lineElements}
-          </g>
-        ));
+      } else {
+        // Standard 1145
+        if (cleanContains.length > 0 || cleanMayContain.length > 0) {
+          const getNames = (ids: string[]) => ids.map(id => getAllergenDisplayNameHe(id, allergens || [])).join(', ');
+          
+          let arrText: string[] = [];
+          if (cleanContains.length > 0) {
+            arrText.push(`מכיל: ${getNames(cleanContains)}`);
+          }
+          if (cleanMayContain.length > 0) {
+            arrText.push(`עלול להכיל: ${getNames(cleanMayContain)}`);
+          }
+          const localAllergenTextBody = arrText.join(' | ');
+          const combinedAllergensText = 'מידע על אלרגנים: <strong>' + localAllergenTextBody + '</strong>';
+          const allergenFontSize = 12 * scale;
+          const allergenSpacing = 16 * scale;
+          const allergenLines = localWrapText(combinedAllergensText, allergenFontSize);
+          
+          let algHeight = 0;
+          const lineElements = allergenLines.map((line, idx) => {
+            const lY = cursorY + algHeight + allergenFontSize;
+            algHeight += allergenSpacing;
+            return renderFormattedTextLine(line, baseWidth - 24, lY, `allergens-l-${idx}`, allergenFontSize.toFixed(1), "end", "#000000");
+          });
+          algHeight += 10 * scale;
+          addSection('אלרגנים', algHeight, (
+            <g key="allergens-grid-std">
+              {lineElements}
+            </g>
+          ));
+        }
       }
     }
 
@@ -582,7 +719,9 @@ export const renderSvgLabelFromProps = (props: SvgLabelGeneratorProps) => {
             direction="rtl"
             style={{ direction: 'rtl' }}
           >
-            סימון תזונתי {isArabicEnabled ? ' / القيمة الغذائية' : ''}
+            {standard === '1169'
+              ? (isArabicEnabled ? 'מידע תזונתי / المعلومات الغذائية' : 'מידע תזונתי')
+              : (isArabicEnabled ? 'סימון תזונתי / القيمة الغذائية' : 'סימון תזונתי')}
           </text>
           {/* Serving Size titles */}
           {displayServingSizes.map((colItem, idx) => {
@@ -609,9 +748,9 @@ export const renderSvgLabelFromProps = (props: SvgLabelGeneratorProps) => {
             const rowMidY = rowTopY + (rowHeight / 2);
             
             const nutrient = ALL_NUTRIENTS.find(n => n.labelHe === req.item_he);
-            const labelAr = nutrient?.labelAr;
+            const labelAr = STANDARD_1169_ARABIC_LABELS[req.item_he] || nutrient?.labelAr;
             const unitHe = translateUnit(req.unit);
-            const labelHeStr = String(req.item_he).includes(`(${unitHe})`) ? String(req.item_he) : `${req.item_he}${unitHe ? ` (${unitHe})` : ''}`;
+            const labelHeStr = formatNutrientNameWithUnit(req.item_he, unitHe);
             const isChild = req.is_child;
             const isZebra = rIdx % 2 === 0;
             
@@ -641,7 +780,7 @@ export const renderSvgLabelFromProps = (props: SvgLabelGeneratorProps) => {
                   y={rowMidY + (isArabicEnabled && labelAr ? -3 * scale : 4 * scale)}
                   textAnchor="end"
                   fontSize={(11.3 * scale).toFixed(1)}
-                  fontWeight={isChild ? "400" : "700"}
+                  fontWeight="400"
                   fill={isChild ? "#444444" : "#000000"}
                   direction="rtl"
                   style={{ direction: 'rtl' }}
@@ -654,16 +793,23 @@ export const renderSvgLabelFromProps = (props: SvgLabelGeneratorProps) => {
                     y={rowMidY + 8 * scale}
                     textAnchor="end"
                     fontSize={(8.5 * scale).toFixed(1)}
-                    fontWeight="700"
+                    fontWeight="400"
                     fill="#666666"
                     direction="rtl"
                     style={{ direction: 'rtl' }}
                   >
-                    {isChild ? ` - ${labelAr} ${nutrient?.unitAr ? `(${nutrient.unitAr})` : ''}` : `${labelAr} ${nutrient?.unitAr ? `(${nutrient.unitAr})` : ''}`}
+                    {(() => {
+                      const arUnit = formatNutrientArabicUnit(req.item_he, nutrient?.unitAr, unitHe);
+                      const arUnitStr = arUnit ? ` ${arUnit}` : '';
+                      return isChild ? ` - ${labelAr}${arUnitStr}` : `${labelAr}${arUnitStr}`;
+                    })()}
                   </text>
                 )}
                 {displayServingSizes.map((colItem, cIdx) => {
-                  const val = getLabelValue(req as LabelRequirement, colItem.size) || '-';
+                  let val = getLabelValue(req as LabelRequirement, colItem.size) || '-';
+                  if (standard === '1169' && val !== '-') {
+                    val = formatStandardNutrientValue('1169', req.item_he, val, isArabicEnabled) || val;
+                  }
                   const isHighestWeightCol = colItem.size === 100 && colItem.isAutomatic;
                   const colX = getColCenterX(cIdx);
                   return (
@@ -1098,7 +1244,7 @@ export const renderSvgLabelFromProps = (props: SvgLabelGeneratorProps) => {
         direction="rtl"
         style={{ direction: 'rtl' }}
       >
-        * הערכים התזונתיים המוצהרים מחושבים אוטומטית בהתאמה לתקנות בריאות הציבור.
+        {`* הערכים התזונתיים המוצהרים מחושבים אוטומטית בהתאמה ל${standard === '1169' ? 'תקן אירופי 1169' : 'ת"י 1145'}.`}
       </text>
     ));
 
@@ -1159,8 +1305,8 @@ export const renderSvgLabelFromProps = (props: SvgLabelGeneratorProps) => {
       />
 
       {/* Sequentially compiled and offset vector layout elements */}
-      {finalLayout.sections.map(section => (
-        <g key={section.id}>
+      {finalLayout.sections.map((section, sIdx) => (
+        <g key={`layout-sec-${section.id}-${sIdx}`}>
           {section.element}
         </g>
       ))}

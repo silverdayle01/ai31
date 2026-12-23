@@ -1,5 +1,6 @@
 import React, { useState, useRef } from "react";
-import { FileText, Upload, Loader2, CheckCircle, AlertCircle } from "lucide-react";
+import { FileText, Upload, Loader2, CheckCircle, AlertCircle, Image as ImageIcon, FileCode } from "lucide-react";
+import { authFetch } from "../utils/authFetch";
 
 interface PdfSpecUploaderProps {
   onParsed: (parsedData: any) => void;
@@ -12,6 +13,7 @@ export const PdfSpecUploader: React.FC<PdfSpecUploaderProps> = ({ onParsed, isAd
   const [loadingStep, setLoadingStep] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
   const [fileName, setFileName] = useState("");
+  const [fileTypeKind, setFileTypeKind] = useState<"pdf" | "image" | "doc">("pdf");
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // New states for JSON conversion and mapping flow
@@ -20,6 +22,34 @@ export const PdfSpecUploader: React.FC<PdfSpecUploaderProps> = ({ onParsed, isAd
   const [showJson, setShowJson] = useState(false);
   const [mapped, setMapped] = useState(false);
   const [isApiDepleted, setIsApiDepleted] = useState(false);
+
+  const getFileTypeCategory = (file: File): "pdf" | "image" | "doc" | "unsupported" => {
+    const nameLower = file.name.toLowerCase();
+    if (file.type === "application/pdf" || nameLower.endsWith(".pdf")) {
+      return "pdf";
+    }
+    if (
+      file.type.startsWith("image/") ||
+      nameLower.endsWith(".png") ||
+      nameLower.endsWith(".jpg") ||
+      nameLower.endsWith(".jpeg") ||
+      nameLower.endsWith(".webp") ||
+      nameLower.endsWith(".heic") ||
+      nameLower.endsWith(".bmp")
+    ) {
+      return "image";
+    }
+    if (
+      nameLower.endsWith(".docx") ||
+      nameLower.endsWith(".doc") ||
+      file.type.includes("word") ||
+      file.type.includes("officedocument") ||
+      file.type.includes("msword")
+    ) {
+      return "doc";
+    }
+    return "unsupported";
+  };
 
   const handleDragOver = (e: React.DragEvent) => {
     e.preventDefault();
@@ -50,73 +80,140 @@ export const PdfSpecUploader: React.FC<PdfSpecUploaderProps> = ({ onParsed, isAd
     fileInputRef.current?.click();
   };
 
-  const processFile = (file: File) => {
-    if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
+  const compressImageIfNeeded = (file: File): Promise<{ base64: string; mimeType: string }> => {
+    return new Promise((resolve) => {
+      const isImage = file.type.startsWith("image/") || /\.(jpg|jpeg|png|webp|bmp|heic)$/i.test(file.name);
+      if (!isImage || file.size < 400 * 1024) {
+        const reader = new FileReader();
+        reader.onload = (e) => {
+          const result = (e.target?.result as string) || "";
+          const base64 = result.includes(",") ? result.split(",")[1] : result;
+          resolve({ base64, mimeType: file.type || "application/octet-stream" });
+        };
+        reader.onerror = () => resolve({ base64: "", mimeType: file.type });
+        reader.readAsDataURL(file);
+        return;
+      }
+
+      const img = new Image();
+      const url = URL.createObjectURL(file);
+      img.onload = () => {
+        URL.revokeObjectURL(url);
+        const maxDimension = 1800;
+        let width = img.width;
+        let height = img.height;
+
+        if (width > maxDimension || height > maxDimension) {
+          if (width > height) {
+            height = Math.round((height * maxDimension) / width);
+            width = maxDimension;
+          } else {
+            width = Math.round((width * maxDimension) / height);
+            height = maxDimension;
+          }
+        }
+
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        if (ctx) {
+          ctx.fillStyle = "#ffffff";
+          ctx.fillRect(0, 0, width, height);
+          ctx.drawImage(img, 0, 0, width, height);
+          const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
+          resolve({
+            base64: dataUrl.split(",")[1],
+            mimeType: "image/jpeg"
+          });
+        } else {
+          const reader = new FileReader();
+          reader.onload = (e) => {
+            const res = (e.target?.result as string) || "";
+            resolve({ base64: res.includes(",") ? res.split(",")[1] : res, mimeType: file.type });
+          };
+          reader.readAsDataURL(file);
+        }
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        const reader = new FileReader();
+        reader.onload = (e) => {
+          const res = (e.target?.result as string) || "";
+          resolve({ base64: res.includes(",") ? res.split(",")[1] : res, mimeType: file.type });
+        };
+        reader.readAsDataURL(file);
+      };
+      img.src = url;
+    });
+  };
+
+  const processFile = async (file: File) => {
+    const category = getFileTypeCategory(file);
+    if (category === "unsupported") {
       setStatus("error");
-      setErrorMessage("אנא בחר קובץ PDF בלבד.");
+      setErrorMessage("סוג קובץ אינו נתמך. ניתן להעלות מסמך PDF, תמונה (JPG, PNG, WEBP) או מסמך Word (DOC, DOCX).");
       return;
     }
 
+    setFileTypeKind(category);
     setFileName(file.name);
     setStatus("loading");
-    setLoadingStep("קורא את קובץ ה-PDF...");
+    if (category === "image") {
+      setLoadingStep("מבצע אופטימיזציה ומנתח את קובץ התמונה...");
+    } else if (category === "doc") {
+      setLoadingStep("קורא ומחלץ נתונים ממסמך ה-Word/DOC...");
+    } else {
+      setLoadingStep("קורא ומנתח את קובץ ה-PDF...");
+    }
+
     setRawJson(null);
     setNormalizedData(null);
     setShowJson(false);
     setMapped(false);
 
-    const reader = new FileReader();
-    reader.onload = async (e) => {
-      try {
-        const result = e.target?.result as string;
-        // Strip the data:application/pdf;base64, prefix
-        const base64Data = result.split(",")[1];
+    try {
+      const { base64: base64Data, mimeType: processedMimeType } = await compressImageIfNeeded(file);
 
-        setLoadingStep("מפענח וממיר את קובץ המפרט לפורמט JSON...");
-        
-        const headers: Record<string, string> = {
-          "Content-Type": "application/json",
-        };
+      setLoadingStep("מפענח וממיר את נתוני המפרט לפורמט JSON באמצעות מנוע ה-AI...");
+      
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+      };
 
-        const response = await fetch("/api/ai/parse-pdf-spec", {
-          method: "POST",
-          headers,
-          body: JSON.stringify({
-            pdfBase64: base64Data,
-            fileName: file.name,
-          }),
-        });
+      const response = await authFetch("/api/ai/parse-pdf-spec", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          pdfBase64: base64Data,
+          fileBase64: base64Data,
+          fileName: file.name,
+          mimeType: processedMimeType || file.type,
+        }),
+      });
 
-        if (!response.ok) {
-          const errData = await response.json();
-          throw new Error(errData.error || "שגיאה בשרת במהלך פענוח הקובץ");
-        }
-
-        const parsedData = await response.json();
-        
-        setRawJson(parsedData.raw || parsedData);
-        setNormalizedData(parsedData.normalized || parsedData);
-        setIsApiDepleted(!!parsedData.apiDepleted);
-        setStatus("success");
-        setLoadingStep("ההמרה ל-JSON הושלמה בהצלחה!");
-
-        if (!isAdmin) {
-          onParsed(parsedData.normalized || parsedData);
-          setMapped(true);
-        }
-      } catch (err: any) {
-        console.error("Error processing PDF:", err);
-        setStatus("error");
-        setErrorMessage(err.message || "נכשל ניתוח קובץ ה-PDF. וודא שמפתח ה-API של Gemini מוגדר כראוי.");
+      if (!response.ok) {
+        const errData = await response.json();
+        throw new Error(errData.error || "שגיאה בשרת במהלך פענוח הקובץ");
       }
-    };
 
-    reader.onerror = () => {
+      const parsedData = await response.json();
+      
+      setRawJson(parsedData.raw || parsedData);
+      setNormalizedData(parsedData.normalized || parsedData);
+      setIsApiDepleted(!!parsedData.apiDepleted);
+      setStatus("success");
+      setLoadingStep("ההמרה ל-JSON הושלמה בהצלחה!");
+
+      if (!isAdmin) {
+        onParsed(parsedData.normalized || parsedData);
+        setMapped(true);
+      }
+    } catch (err: any) {
+      console.error("Error processing spec file:", err);
       setStatus("error");
-      setErrorMessage("נכשל קריאת קובץ ה-PDF מקומית.");
-    };
-
-    reader.readAsDataURL(file);
+      setErrorMessage(err.message || "נכשל ניתוח המסמך. אנא נסה שוב בעוד מספר רגעים.");
+    }
   };
 
   return (
@@ -142,19 +239,39 @@ export const PdfSpecUploader: React.FC<PdfSpecUploaderProps> = ({ onParsed, isAd
           type="file"
           ref={fileInputRef}
           onChange={handleFileChange}
-          accept=".pdf"
+          accept=".pdf,application/pdf,.doc,.docx,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/*"
           className="hidden"
           disabled={status === "loading"}
         />
 
         {status === "idle" && (
           <>
-            <div className="w-12 h-12 bg-blue-100 text-blue-600 rounded-2xl flex items-center justify-center">
-              <Upload className="w-6 h-6" />
+            <div className="flex items-center gap-2">
+              <div className="w-10 h-10 bg-blue-100 text-blue-600 rounded-2xl flex items-center justify-center shadow-sm">
+                <FileText className="w-5 h-5" />
+              </div>
+              <div className="w-10 h-10 bg-purple-100 text-purple-600 rounded-2xl flex items-center justify-center shadow-sm">
+                <ImageIcon className="w-5 h-5" />
+              </div>
+              <div className="w-10 h-10 bg-emerald-100 text-emerald-600 rounded-2xl flex items-center justify-center shadow-sm">
+                <Upload className="w-5 h-5" />
+              </div>
             </div>
-            <div>
-              <p className="text-sm font-black text-stone-900">טען נתוני רכיב מקובץ מפרט (PDF)</p>
-              <p className="text-xs text-stone-500 font-medium mt-1">גרור לכאן את קובץ ה-TDS או לחץ לבחירה מהמחשב</p>
+            
+            <div className="space-y-1.5">
+              <p className="text-sm font-black text-stone-900">טעינת מפרט או תווית רכיב (PDF / תמונה / מסמך Word)</p>
+              <div className="flex items-center justify-center gap-2 flex-wrap">
+                <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200/60">
+                  📄 PDF
+                </span>
+                <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-purple-50 text-purple-700 border border-purple-200/60">
+                  🖼️ תמונה (JPG / PNG / WEBP)
+                </span>
+                <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/60">
+                  📝 Word (DOC / DOCX)
+                </span>
+              </div>
+              <p className="text-xs text-stone-500 font-medium mt-1">גרור לכאן את הקובץ או לחץ לבחירה מהמחשב לחילוץ אוטומטי של הערכים והאלרגנים</p>
             </div>
           </>
         )}

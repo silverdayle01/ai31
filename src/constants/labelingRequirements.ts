@@ -27,7 +27,7 @@ export const NUTRITION_LABELING_REQUIREMENTS: LabelRequirement[] = [
     "code": "energy_kcal",
     "item_he": "אנרגיה",
     "item_en": "Energy (Calories)",
-    "unit": "kcal",
+    "unit": "קק\"ל",
     "unit_basis": "per_100g_or_100ml",
     "status_he": "חובה",
     "status_en": "MUST",
